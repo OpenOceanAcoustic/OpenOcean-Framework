@@ -104,20 +104,17 @@ void Scheduler::mark_cancelled(TaskId id) {
 }
 
 void Scheduler::cancel_downstream_locked(TaskId id) {
-    auto it = tasks_.find(id);
-    if (it == tasks_.end()) return;
-
-    // 已完成的（成功/失败）不再取消
-    if (it->second.completed) return;
-
-    it->second.completed = true;
-    it->second.failed = true;
-    completed_count_.fetch_add(1, std::memory_order_release);
-    cancelled_list_.push_back(id);
-
-    // 递归取消下游
-    for (auto dep_id : it->second.dependents) {
-        cancel_downstream_locked(dep_id);
+    std::vector<TaskId> pending{id};
+    while (!pending.empty()) {
+        const auto current = pending.back();
+        pending.pop_back();
+        auto it = tasks_.find(current);
+        if (it == tasks_.end() || it->second.completed) continue;
+        it->second.completed = true;
+        it->second.failed = true;
+        completed_count_.fetch_add(1, std::memory_order_release);
+        cancelled_list_.push_back(current);
+        pending.insert(pending.end(), it->second.dependents.rbegin(), it->second.dependents.rend());
     }
 }
 

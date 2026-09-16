@@ -1,9 +1,10 @@
 import { createProjectAsset, undoProject, redoProject, type ProjectAssetEntry } from '../../api/client';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { createProject, getProjectHistory, listProjectAssets, openProject, type ProjectResponse } from '../../api/client';
+import { createProject, getProjectHistory, listProjectAssets, type ProjectResponse } from '../../api/client';
 import type { Dispatch } from 'react';
 import type { StudioAction } from '../studioState';
+import { openWorkspaceProject, startupWorkspace } from './useStartupWorkspace';
 interface Dependencies {
     refreshProjectAssetDocument: () => Promise<void>;
     dispatch: Dispatch<StudioAction>;
@@ -11,7 +12,7 @@ interface Dependencies {
     appendError: (error: unknown) => void;
 }
 export function useProjectWorkspace({ refreshProjectAssetDocument, dispatch, appendLog, appendError }: Dependencies) {
-    const [projectRoot, setProjectRoot] = useState('E:/phD_sysu/Framework/OpenOceanProjects/OpenOceanProject');
+    const [projectRoot, setProjectRoot] = useState(startupWorkspace.projectRoot);
     const [project, setProject] = useState<ProjectResponse['project'] | null>(null);
     const projectAssetsQuery = useQuery({
         queryKey: ['project-assets', project?.project_id],
@@ -33,7 +34,7 @@ export function useProjectWorkspace({ refreshProjectAssetDocument, dispatch, app
         onError: appendError,
     });
     const openProjectMutation = useMutation({
-        mutationFn: () => openProject(projectRoot),
+        mutationFn: () => openWorkspaceProject(projectRoot),
         onSuccess: (response) => {
             setProject(response.project);
             dispatch({ type: 'workspace/set-mode', mode: 'project' });

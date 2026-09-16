@@ -1,3 +1,4 @@
+#include "runtime_cache.hpp"
 #include "openocean/runtime/node_activation_engine.hpp"
 
 #include <algorithm>
@@ -223,8 +224,11 @@ void copy_if_present(const RunContext& source, const ContextAddress& address, Ru
     std::optional<ContextAddress> cursor = address;
     while (cursor.has_value()) {
         if (source.has_data(*cursor, node_id, pin_id, schema_id, type_id)) {
-            target.put_data(node_id, pin_id, schema_id, type_id,
-                            source.get_data(*cursor, node_id, pin_id, schema_id, type_id));
+            const Endpoint endpoint{contracts::NodeId(node_id), contracts::PinId(pin_id)};
+            auto status = target.import_data(source,
+                DataAddress{*cursor, endpoint, contracts::SchemaId(schema_id), contracts::TypeId(type_id)},
+                DataAddress{ContextAddress::root(), endpoint, contracts::SchemaId(schema_id), contracts::TypeId(type_id)});
+            if (!status.ok()) throw std::runtime_error(status.message());
             return;
         }
         cursor = cursor->parent();
@@ -344,6 +348,8 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
     }
 
     RunContext child(run_context.run_id(), run_context.workflow_name());
+    child.inherit_inline_budget(run_context);
+    child.set_external_control(run_context.shared_control());
     child.set_thread_pool(run_context.thread_pool());
     child.set_resource_manager(&run_context.resource_manager());
     child.set_cache_store(run_context.cache_store());
@@ -378,7 +384,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
     ActivationContext transaction(run_context, context, activation_id, node.node_id);
     try {
         if (cache_key.has_value() && run_context.cache_store() != nullptr) {
-            auto cached = run_context.cache_store()->get(*cache_key);
+            auto cached = detail::read_runtime_cache(*run_context.cache_store(), *cache_key);
             if (cached.ok()) {
                 const auto before_cache = child.checkpoint_node_data({node.node_id});
                 auto restored = restore_hybrid_cache_entry(node, cached.value(), child);
@@ -456,8 +462,12 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
             child.set_node_provenance_attribute(
                 node.node_id, "language.completed_with_recovery",
                 invoked.value().completed_with_recovery ? "true" : "false");
-            child.set_node_provenance_attribute(node.node_id, "language.frame_id",
-                                                invoked.value().frame_id);
+            const auto attributes = child.node_provenance_attributes(node.node_id);
+            child.set_node_provenance_attribute(
+                node.node_id,
+                attributes.contains("language.frame_id") ? "language.child_frame_id"
+                                                          : "language.frame_id",
+                invoked.value().frame_id);
             child.set_node_provenance_attribute(node.node_id, "language.state_digest",
                                                 invoked.value().state_digest);
             for (const auto& output : node.outputs) {
@@ -504,7 +514,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
         if (cache_key.has_value() && run_context.cache_store() != nullptr) {
             auto entry = build_hybrid_cache_entry(node, child);
             if (entry.ok()) {
-                const auto stored = run_context.cache_store()->put(*cache_key, entry.value());
+                const auto stored = detail::write_runtime_cache(*run_context.cache_store(), *cache_key, entry.value());
                 if (!stored.ok()) {
                     emit_cache_warning(run_context, node, "OO-HYBRID-CACHE-WRITE-001", stored);
                 }
@@ -548,6 +558,8 @@ Status NodeActivationEngine::materialize_inputs(const compiler::ExecutionPlan& p
     }
 
     RunContext child(run_context.run_id(), run_context.workflow_name());
+    child.inherit_inline_budget(run_context);
+    child.set_external_control(run_context.shared_control());
     child.set_thread_pool(run_context.thread_pool());
     child.set_resource_manager(&run_context.resource_manager());
     child.set_cache_store(run_context.cache_store());

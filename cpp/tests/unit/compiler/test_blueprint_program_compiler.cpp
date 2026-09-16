@@ -396,3 +396,26 @@ TEST_CASE("call closure depth is bounded before recursive compilation",
     CHECK(result.diagnostics.back().field_path.find(chain.back().asset_id.value()) !=
           std::string::npos);
 }
+
+TEST_CASE("Callable closure charges reused definitions once and enforces aggregate nodes", "[compiler][performance]") {
+    auto root = asset("11111111-1111-4111-8111-111111111111", "workflow_blueprint");
+    auto leaf = asset("22222222-2222-4222-8222-222222222222", "function_blueprint",
+                      blueprint::CallableKind::kPureFunction);
+    add_language_node(leaf, "entry", blueprint::LanguageNodeKind::kEntry);
+    add_language_node(leaf, "return", blueprint::LanguageNodeKind::kReturn);
+    add_language_node(root, "first", blueprint::LanguageNodeKind::kCall, leaf.asset_id.value());
+    add_language_node(root, "second", blueprint::LanguageNodeKind::kCall, leaf.asset_id.value());
+    root.dependencies.push_back({leaf.asset_id, std::string("function_blueprint"), std::nullopt});
+    std::map<project::AssetId, project::BlueprintAsset> assets{{root.asset_id, root}, {leaf.asset_id, leaf}};
+    const auto registry = registry_for(assets);
+    auto resolver = [&](const project::AssetId& key) { return Result<project::BlueprintAsset>::Ok(assets.at(key)); };
+    compiler::BlueprintProgramCompiler compiler;
+    auto options = permissive_options();
+    options.max_nodes = 4;
+    REQUIRE(compiler.compile(root, registry, resolver, options).ok());
+    options.max_nodes = 3;
+    const auto rejected = compiler.compile(root, registry, resolver, options);
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE(std::any_of(rejected.diagnostics.begin(), rejected.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-LANGUAGE-BUDGET"; }));
+}

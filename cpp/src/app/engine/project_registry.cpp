@@ -53,9 +53,7 @@ Result<ProjectSummary> ProjectService::create_project(const fs::path& root, std:
 
 Result<ProjectSummary> ProjectService::open_project(const fs::path& root,
                                                     project::ProjectOpenMode mode) {
-    auto store = project::ProjectStore::open(root, mode);
-    if (store.is_error()) return Result<ProjectSummary>::Error(store.status());
-    auto workspace = project::ProjectWorkspace::open(std::move(store).value());
+    auto workspace = project::ProjectWorkspace::open(root, mode);
     if (workspace.is_error()) return Result<ProjectSummary>::Error(workspace.status());
     auto handle = std::make_shared<ProjectHandle>(std::move(workspace).value());
     handle->workspace.set_asset_validator(

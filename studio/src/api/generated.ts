@@ -294,6 +294,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ops/faults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Faults */
+        get: operations["faults_ops_faults_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/faults/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Faults */
+        post: operations["retry_faults_ops_faults__run_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ops/health": {
         parameters: {
             query?: never;
@@ -328,6 +362,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ops/performance-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Performance Policy */
+        get: operations["performance_policy_ops_performance_policy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ops/resources": {
         parameters: {
             query?: never;
@@ -354,6 +405,23 @@ export interface paths {
         };
         /** Runs */
         get: operations["runs_ops_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/runs/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runs Page */
+        get: operations["runs_page_ops_runs_page_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -424,6 +492,40 @@ export interface paths {
         put?: never;
         /** Build an .apkg through the official canonical builder */
         post: operations["build_plugin_plugins_build_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plugin Catalog */
+        get: operations["plugin_catalog_plugins_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/catalog/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Plugin Catalog */
+        post: operations["refresh_plugin_catalog_plugins_catalog_refresh_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -524,6 +626,23 @@ export interface paths {
         };
         /** Resolve an installed composite package dependency lock */
         get: operations["composite_dependency_graph_plugins__plugin_id___plugin_version__composite_dependencies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/{plugin_id}/{plugin_version}/editor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plugin Editor Description */
+        get: operations["plugin_editor_description_plugins__plugin_id___plugin_version__editor_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2082,6 +2201,17 @@ export interface components {
             /** Package Path */
             package_path: string;
         };
+        /** CatalogDiagnostic */
+        CatalogDiagnostic: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Plugin Id */
+            plugin_id: string;
+            /** Plugin Version */
+            plugin_version: string;
+        };
         /** CleanupItem */
         CleanupItem: {
             /**
@@ -2296,6 +2426,11 @@ export interface components {
             /** Target Pin Id */
             target_pin_id: string;
         };
+        /**
+         * ConnectionState
+         * @enum {string}
+         */
+        ConnectionState: "healthy" | "unavailable";
         /** ContractEndpoint */
         ContractEndpoint: {
             /**
@@ -2763,6 +2898,11 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /**
+             * Exhausted
+             * @description True when the page reaches the current event tail.
+             */
+            exhausted: boolean;
+            /**
              * Next Sequence
              * @description Pass this as sequence on the next poll.
              */
@@ -2778,6 +2918,20 @@ export interface components {
              * @description Run id.
              */
             run_id: string;
+        };
+        /** FaultListResponse */
+        FaultListResponse: {
+            /** Faults */
+            faults: components["schemas"]["RunFaultResponse"][];
+            /** Ok */
+            ok: boolean;
+        };
+        /** FaultRetryResponse */
+        FaultRetryResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Retry Accepted */
+            retry_accepted: boolean;
         };
         /** FileContentResponse */
         FileContentResponse: {
@@ -3126,10 +3280,21 @@ export interface components {
             /** Updated Unix */
             updated_unix: number;
         };
+        /** OpsRunsPageResponse */
+        OpsRunsPageResponse: {
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Runs */
+            runs: components["schemas"]["OpsRunSummary"][];
+        };
         /** OpsRunsResponse */
         OpsRunsResponse: {
             /** Lifecycle */
             lifecycle?: string | null;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Ok */
             ok: boolean;
             /** Runs */
@@ -3160,6 +3325,20 @@ export interface components {
              * @default
              */
             reason: string;
+        };
+        /** PluginCatalogResponse */
+        PluginCatalogResponse: {
+            /** Diagnostics */
+            diagnostics: components["schemas"]["CatalogDiagnostic"][];
+            /**
+             * Identity
+             * @description Opaque generation identity; consumers compare it as a whole.
+             */
+            identity: (string | number)[][];
+            /** Ok */
+            ok: boolean;
+            /** Packages */
+            packages: components["schemas"]["PluginEntry"][];
         };
         /** PluginEntry */
         PluginEntry: {
@@ -3261,6 +3440,13 @@ export interface components {
              * @default
              */
             abi_version: string;
+            /**
+             * Cleanup Warnings
+             * @description Installation receipt remains valid; these owned upload paths require cleanup reconciliation.
+             */
+            cleanup_warnings?: {
+                [key: string]: string;
+            }[];
             /**
              * Generation
              * @description Registry generation after install.
@@ -3401,10 +3587,20 @@ export interface components {
         /** ReconcileRequest */
         ReconcileRequest: {
             /**
+             * After
+             * @default
+             */
+            after: string;
+            /**
              * Dry Run
              * @default true
              */
             dry_run: boolean;
+            /**
+             * Limit
+             * @default 100
+             */
+            limit: number;
             /**
              * Stuck Seconds
              * @default 600
@@ -3417,6 +3613,8 @@ export interface components {
             candidates: string[];
             /** Dry Run */
             dry_run: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Ok */
             ok: boolean;
             /** Reconciled */
@@ -3424,6 +3622,11 @@ export interface components {
             /** Stuck Seconds */
             stuck_seconds: number;
         };
+        /**
+         * ReconciliationState
+         * @enum {string}
+         */
+        ReconciliationState: "none" | "required" | "in_progress" | "resolved" | "manual_required";
         /** RecoveryListResponse */
         RecoveryListResponse: {
             /** Candidates */
@@ -3476,6 +3679,21 @@ export interface components {
              * @default true
              */
             write_report: boolean;
+        };
+        /** RunFaultResponse */
+        RunFaultResponse: {
+            /** Attempts */
+            attempts: number;
+            /** Recovery Condition */
+            recovery_condition: string;
+            /** Resource */
+            resource: string;
+            /** Retry State */
+            retry_state: string;
+            /** Run Id */
+            run_id: string;
+            /** Scope */
+            scope: string;
         };
         /**
          * RunRequest
@@ -3543,22 +3761,48 @@ export interface components {
          *     }
          */
         RunResponse: {
+            /** Command Receipt */
+            command_receipt?: {
+                [key: string]: unknown;
+            } | null;
+            /** Confirmed Lifecycle */
+            confirmed_lifecycle?: string | null;
+            /** @default healthy */
+            connection_state: components["schemas"]["ConnectionState"];
+            /** Host Generation */
+            host_generation?: number | null;
             /**
              * Lifecycle
              * @description Run lifecycle state.
              */
             lifecycle: string;
+            /** Observation Error */
+            observation_error?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Ok
              * @description True only for accepted starts or completed successful runs.
              */
             ok: boolean;
             /**
+             * Reconciliation Attempts
+             * @default 0
+             */
+            reconciliation_attempts: number;
+            /** @default none */
+            reconciliation_state: components["schemas"]["ReconciliationState"];
+            /**
              * Report Path
              * @description HTML report path inside workspace.
              * @default
              */
             report_path: string;
+            /**
+             * Request Id
+             * @default
+             */
+            request_id: string;
             /**
              * Result
              * @description Host/Runner status summary.
@@ -4534,6 +4778,57 @@ export interface operations {
             };
         };
     };
+    faults_ops_faults_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FaultListResponse"];
+                };
+            };
+        };
+    };
+    retry_faults_ops_faults__run_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FaultRetryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_ops_health_get: {
         parameters: {
             query?: never;
@@ -4585,6 +4880,28 @@ export interface operations {
             };
         };
     };
+    performance_policy_ops_performance_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     resources_ops_resources_get: {
         parameters: {
             query?: never;
@@ -4608,6 +4925,8 @@ export interface operations {
     runs_ops_runs_get: {
         parameters: {
             query?: {
+                after?: string;
+                limit?: number;
                 lifecycle?: string | null;
             };
             header?: never;
@@ -4623,6 +4942,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpsRunsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runs_page_ops_runs_page_get: {
+        parameters: {
+            query?: {
+                after?: string;
+                limit?: number;
+                lifecycle?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsRunsPageResponse"];
                 };
             };
             /** @description Validation Error */
@@ -4738,6 +5090,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plugin_catalog_plugins_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginCatalogResponse"];
+                };
+            };
+        };
+    };
+    refresh_plugin_catalog_plugins_catalog_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginCatalogResponse"];
                 };
             };
         };
@@ -4924,6 +5316,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompositeDependencyGraphResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plugin_editor_description_plugins__plugin_id___plugin_version__editor_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+                plugin_version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInspectResponse"];
                 };
             };
             /** @description Validation Error */
@@ -6026,6 +6450,7 @@ export interface operations {
         parameters: {
             query?: {
                 sequence?: number;
+                limit?: number;
             };
             header?: never;
             path: {

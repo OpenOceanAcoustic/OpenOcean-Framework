@@ -1,139 +1,82 @@
-# OpenOcean Framework current context
+# OpenOcean Framework 当前状态
 
-## 当前结论与边界
+## 当前任务与结论
 
-产品 `0.0.2-alpha.1`，当前分支 `feat/structured-interfaces`，本轮基线 `9ee152c`。
-本轮完成全局字符串接口审计与结构化改造，范围包括 Framework 和兄弟 Domain-Marine。
-**结论仅限实现、编译与静态审计；工作包 Implementing；Verified=false，Production Closed=false。**
-测试、E2E、基准及压力验收按用户要求暂缓／未运行。完整证据见
-[结构化集成索引](docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_INTEGRATION.md)、
-[兼容迁移说明](docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_COMPATIBILITY.md)和
-[逐项审计账本](audit/structured-interfaces.json)。
-上一轮领域实现和历史证据保存在
-[改造前快照](docs/framework/当前/后M20开发日志/2026-09-14_PRE_STRUCTURED_CONTEXT.md)，不能认证当前代码。
+通用蓝图基础设施仍处于 **Implementing**；2026-09-16 性能审计的 P01—P10 已实施并完成
+受影响范围的聚焦验证，但整个 Framework 未达到 Production Closed。
+产品 0.0.2-alpha.1；集成分支 feat/structured-interfaces，HEAD f30770e8 之外存在保留的工作树改动。
+独立 worktree 的实现提交通过 patch 集成，因此 HEAD 不能单独代表当前源码。
+Domain-Marine、模型算法和插件市场暂停；不改物理参数，不删除历史来缓解资源问题。
 
-OpenOcean 保持通用 Blueprint-style simulation framework。公共领域类型归独立
-`OpenOcean-Framework-Domain-Marine`，Field-Core 通过 worker 内显式桥接消费它们。
-Framework 主进程和公共领域类型均不链接 Field-Core 或模型实现。
-长期约束：[AGENTS.md](AGENTS.md)；产品要求：[0.0.2 closure](docs/framework/当前/宏大里程碑/PBE-1_Production_Blueprint_Engine/INFRASTRUCTURE_002.md)。
+## 架构与语义
 
-资产 revision → 固定依赖闭包 → 数据／控制／调用图校验 → 不可变分层程序 → Runner／调用帧 → Artifact／State → Snapshot／Trace。
-即时数据图无环，控制循环显式有界，插件嵌套可复用但禁止递归。运行阶段不能追随可变编辑图或新发布版本。
+保留 Core／Service／Studio／Distribution 和 12 个 C++ 模块，模块归属由
+`cpp/modules/modules.json` 与各模块清单约束。Foundation、Contracts、Identity、Storage、
+Observability、Project、Compiler、Process、Runtime、Plugin Package、Plugin Execution、Application。
 
-## 实际模块与组件结构
+资产快照 → 精确依赖解析 → 数据／控制／调用图校验 → 分层程序 → Runner／调用帧 →
+Payload／Artifact／State → Snapshot／Trace／Report。
 
-Core／Service／Studio／Distribution 保留四层职责。12 个 C++ 模块由
-`cpp/modules/modules.json` 与各 `module.json` 定义：Foundation、Contracts、Identity、
-Storage、Observability、Project、Compiler、Process、Runtime、Plugin Package、Plugin Execution、Application。
-`openocean_core` 聚合模块对象。`cpp/tools/tools.json` 独立登记 9 个工具的源码、私有头和依赖。
-CMake 与 `scripts/quality_gates/check_modules.py` 拒绝未知依赖、归属冲突、私有越界和依赖环；
-`--changed` 输出受影响模块及测试。yaml-cpp 归 Foundation，libarchive 归 Plugin Package，SDK 保留实现依赖边界。
+即时数据 DAG 无环；控制流允许显式有界循环；嵌套调用允许复用、拒绝递归。
+`PreparedLanguageProgram` 现在共享不可变 callable 运行计划、节点索引、按目标节点的入边索引和预编码固定载荷；
+调用帧投影实例地址与局部状态，不再逐帧复制完整 ExecutionPlan，也不逐激活扫描全边集。
 
-| 所有者 | 组件与状态边界 |
-| --- | --- |
-| Application / Engine | `cpp/src/app/engine/`：SessionService 独占编辑文档/revision，ProjectService 管句柄并委托 Project 事务，GraphEditor 预留并提交编辑，RunPreparation/PreparedRunFactory 解析并冻结 PreparedRun，RunService 拥有记录/线程/资源，ObservationService 只读，PluginService 协调维护 |
-| Plugin Package | SDK spec/validation、codegen、build/composite build、archive/files、inspection/install、examples 独立实现；公开 sdk.cpp 为兼容入口 |
-| Runtime / Observability | DAG 编排复用调度/激活；绑定、映射、缓存和 Snapshot 会话拆分；Trace recorder/codec/storage/query 分离 |
-| Process / Plugin Execution | worker budget、lease、persistent session、bounded I/O 和 pool policy 分离；Python 分为规格、编解码、payload、声明和执行适配，OS 进程生命周期委托 Process |
-| AppHost / Service | AppHost 领域命令与编解码共用 Engine；Service `services/engine/` 显式组装，共享单一 AppHost、仓库与会话事务协调；HostChannel 按进程 generation 拥有有界传输 |
-| Studio | `studio/scratch/` 各领域 hook；资产会话编辑队列与 run_id 观察隔离；`api/client.ts` 兼容导出，领域客户端独立 |
+## 已有实现及当前证据
 
-详细职责图、锁规则和状态所有权表见审计索引。模块私有接口不安装到 SDK，不新建第二条 Runtime 路径。
+- 独立本地控制通道，普通响应背压不立即销毁控制连接。
+- 幂等暂停/取消使用 volatile 回执策略，送达 Engine 前不等待普通磁盘回执；
+  request identity、host generation 和未知结果对账仍保留；Host shutdown 仍是 durable mutation。
+- 业务状态、通信健康、对账状态分离；未知修改不自动重放。
+- 持久命令回执、原响应及大响应文件查询；身份、大小和摘要验证。
+- 目录健康条目与诊断、部分编译完成缓存和累计预算。
+- 编译准备按精确依赖闭包缓存共享不可变目录，无关包冲突不污染本次准备。
+- Trace 热页按 device/volume + inode/file-id、大小、mtime 和期望摘要复用已验证结果；运行事件使用段范围、有界页
+  和有界异步 writer。
+- Service 兼容列表、游标列表和对账都使用显式有界元数据页及 lifecycle/id 索引；
+  Studio 图转换建立精确模板索引。
+- Project checkpoint v3 是指向链式内容寻址历史段的小锨点，一次保存仅写新增历史尾；
+  v2 保持可读并在下次保存迁移。
+- 64 callable／256 地址段边界及暂停恢复身份回归已补齐。
+- 回收 join 失败保留线程句柄、准入与故障；有界自动重试和显式重试。
+- 常规 Service cleanup 不再删除结果、场景与历史，拒绝旧候选及伪造 cache 标签。
+  Service 暂不执行任何资源删除；Storage 租约回收及显式历史删除尚未接入。
 
-## 当前契约与平台状态
+最新实现与命令证据见
+[基础设施实施记录](docs/framework/当前/后M20开发日志/2026-09-16_INFRASTRUCTURE_COMPLETION.md)。
+本轮 P01—P10 的实施、测试结果、已知失败和未执行门禁见
+[性能修复实施记录](docs/framework/当前/后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_IMPLEMENTATION.md)。
+原始 DAG／Hybrid 聚焦审计见
+[功能与稳定性审计](docs/framework/当前/后M20开发日志/2026-09-16_GLOBAL_CAPABILITY_STABILITY_AUDIT.md)，
+其中 GA 深度及恢复夹具的失败已由后续独立证据修复，原记录保留。
 
-| 契约 | 当前实现 | 本轮验证状态 |
-| --- | --- | --- |
-| REST / AppHost / ABI | v1，保留 package_execution_kind | C++/Service/Studio 编译与类型检查；真实跨进程契约回归未运行 |
-| Package | 保留旧 v2；新 spec v3 按语义声明 domain_contracts.v1 / structured_values.v1，python_worker kind；非执行契约 catalog | 精确描述闭包及类型/格式检查；跨 catalog 与插件安装的崩溃原子性不作保证 |
-| Worker | 普通 v3、simulation v4 | Linux 编译；故障和 Windows 回归未运行 |
-| Identity / checkpoint | semantic_identity.v3；Hybrid v5、Language v2、Simulation v3 | 旧 checkpoint 拒绝恢复；旧 Snapshot 只读；回归未运行 |
-| Shared Artifact | shared.v2，Linux shm_open/mmap、Windows mapping | 清理所有权修复；物理预算和平台运行验证未执行 |
-| 运行资源 | 上限 4 runs、8 workers、512 MiB；完成后释放运行资源并保留历史 | 编译与静态审计；真实重叠、取消隔离与资源归零待运行 |
-| Domain SDK | contract-package.v1；ContractTraits、DomainContractRegistry、SemVer requirement resolver；Python openocean_sdk | 版本范围只在准备时解析为精确锁；新包不改旧锁 |
-| 展示 | openocean.scalar-grid.v1，Snapshot 持久化摘要 URI、Service 有界读取、Studio 通用网格 | 8 MiB/65536 cells；动态与浏览器回归未运行 |
+## 尚未关闭的工作包
 
-Process 隔离承诺故障隔离及受管资源回收，不承诺抵御主动逃逸的恶意代码。
-失败清理保持归属；Engine 发现无法完成资源清理时拒绝新运行，不能伪装成功。
+| 包 | 未完成部分 |
+|---|---|
+| W1 / SA01 | 最终关闭流程、更多回调与登记失败注入；当前 reaper 保护不覆盖所有关闭故障 |
+| W2 / SA05 | volatile 回执已用于幂等暂停/取消；更广泛控制与 Snapshot 依赖、重启对账和故障注入仍需收口 |
+| W3 / SA03 | Python 文件提前 release、父事务租约、根提交清单、崩溃回收及 checkpoint 引用 |
+| W4 / SA02、SA04 | 持久运行账本、重启未知占槽、暂停准入、人工决策审计、事件附件和全引擎待提交预算 |
+| W5 / SA06 | 轻量调用帧和闭包解析复用已落地；完整根图／项目／插件累计预算及规模认证仍需收口 |
+| W6 / SA07 | 运行闭包局部编译目录与无关冲突隔离已落地；Studio 目录诊断、预算和大目录压力仍需收口 |
+| W7 / SA08 | 稳定有界事件游标、事件段索引和 Trace 不可变热缓存已落地；查询内存预算、冷读磁盘偏移索引和排他历史删除仍需收口 |
 
-## 结构化工作包与状态所有权
+GA01／GA02 已有修复与聚焦证据；SA01—SA08 不得标记全部关闭。
 
-| 工作包 | 实现 / 接口 | 后续验证 |
-|---|---|---|
-| Foundation / Contracts | 有界 JSON/YAML、对象 codec、嵌套 ParameterSet、FieldPath、Identifier、SemVer | 转义/重复键/数字预算、生命周期与跨语言用例 |
-| Identity / Runtime / Compiler | typed keys、准备路径、显式资产/节点来源、v3 身份、新 checkpoint | 分隔符/Unicode、嵌套状态、恢复/取消与数值模型对照 |
-| Process / Plugin Execution | worker 对象请求、结构化工厂与缓存键、Command variant 参数 | 真实进程故障、资源和并发隔离 |
-| SDK / Package / Marine | 对象声明和包描述、有限读入、显式模型 Request/Options/ResourceGrant | 三包安装与模型闭环、跨语言语义一致性 |
-| AppHost / Service / Studio | typed request、对象文档及版本适配、字段路径、handle/选择映射、校验编辑状态 | REST/浏览器、过期响应与并行编辑 |
-| 集成 | 模块、SDK 导出、审计清单/门禁、编译/类型/格式记录 | 恢复运行测试后再讨论 Verified |
+## 验证规则与演示
 
-计算转换使用类型化函数，生命周期对象独占状态；JSON 文本只保留在协议/文件/旧 DTO 边界。
-SDK Python 的 `semantic_digest` 使用统一语义字节文法和显式 SHA-256；不是 native XXH64 四通道缓存摘要。
-普通字符串不会被当成嵌套 JSON；旧接口的静默零值/默认坐标不再兼容。
-C++ 需重编译；领域 worker 和 native 同步打包；不更改公共领域描述或独立模型源码。
+本轮实际执行了受影响 C++ 目标构建、聚焦 C++/Service/Studio 回归、Studio 生产构建、
+OpenAPI 锁、模块和结构化接口门禁。没有执行全量测试、模型求解、真实浏览器产品 E2E、
+压力、长时、sanitizer、覆盖率或跨平台生产认证。
+通过结果按实现批次记录，不能再笼统标记“全部测试未运行”，也不能宣称长期稳定。
 
-## 领域增量与依赖链
+前端 50002；后端仅本地 8765。进程与备份信息位于 `build/demo-50002/services.json`。
+运行中进程不会自动加载新原生二进制；替换前检查活动、暂停、未知占用并备份 workspace。
 
-描述唯一来源 → 生成 C++/Python 类型、codec、traits/表单 → typed Node 接口 → APKG →
-后端完整对象候选分析与 revision 事务 → 不可变依赖锁 → Runner/受管 Python worker →
-领域校验与模型桥接 → 公共结果/显式网格投影 → Snapshot/Service/Studio。
+## 规则与历史索引
 
-`marine-base → marine-environment → acoustic-field` 表示消费顺序；新信号包可以依赖已有包，
-不能让旧包反向依赖新包。每个包独立版本、描述摘要与 CMake target，Python 聚合 wheel 提供安装便利。
-继承、显示名和字段相似不授予兼容身份；公共视图是显式投影后的真实 Base 输出。
-自动连线只处理数据；输入占用、歧义、循环、revision 冲突不能靠猜测修复。
-
-| 本轮工作包 | 已实现 / 所有权 | 下一步 |
-| --- | --- | --- |
-| G0 | 描述、端口、闭包与版本身份；冻结文档 | 兼容变化走 ADR |
-| W1 | Framework SDK 生成器、C++/Python 绑定、registry/catalog、精确锁与结构校验 | 执行跨语言/安装/缓存回归 |
-| W2 | 独立领域库三个公共包、物理校验、示例与类型 | 执行一致性、单位/形状及增量兼容回归 |
-| W3 | Application 自动连接；Service/Studio 参数与端口、通用网格展示 | 真后端浏览器流程 |
-| W4 | 配置/导入、Field-Core 桥接、Bellhop2D/RAM 受管插件 | 两模型真实闭环、取消/失败与数值验证 |
-| W5 | 三个包构建、SDK 消费编译、蓝图生成、文档与静态审计 | 按用户后续安排恢复运行验收 |
-
-所有包仍为 Implementing；组件源码合入不等于工作流状态 Integrated 或 Verified。
-本轮未关闭前一轮 Engine/Process/Artifact/Service/Studio 的运行验证缺口。
-
-## 前轮基础设施工作包与交接
-
-| 工作包 | 所属 / 状态 | 下一步 |
-| --- | --- | --- |
-| Engine / 项目运行协调 | Application；Implementing | 执行编辑/维护/运行并发、异常与暂停取消回归 |
-| SDK / 安装 | Plugin Package；Implementing | 执行写锁/回滚回归；设计闭包崩溃恢复事务 |
-| Runtime / Python / Process | Runtime、Observability、Process、Plugin Execution；Implementing | 嵌套状态与提交回归、资源失败/管道回归、平台检查 |
-| AppHost / Service | Application 工具、Service；Implementing | 有界传输、故障 generation、真实契约验证 |
-| Studio / API | Studio；Implementing | 过期响应/修订冲突回归和真后端浏览器流程 |
-| 集成 / 文档 | 根构建、模块/工具清单、SDK 导出、事实索引；Implementing | 固定行为提交后恢复相应测试门禁 |
-
-每包使用独立 worktree、分支和构建目录；根索引由集成负责人维护，各包审计保留在独立记录中。
-实现、静态修复已经汇入开发分支，不意味着达到工作流状态 Integrated 或 Verified。
-
-## 未关闭风险与后续门禁
-
-- 本轮所有运行测试暂缓，历史通过数字不能认证新代码。包括运行状态、嵌套帧隔离、失败输出提交、checkpoint 身份和原子写失败，都必须重新运行相应回归。
-- SDK 写者互斥不等于整个复合闭包的崩溃原子性；跨独立进程的安装与 Engine 活动运行之间尚无共享租约。部分 HotReload generation 回退和清理重试仍需事务协议。
-- Engine 结束运行的元数据、诊断和每运行事件环保留到 Engine 生命周期结束；尚无自动历史淘汰。释放线程/worker/共享区不代表历史内存有全局上界。
-- Service 全部 HTTP body/结果文件内存限制、Windows Job/继承管道和清理失败场景仍需完整验证。
-- 标准 Trace 的历史磁盘开销约 35.6%，仍高于 5%；本轮未重测或宣称解决。
-- 历史覆盖率仍未达门禁（修改行 75.322%、分支 39.664%、关键链 82.098%）；搬迁不豁免覆盖率，当前未生成新报告。
-- Linux 最终 sanitizer/完整测试、Windows UCRT/MSVC/clang-cl、真 Service 浏览器 E2E、外部插件与干净发布物、1h/8h 稳定性均未完成本候选认证。
-- Windows 8 小时验收由用户明确暂缓；本轮其余测试也暂缓，均不记为通过。Linux 干净产品 bundle 尚待完善。
-- 前轮历史参考依赖锁：插件 `bd6204e7e63bd6d70c0e980690173910d80d2d4d`，Field-RayMode 模型 `4d3cfdf225805579f554716c911b67f72c4b8f17`。本轮没有重新运行插件数值/执行认证。
-
-[重构前历史证据快照](docs/framework/当前/后M20开发日志/2026-09-13_PRE_DECOUPLING_CONTEXT.md)保留原测试、覆盖率、性能与网络记录，均注明历史性质。
-
-领域模型精确源码锁见领域仓库 `models.lock.json`：Core 51f7f44、RayMode 4d3cfdf、PE e42cea0。
-本轮仅编译模型与 CPython 扩展、构建包，未执行求解器。首批桥接为二维单源单频子集；
-Python NumericField 只物化授权 float64_le 文件 Artifact，结果有界内联。
-三维/时间公共类型不意味着这两个模型接受全部表示。大结果 Artifact 发布、共享内存物化及跨平台产品认证仍需扩展/验证。
-
-
-## 本轮核验锚点
-
-最后产品行为提交 `6620ebc`，Domain-Marine 行为提交 `8fe2a41`；此后的集成提交仅补充账本、静态门禁及文档。
-2026-09-14 核验：Framework 549 个、Domain 22 个非测试源码文件，651 条当前候选全部登记；
-212 个本轮改动 C++ 文件格式合格，12 个模块无边界违规。源码扫描不代表语义形式证明。
-Linux AppHost/Builder/Installer/SDK、Studio 类型和生产构建、Python 语法、OpenAPI 锁定检查通过。
-仓外 SDK 和 Marine 原生模块编译、三个 APKG 构建完成；没有执行回归、模型计算或浏览器流程。
-可追溯产物：`build/structured-evidence/index.json` 和兄弟领域仓 `build/structured-*.log`。
+- 长期规则：[根 AGENTS](AGENTS.md)、[文档规则](docs/framework/AGENTS.md)。
+- [协议与存储 ADR](docs/framework/当前/后M20开发日志/2026-09-16_SA_PROTOCOL_STORAGE_ADR.md)。
+- [结构化兼容说明](docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_COMPATIBILITY.md)。
+- [性能修复账本](audit/backend-performance-remediation.json)、[SA 账本](audit/sa-remediation-2026-09-16.json)。
+- [原状态全文快照](docs/framework/当前/后M20开发日志/2026-09-16_PRE_OWNERSHIP_CONTEXT.md)仅用于追溯。

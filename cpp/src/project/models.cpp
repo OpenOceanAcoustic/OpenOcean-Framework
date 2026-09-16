@@ -67,7 +67,7 @@ Status AssetReference::validate() const {
 }
 
 Status BlueprintProjectManifest::validate() const {
-    if (format != kProjectManifestFormat || format_version != kProjectManifestVersion) {
+    if (format != kProjectManifestFormat || (format_version != 1 && format_version != 2)) {
         return model_error(ErrorCode::kSchemaViolation, "Unsupported project manifest format",
                            "format");
     }

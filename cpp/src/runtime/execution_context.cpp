@@ -53,7 +53,8 @@ Result<ContextAddress> ContextAddress::from_segments(
     std::vector<ContextSegment> segments) noexcept {
     if (segments.empty() || segments.size() > kMaxDepth) {
         return Result<ContextAddress>::Error(
-            invalid_context("ContextAddress must contain between 1 and 64 segments"));
+            invalid_context("ContextAddress must contain between 1 and " +
+                            std::to_string(kMaxDepth) + " segments"));
     }
     if (segments.front().kind != ContextSegmentKind::kRoot || segments.front().value != "root") {
         return Result<ContextAddress>::Error(
@@ -84,7 +85,8 @@ Result<ContextAddress> ContextAddress::child(ContextSegmentKind kind,
     }
     if (segments_.size() >= kMaxDepth) {
         return Result<ContextAddress>::Error(
-            invalid_context("ContextAddress exceeds the maximum hierarchy depth"));
+            invalid_context("ContextAddress exceeds its address-segment budget of " +
+                                std::to_string(kMaxDepth)));
     }
     auto next = segments_;
     next.push_back(ContextSegment{kind, std::move(value)});
@@ -164,7 +166,7 @@ Status ActivationContext::commit() noexcept try {
                                   contracts::TypeId(value.type_id)},
                       std::move(value.payload));
     }
-    auto published = run_context_->publish_data_batch(std::move(batch));
+    auto published = run_context_->publish_data_batch(std::move(batch), true);
     if (!published.ok()) return published;
     staged_data_.clear();
     committed_ = true;

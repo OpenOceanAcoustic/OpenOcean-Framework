@@ -9,7 +9,7 @@ std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
     if (kind == CommandKind::kProbe) {
         auto out = command_success(name);
         out["host"] = "openocean_app_host";
-        out["capabilities"] = Json::array({"structured_documents.v1", "field_path_segments.v1"});
+        out["capabilities"] = Json::array({"structured_documents.v1", "field_path_segments.v1", "concurrent_commands.v1", "plugin_editor_description.v1", "independent_control.v1", "command_receipt_results.v1"});
         out["version"] = openocean::library_version().to_string();
         out["workspace_root"] = workspace_root.string();
         auto plugins = engine.list_plugins();

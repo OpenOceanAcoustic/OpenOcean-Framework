@@ -1,11 +1,10 @@
 #include "openocean/hashing/sha256.hpp"
-
-#include <array>
+#include <algorithm>
 #include <bit>
-#include <cstdint>
-#include <vector>
+#include <limits>
+#include <stdexcept>
 namespace openocean::hashing {
-std::string sha256(std::string_view bytes) {
+void Sha256::compress(const std::uint8_t* block) {
     constexpr std::array<std::uint32_t, 64> k{
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -17,50 +16,67 @@ std::string sha256(std::string_view bytes) {
         0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
         0xc67178f2};
-    std::array<std::uint32_t, 8> h{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                                   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    std::vector<std::uint8_t> data(bytes.begin(), bytes.end());
-    const auto bits = static_cast<std::uint64_t>(bytes.size()) * 8;
-    data.push_back(0x80);
-    while (data.size() % 64 != 56) data.push_back(0);
-    for (int i = 7; i >= 0; --i) data.push_back(static_cast<std::uint8_t>(bits >> (i * 8)));
-    for (std::size_t offset = 0; offset < data.size(); offset += 64) {
-        std::array<std::uint32_t, 64> w{};
-        for (std::size_t i = 0; i < 16; ++i)
-            for (std::size_t j = 0; j < 4; ++j) w[i] = (w[i] << 8) | data[offset + i * 4 + j];
-        for (std::size_t i = 16; i < 64; ++i) {
-            const auto s0 = std::rotr(w[i - 15], 7) ^ std::rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            const auto s1 = std::rotr(w[i - 2], 17) ^ std::rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-        auto [a, b, c, d, e, f, g, hh] = h;
-        for (std::size_t i = 0; i < 64; ++i) {
-            const auto t1 = hh + (std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25)) +
-                            ((e & f) ^ ((~e) & g)) + k[i] + w[i];
-            const auto t2 = (std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22)) +
-                            ((a & b) ^ (a & c) ^ (b & c));
-            hh = g;
-            g = f;
-            f = e;
-            e = d + t1;
-            d = c;
-            c = b;
-            b = a;
-            a = t1 + t2;
-        }
-        h[0] += a;
-        h[1] += b;
-        h[2] += c;
-        h[3] += d;
-        h[4] += e;
-        h[5] += f;
-        h[6] += g;
-        h[7] += hh;
+    std::array<std::uint32_t, 64> w{};
+    for (std::size_t i = 0; i < 16; ++i)
+        for (std::size_t j = 0; j < 4; ++j) w[i] = (w[i] << 8) | block[i * 4 + j];
+    for (std::size_t i = 16; i < 64; ++i) {
+        const auto s0 = std::rotr(w[i - 15], 7) ^ std::rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        const auto s1 = std::rotr(w[i - 2], 17) ^ std::rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
+    auto [a, b, c, d, e, f, g, hh] = state_;
+    for (std::size_t i = 0; i < 64; ++i) {
+        const auto t1 = hh + (std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25)) +
+                        ((e & f) ^ ((~e) & g)) + k[i] + w[i];
+        const auto t2 = (std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22)) +
+                        ((a & b) ^ (a & c) ^ (b & c));
+        hh = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2;
+    }
+    state_[0] += a;
+    state_[1] += b;
+    state_[2] += c;
+    state_[3] += d;
+    state_[4] += e;
+    state_[5] += f;
+    state_[6] += g;
+    state_[7] += hh;
+}
+void Sha256::update(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() > UINT64_MAX / 8 - size_) throw std::length_error("SHA256 input exceeds length encoding");
+    size_ += bytes.size();
+    for (auto byte : bytes) {
+        pending_[pending_size_++] = byte;
+        if (pending_size_ == 64) { compress(pending_.data()); pending_size_ = 0; }
+    }
+}
+std::string Sha256::finalize() const {
+    auto copy = *this;
+    const auto bits = copy.size_ * 8;
+    copy.pending_[copy.pending_size_++] = 0x80;
+    if (copy.pending_size_ > 56) {
+        std::fill(copy.pending_.begin() + static_cast<std::ptrdiff_t>(copy.pending_size_), copy.pending_.end(), 0);
+        copy.compress(copy.pending_.data());
+        copy.pending_size_ = 0;
+    }
+    std::fill(copy.pending_.begin() + static_cast<std::ptrdiff_t>(copy.pending_size_), copy.pending_.end(), 0);
+    for (std::size_t i = 0; i < 8; ++i) copy.pending_[63-i] = static_cast<std::uint8_t>(bits >> (i * 8));
+    copy.compress(copy.pending_.data());
     std::string out = "sha256:";
     constexpr char hex[] = "0123456789abcdef";
-    for (auto word : h)
+    for (auto word : copy.state_)
         for (int i = 7; i >= 0; --i) out.push_back(hex[(word >> (i * 4)) & 15]);
     return out;
 }
-}  // namespace openocean::hashing
+std::string sha256(std::string_view bytes) {
+    Sha256 hash;
+    hash.update({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+    return hash.finalize();
+}
+}

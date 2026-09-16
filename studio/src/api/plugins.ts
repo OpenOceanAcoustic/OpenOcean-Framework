@@ -73,6 +73,7 @@ export interface PluginInterfaceMetadata {
   path: string;
   interface_json: {
     canonical_schema?: {
+      contract_package_closure?: string[];
       fields?: PluginPayloadField[];
     };
     [key: string]: unknown;
@@ -160,4 +161,10 @@ export async function buildPluginPackage(
   });
   await ensureOk(response, 'plugin package build failed');
   return response.json() as Promise<{ ok: boolean; package_path: string; builder_stdout: string }>;
+}
+
+export async function getPluginEditorDescription(pluginId: string, version: string, signal?: AbortSignal): Promise<PluginInspectResponse> {
+  const response = await apiFetch(`/api/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(version)}/editor`, { signal });
+  await ensureOk(response, 'plugin editor metadata failed');
+  return response.json();
 }

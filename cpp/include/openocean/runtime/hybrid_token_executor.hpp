@@ -1,5 +1,8 @@
 #pragma once
 
+#include <functional>
+#include <string_view>
+
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/hybrid_checkpoint.hpp"
@@ -8,6 +11,11 @@ namespace openocean::runtime {
 
 class RunContext;
 class BlueprintLanguageRuntime;
+
+struct HybridPlanProjection {
+    std::function<std::string(std::string_view)> runtime_node_id;
+    std::function<std::string(std::string_view)> source_node_id;
+};
 
 struct HybridCallRequest {
     std::string target_asset_id;
@@ -42,7 +50,8 @@ public:
     [[nodiscard]] HybridExecutionStep step(const compiler::ExecutionPlan& plan, RunContext& context,
                                            const HybridExecutionCheckpoint* checkpoint = nullptr,
                                            const HybridCallCompletion* completion = nullptr,
-                                           bool nested_frame = false) const;
+                                           bool nested_frame = false,
+                                           const HybridPlanProjection* projection = nullptr) const;
 
 private:
     const NodeExecutorRegistry* node_executors_ = nullptr;

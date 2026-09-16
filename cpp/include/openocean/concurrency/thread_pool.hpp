@@ -254,6 +254,7 @@ private:
 
     // 全局队列（溢出 / 初始放置）
     std::priority_queue<TaskEntry> global_queue_;
+    std::priority_queue<TaskEntry> global_io_queue_;
     std::size_t global_cpu_count_ = 0;
     std::size_t global_io_count_ = 0;
     mutable std::mutex global_mutex_;

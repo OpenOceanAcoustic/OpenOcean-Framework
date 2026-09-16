@@ -20,4 +20,8 @@ Status materialize_m13_inputs_for_node(const compiler::PlanNode& node,
                                        const IncomingEdgeMap& incoming_edges, RunContext& ctx,
                                        const ContractAdapterExecutorRegistry* registry,
                                        AdapterMaterializationMode mode);
+
+Status materialize_m13_edge(const compiler::PlanEdge& edge, RunContext& ctx,
+                            const ContractAdapterExecutorRegistry* registry,
+                            AdapterMaterializationMode mode);
 }  // namespace openocean::runtime::detail

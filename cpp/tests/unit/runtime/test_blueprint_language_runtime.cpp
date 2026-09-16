@@ -515,8 +515,18 @@ TEST_CASE("language calls use bounded explicit continuations and reject forged r
     runtime::RunContext context("deep", "language");
     runtime::BlueprintLanguageRuntime language(program, executors, nullptr, state);
     const auto result = language.invoke("f0", "root", {{"value", {7, 8}}}, context);
+    INFO((result.ok() ? std::string{} : result.status().message()));
     REQUIRE(result.ok());
     CHECK(result.value().outputs.at("result") == runtime::RunContext::DataPayload{7, 8});
+    auto too_deep = program;
+    too_deep.callables.back() = calling_callable("f63", "f64");
+    too_deep.callables.push_back(identity_callable("f64"));
+    runtime::RunContext depth_context("over-depth", "language");
+    runtime::BlueprintLanguageRuntime bounded(too_deep, executors, nullptr, state);
+    const auto depth_error = bounded.invoke("f0", "root", {{"value", {1}}}, depth_context);
+    REQUIRE_FALSE(depth_error.ok());
+    CHECK(depth_error.status().message().find("depth") != std::string::npos);
+    CHECK(depth_context.checkpoint_data().empty());
     program.callables.back() = calling_callable("f63", "f0");
     runtime::RunContext invalid_context("recursion", "language");
     runtime::BlueprintLanguageRuntime invalid(program, executors, nullptr, state);
@@ -894,7 +904,7 @@ TEST_CASE("hybrid and dataflow frames persist one explicit nested continuation s
         runtime::parse_hybrid_checkpoint(checkpoint.value().frames[1].hybrid_checkpoint_json);
     REQUIRE(hybrid.ok());
     CHECK(hybrid.value().pending_call.has_value());
-    CHECK(hybrid.value().version == 4);
+    CHECK(hybrid.value().version == 5);
     runtime::LanguageStateStore new_state;
     runtime::RunContext resumed("mixed-resumed", "language");
     runtime::BlueprintLanguageRuntime new_language(program, executors, nullptr, new_state);
@@ -918,6 +928,7 @@ TEST_CASE("top-level hybrid snapshot carries and resumes its suspended language 
     compiler::LanguageProgram program;
     program.root_asset_id = "root";
     program.digest = "outer-program";
+    for (auto& node : leaf.nodes) node.plugin_id = "test.language";
     program.callables = {leaf};
     const auto top = hybrid_calling_callable("top", "leaf");
     compiler::ExecutionPlan plan;
@@ -948,7 +959,22 @@ TEST_CASE("top-level hybrid snapshot carries and resumes its suspended language 
     context.set_run_snapshot_path(directory / "run.json");
     runtime::BlueprintLanguageRuntime language(program, executors, nullptr, state);
     runtime::HybridTokenExecutor engine(&executors, nullptr, &language);
+    SECTION("missing callable identity is refused before execution") {
+        plan.language.callables.front().nodes.front().plugin_id.clear();
+        const auto rejected = engine.execute(plan, context);
+        CHECK_FALSE(rejected.all_succeeded);
+        CHECK(rejected.paused == 0);
+        CHECK(calls == 0);
+        CHECK(state.snapshot().empty());
+        std::filesystem::remove_all(directory);
+        return;
+    }
+    SECTION("complete callable identity supports pause and resume") {}
     const auto paused = engine.execute(plan, context);
+    std::string pause_diagnostics;
+    for (const auto& diagnostic : context.diagnostic_sink().collect_all())
+        pause_diagnostics += diagnostic.message + "\n";
+    INFO(pause_diagnostics);
     REQUIRE(paused.paused == 1);
     auto checkpoint =
         runtime::read_hybrid_checkpoint(directory / "run.json.hybrid_checkpoint.json");

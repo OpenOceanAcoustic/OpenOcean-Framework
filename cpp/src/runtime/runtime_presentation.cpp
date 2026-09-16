@@ -12,7 +12,7 @@ Result<std::optional<std::string>> persist_scalar_grid_preview(
     const RunContext::DataPayload& payload, const std::filesystem::path& snapshot_path) {
     using ResultType = Result<std::optional<std::string>>;
     constexpr std::size_t max_bytes = 8U * 1024U * 1024U;
-    constexpr std::size_t max_cells = 65536U;
+    constexpr std::size_t max_cells = 262144U;
     if (payload.empty() || payload.size() > max_bytes) return ResultType::Ok(std::nullopt);
     // Outputs may be arbitrary binary data. A failed bounded parse makes an output
     // ineligible for JSON presentation; it must never be reparsed permissively.
@@ -28,7 +28,7 @@ Result<std::optional<std::string>> persist_scalar_grid_preview(
             ErrorCode::kSchemaViolation,
             "declared scalar-grid preview has invalid or unbounded dimensions",
             "runtime.presentation", {}, {}, "openocean.scalar-grid.v1",
-            "Provide finite axes, values and matching validity mask within 65536 cells."));
+            "Provide finite axes, values and matching validity mask within 262144 cells."));
     };
     if (parsed.contains("title") && !parsed.at("title").is_string()) return invalid();
     for (const auto* name : {"x", "y"}) {

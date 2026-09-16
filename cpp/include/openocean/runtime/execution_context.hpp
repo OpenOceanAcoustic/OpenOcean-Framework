@@ -38,7 +38,9 @@ struct ContextSegment {
 
 class ContextAddress {
 public:
-    static constexpr std::size_t kMaxDepth = 64;
+    // Address scopes include root, calls, events and activations. This is
+    // independent of the 64-active-callable execution limit.
+    static constexpr std::size_t kMaxDepth = 256;
     static constexpr std::size_t kMaxSegmentBytes = 128;
 
     [[nodiscard]] static ContextAddress root();

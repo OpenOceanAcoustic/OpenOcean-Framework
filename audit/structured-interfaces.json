@@ -4,7 +4,7 @@
     "Framework": "9ee152c",
     "Domain-Marine": "c3976a0"
   },
-  "review": "Static source review only. Tests deferred. Candidate patterns are discovery heuristics, not proof of absence.",
+  "review": "Candidate inventory remains static review, not proof of absence. Focused generic infrastructure regressions were executed on 2026-09-16; full suites remain deferred. Domain-Marine work is paused. See the dated generic stability audit.",
   "entries": [
     {
       "id": "52ded762ed3ff6fac5809393c73b0ed15d16f0fde5e52dff19058121af6faec8",
@@ -2706,7 +2706,7 @@
       "kind": "string_registry",
       "code": "const std::map<std::string, nlohmann::json>* node_payloads) const;",
       "lines": [
-        81
+        91
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -2902,7 +2902,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> language_checkpoints{};",
       "lines": [
-        92
+        93
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -2917,7 +2917,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> attributes);",
       "lines": [
-        232
+        241
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -2932,7 +2932,7 @@
       "kind": "string_registry",
       "code": "[[nodiscard]] std::map<std::string, std::string> node_provenance_attributes(",
       "lines": [
-        233
+        242
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -2947,7 +2947,7 @@
       "kind": "string_registry",
       "code": "[[nodiscard]] std::map<std::string, std::map<std::string, std::string>>",
       "lines": [
-        235
+        244
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -2962,7 +2962,7 @@
       "kind": "string_registry",
       "code": "[[nodiscard]] std::map<std::string, std::string> language_checkpoints() const;",
       "lines": [
-        271
+        280
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -2977,7 +2977,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> language_checkpoints_;",
       "lines": [
-        311
+        320
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -2992,7 +2992,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::vector<DataInputBinding>> input_bindings_;",
       "lines": [
-        315
+        325
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3007,7 +3007,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, DataPayload> fixed_node_payloads_;",
       "lines": [
-        316
+        326
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3022,7 +3022,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, cache::CacheKey> cache_keys_;",
       "lines": [
-        320
+        330
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3037,7 +3037,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::map<std::string, std::string>> node_provenance_attributes_;",
       "lines": [
-        326
+        336
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -3128,7 +3128,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, project::BlueprintAsset> loaded;",
       "lines": [
-        81
+        85
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3143,7 +3143,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::size_t> callable_depth;",
       "lines": [
-        84
+        88
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3248,7 +3248,7 @@
       "kind": "string_registry",
       "code": "using ConnectionMap = std::unordered_map<std::string, PlanConnectionContract>;",
       "lines": [
-        27
+        28
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3263,8 +3263,8 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::size_t> indegree;",
       "lines": [
-        142,
-        440
+        143,
+        442
       ],
       "classification": "explicit_exception",
       "occurrences": 2,
@@ -3279,8 +3279,8 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::vector<std::string>> outgoing;",
       "lines": [
-        143,
-        439
+        144,
+        441
       ],
       "classification": "explicit_exception",
       "occurrences": 2,
@@ -3295,7 +3295,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::vector<std::string>> predecessors;",
       "lines": [
-        208
+        209
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3310,7 +3310,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::vector<std::string>> successors;",
       "lines": [
-        209
+        210
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3327,7 +3327,7 @@
       "lines": [
         223
       ],
-      "classification": "explicit_exception",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Runtime/Compiler integration",
       "reason": "图分析阶段的邻接表、入度、支配集合与拓扑索引使用本图单个节点/边 id；维度已由容器和不可变图作用域固定，不是多字段压缩字符串。跨 node+pin 位置使用 Endpoint。",
@@ -3340,7 +3340,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::vector<const Edge*>> incoming_edges;",
       "lines": [
-        249
+        253
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3355,7 +3355,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::vector<const Edge*>> sequence_edges;",
       "lines": [
-        250
+        254
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3372,7 +3372,7 @@
       "lines": [
         280
       ],
-      "classification": "explicit_exception",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Runtime/Compiler integration",
       "reason": "图分析阶段的邻接表、入度、支配集合与拓扑索引使用本图单个节点/边 id；维度已由容器和不可变图作用域固定，不是多字段压缩字符串。跨 node+pin 位置使用 Endpoint。",
@@ -3385,7 +3385,7 @@
       "kind": "delimiter_parser",
       "code": "const auto end = path.find('.', start);",
       "lines": [
-        975
+        977
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -3400,7 +3400,7 @@
       "kind": "string_registry",
       "code": "const std::map<std::string, nlohmann::json>* node_payloads,",
       "lines": [
-        990
+        992
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3415,7 +3415,7 @@
       "kind": "string_registry",
       "code": "const std::map<std::string, nlohmann::json>* node_payloads, CompileResult& result,",
       "lines": [
-        1078
+        1080
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3432,7 +3432,7 @@
       "lines": [
         1294
       ],
-      "classification": "explicit_exception",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Runtime/Compiler integration",
       "reason": "GraphCompiler 读取不可变作者文档中的 node_id -> JSON object 表；键是单个已校验节点身份，不含拆分语法。保留文档兼容 DTO，字段遍历使用已准备 FieldPath。",
@@ -3929,7 +3929,7 @@
       "kind": "string_registry",
       "code": "std::string_view call_site, const std::map<std::string, RunContext::DataPayload>& inputs) {",
       "lines": [
-        343
+        326
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3944,7 +3944,7 @@
       "kind": "composite_identity",
       "code": "key.node_name = \"language.\" + callable.asset_id;",
       "lines": [
-        358
+        341
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -3959,7 +3959,7 @@
       "kind": "json_encode",
       "code": "const auto body = outputs.dump();",
       "lines": [
-        365
+        348
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -3974,7 +3974,7 @@
       "kind": "string_registry",
       "code": "Result<std::map<std::string, RunContext::DataPayload>> decode_pure_cache(",
       "lines": [
-        373
+        356
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -3989,7 +3989,7 @@
       "kind": "string_registry",
       "code": "return Result<std::map<std::string, RunContext::DataPayload>>::Ok(",
       "lines": [
-        377
+        360
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4004,7 +4004,7 @@
       "kind": "json_decode",
       "code": "io::parse_json_or_throw(body).get<std::map<std::string, RunContext::DataPayload>>());",
       "lines": [
-        378
+        361
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -4019,7 +4019,7 @@
       "kind": "string_registry",
       "code": "io::parse_json_or_throw(body).get<std::map<std::string, RunContext::DataPayload>>());",
       "lines": [
-        378
+        361
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4034,7 +4034,7 @@
       "kind": "string_registry",
       "code": "return Result<std::map<std::string, RunContext::DataPayload>>::Error(",
       "lines": [
-        380
+        363
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4049,7 +4049,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, RunContext::DataPayload> inputs, RunContext& context,",
       "lines": [
-        485
+        468
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4064,7 +4064,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, RunContext::DataPayload> initial_inputs, RunContext& context,",
       "lines": [
-        743
+        726
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4079,8 +4079,8 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> source_nodes;",
       "lines": [
-        752,
-        879
+        735,
+        862
       ],
       "classification": "explicit_exception",
       "occurrences": 2,
@@ -4095,7 +4095,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, RunContext::DataPayload> inputs;",
       "lines": [
-        753
+        736
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4125,13 +4125,13 @@
       "kind": "json_encode",
       "code": "text = payload.dump();",
       "lines": [
-        920
+        903
       ],
-      "classification": "protocol_boundary",
-      "occurrences": 1,
+      "classification": "replaced",
+      "occurrences": 0,
       "owner": "Runtime/Compiler integration",
-      "reason": "Runtime Payload 的字节容器边界：领域值跨节点传递须编码，读取后用对象/FieldPath 操作，再提交输出 bytes；未通过 JSON 文本进行对象间 API 适配或身份查找。",
-      "evidence": "cpp/src/runtime/blueprint_language_runtime.cpp:920; RunContext::DataPayload 类型；输入绑定/显式循环项/函数公共输出提交；io bounded parser。 Regression execution deferred."
+      "reason": "固定载荷编码移到 PreparedLanguageProgram 构建期；由候选 a982519584168c4050b8e5844a187f5737bac572e274d8375315c2b8e94fc0ec 继续审计同一 payload 字节边界。",
+      "evidence": "2026-09-16 性能修复 P04；test_blueprint_language_runtime 320 assertions / 34 cases passed。"
     },
     {
       "id": "8b71889779783f4b19b1b55269c1ca09fee3cb3f44f8b53c13f59568b58cbad4",
@@ -4140,7 +4140,7 @@
       "kind": "json_encode",
       "code": "{\"language.instance_path\", nlohmann::json(frame->state_path).dump()},",
       "lines": [
-        963
+        946
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -4155,7 +4155,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::vector<DataInputBinding>> bindings;",
       "lines": [
-        1002
+        985
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4170,7 +4170,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, RunContext::DataPayload> child_inputs;",
       "lines": [
-        1490
+        1473
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4545,7 +4545,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, RunContext::DataPayload> inputs;",
       "lines": [
-        427
+        431
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -4560,7 +4560,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> RunContext::language_checkpoints() const {",
       "lines": [
-        532
+        605
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -4575,7 +4575,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> attributes) {",
       "lines": [
-        568
+        641
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -4590,7 +4590,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> RunContext::node_provenance_attributes(",
       "lines": [
-        577
+        650
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -4605,7 +4605,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::map<std::string, std::string>>",
       "lines": [
-        585
+        658
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -4665,7 +4665,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> connection_provenance_attributes(",
       "lines": [
-        69
+        72
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -4680,7 +4680,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> attrs;",
       "lines": [
-        72
+        75
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -5311,7 +5311,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, RunContext::DataPayload> inputs, const ContextAddress& instance,",
       "lines": [
-        792
+        775
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -5972,7 +5972,7 @@
       "kind": "string_registry",
       "code": "const std::unordered_map<std::string, runtime::RunContext::DataPayload>& payloads) const;",
       "lines": [
-        32
+        34
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -5987,7 +5987,7 @@
       "kind": "string_registry",
       "code": "const std::unordered_map<std::string, runtime::RunContext::DataPayload>& payloads,",
       "lines": [
-        46
+        49
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -6002,7 +6002,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> type_schemas{{\"builtin.value\", \"BuiltinValue\"},",
       "lines": [
-        75
+        78
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -6167,7 +6167,7 @@
       "kind": "json_encode",
       "code": "sample.value().payload_json = sample.value().payload.dump();",
       "lines": [
-        382
+        386
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -6423,8 +6423,8 @@
       "kind": "json_decode",
       "code": "io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});",
       "lines": [
-        237,
-        410
+        278,
+        565
       ],
       "classification": "protocol_boundary",
       "occurrences": 2,
@@ -6439,7 +6439,7 @@
       "kind": "json_encode",
       "code": "auto status = atomic_write(path, record_json(record_value, \"prepared\", true).dump());",
       "lines": [
-        352
+        502
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -6454,7 +6454,7 @@
       "kind": "json_encode",
       "code": "status = atomic_write(path, record_json(record_value, \"committed\", true).dump());",
       "lines": [
-        354
+        504
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -6469,7 +6469,7 @@
       "kind": "json_decode",
       "code": "auto decoded = io::parse_json(text.value());",
       "lines": [
-        451
+        606
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -6484,12 +6484,11 @@
       "kind": "json_encode",
       "code": ".dump());",
       "lines": [
-        750,
-        799,
-        891
+        939,
+        1031
       ],
       "classification": "protocol_boundary",
-      "occurrences": 3,
+      "occurrences": 2,
       "owner": "Product / Application / Project / Service / Studio",
       "reason": "Durable Project file/journal/autosave serializer at atomic-write boundary. In-memory asset/transaction values remain structured.",
       "evidence": "Source-context review at cpp/src/project/project_workspace.cpp:750; Product commits de1113f, 9f1b6fa, eec2da3 and ade0f56; docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_PRODUCT_IMPLEMENTATION.md; native AppHost/TS/Python AST compiled, tests unrun."
@@ -6543,7 +6542,7 @@
         109,
         121
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "occurrences": 10,
       "owner": "Product / Application / Project / Service / Studio",
       "reason": "NDJSON stdout or scenario response file emission. Command handlers exchange typed envelopes/domain values before this transport serializer.",
@@ -6556,12 +6555,12 @@
       "kind": "json_decode",
       "code": "auto decoded = io::parse_json(line, io::JsonParseOptions{.max_bytes = kMaxScenarioBytes});",
       "lines": [
-        37
+        45
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Product / Application / Project / Service / Studio",
-      "reason": "NDJSON/scenario or explicit old wire representation decode. Bytes are bounded before decode; duplicate keys/depth failures are errors. CommandRequest converts field types before business dispatch.",
+      "reason": "Replaced by shared bounded JSON decoding in the independent channel dispatcher.",
       "evidence": "Source-context review at cpp/tools/openocean_app_host/run_interactive.cpp:37; Product commits de1113f, 9f1b6fa, eec2da3 and ade0f56; docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_PRODUCT_IMPLEMENTATION.md; native AppHost/TS/Python AST compiled, tests unrun."
     },
     {
@@ -6721,9 +6720,9 @@
       "kind": "json_encode",
       "code": "text = json.dumps(request, ensure_ascii=False, separators=(\",\", \":\"))",
       "lines": [
-        56
+        59
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Product / Application / Project / Service / Studio",
       "reason": "AppHost NDJSON/scenario transport emission from an owned structured command, with bounded process channel handling.",
@@ -6736,9 +6735,9 @@
       "kind": "json_encode",
       "code": "self._channel.send((json.dumps(request) + \"\\n\").encode(\"utf-8\"))",
       "lines": [
-        133
+        136
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Product / Application / Project / Service / Studio",
       "reason": "AppHost NDJSON/scenario transport emission from an owned structured command, with bounded process channel handling.",
@@ -6751,7 +6750,7 @@
       "kind": "json_decode",
       "code": "contract = object_copy(parse_json(result.stdout))",
       "lines": [
-        217
+        243
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -6766,9 +6765,9 @@
       "kind": "json_decode",
       "code": "response = object_copy(parse_json(line))",
       "lines": [
-        236
+        239
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Product / Application / Project / Service / Studio",
       "reason": "Bounded AppHost stdout/result-file bytes decode through shared strict Python JSON boundary; duplicate/nonfinite/shape failures are transport errors and decoded response objects are copied.",
@@ -6841,7 +6840,7 @@
       "kind": "json_encode",
       "code": "spec_path.write_text(json.dumps(package_spec, ensure_ascii=False, separators=(\",\", \":\")), encoding=\"utf-8\")",
       "lines": [
-        177
+        186
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -7006,7 +7005,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> asset_documents;  // Legacy public JSON DTO only.",
       "lines": [
-        389
+        391
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -7021,7 +7020,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, project::BlueprintAsset> assets_by_id{};",
       "lines": [
-        390
+        392
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -7186,7 +7185,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, Scalar> scalars;",
       "lines": [
-        178
+        179
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -7201,7 +7200,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, Json> structured;",
       "lines": [
-        179
+        180
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -7216,7 +7215,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, core::FieldPath> paths;",
       "lines": [
-        180
+        181
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -7353,7 +7352,7 @@
       "lines": [
         263
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Product / Application / Project / Service / Studio",
       "reason": "Versioned durable saved-state file boundary. Complete strict decode precedes atomic v1-to-v2 promotion; caller and store own separate object copies.",
@@ -7368,7 +7367,7 @@
       "lines": [
         269
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Product / Application / Project / Service / Studio",
       "reason": "Atomic saved-state file boundary: object snapshot, bounded encoding, unique temporary file, fsync and os.replace.",
@@ -7441,7 +7440,7 @@
       "kind": "delimiter_parser",
       "code": "label: group.display_name ?? group.path.split('.').at(-1) ?? group.path,",
       "lines": [
-        87
+        90
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -7456,7 +7455,7 @@
       "kind": "json_encode",
       "code": "if (typeof value === 'object') return JSON.stringify(value);",
       "lines": [
-        279
+        282
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -7471,7 +7470,7 @@
       "kind": "composite_identity",
       "code": "key = `plugin-selection-${nextPluginIdentity++}`; versions.set(pluginVersion, key);",
       "lines": [
-        295
+        298
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -7488,11 +7487,11 @@
       "lines": [
         281
       ],
-      "classification": "display_text",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Product / Application / Project / Service / Studio",
-      "reason": "JSON display/editor preview text only. Structured value is retained separately; this text is not reused as a hidden semantic registry key.",
-      "evidence": "Source-context review at studio/src/components/PluginNode.tsx:281; Product commits de1113f, 9f1b6fa, eec2da3 and ade0f56; docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_PRODUCT_IMPLEMENTATION.md; native AppHost/TS/Python AST compiled, tests unrun."
+      "reason": "Moved the explicit advanced JSON text editor to ValidatedFieldInput; declared objects and arrays now use contract-driven ParameterInput forms.",
+      "evidence": "docs/framework/当前/后M20开发日志/2026-09-15_PARAMETER_FORMS.md; authored Studio regressions (unrun)."
     },
     {
       "id": "8744ed90c1557ddb693c387038cca8b5b2daa24519ffe0237e6c2a0053efb8d9",
@@ -7576,7 +7575,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::string> environment;",
       "lines": [
-        38
+        32
       ],
       "classification": "standard_format",
       "occurrences": 1,
@@ -7803,7 +7802,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, PythonDataRef> outputs;",
       "lines": [
-        137
+        139
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -7818,7 +7817,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, PythonWorkerSpec> specs_by_node_id;",
       "lines": [
-        171
+        173
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -7833,7 +7832,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, PythonWorkerSpec> specs_by_manifest_node_id;",
       "lines": [
-        172
+        174
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -7848,7 +7847,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, DataPayload> default_inputs_by_node_id;",
       "lines": [
-        174
+        176
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -7908,7 +7907,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, AllocationRecord> by_lease;",
       "lines": [
-        214
+        215
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -7923,7 +7922,7 @@
       "kind": "string_registry",
       "code": "std::unordered_map<std::string, std::string> lease_by_name;",
       "lines": [
-        215
+        216
       ],
       "classification": "standard_format",
       "occurrences": 1,
@@ -7938,7 +7937,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> shared_artifact_snapshot_attributes(",
       "lines": [
-        1033
+        1058
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -8195,7 +8194,7 @@
       "lines": [
         83
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "occurrences": 1,
       "owner": "Application / plugin resolution",
       "reason": "Bounded registry/package/sample file codec. Sample payload encoding targets the existing Runtime DataPayload byte boundary; graph samples use object Graph codec directly.",
@@ -8208,8 +8207,8 @@
       "kind": "json_decode",
       "code": "auto decoded_parsed = io::parse_json(file.content, {.max_bytes = kMaxResolverJsonBytes});",
       "lines": [
-        133,
-        155
+        102,
+        124
       ],
       "classification": "protocol_boundary",
       "occurrences": 2,
@@ -8224,7 +8223,7 @@
       "kind": "json_decode",
       "code": "auto decoded = io::parse_json(metadata_file->content, {.max_bytes = kMaxResolverJsonBytes});",
       "lines": [
-        194
+        163
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -8239,7 +8238,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> snapshot_attributes;",
       "lines": [
-        250
+        219
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -8254,7 +8253,7 @@
       "kind": "json_decode",
       "code": "auto decoded = io::parse_json(file_it->content, {.max_bytes = kMaxResolverJsonBytes});",
       "lines": [
-        264
+        233
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -8269,7 +8268,7 @@
       "kind": "string_registry",
       "code": "const std::unordered_map<std::string, std::string>& environment) {",
       "lines": [
-        311
+        280
       ],
       "classification": "standard_format",
       "occurrences": 1,
@@ -8284,7 +8283,7 @@
       "kind": "string_registry",
       "code": "const std::map<std::string, std::string> ordered_environment(environment.begin(),",
       "lines": [
-        344
+        313
       ],
       "classification": "standard_format",
       "occurrences": 1,
@@ -8299,7 +8298,7 @@
       "kind": "composite_identity",
       "code": ": \"plugin is not installed: \" + plugin_id + \"@\" + plugin_version,",
       "lines": [
-        454
+        409
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -8314,7 +8313,7 @@
       "kind": "json_decode",
       "code": "auto decoded_lock = io::parse_json(lock_file->content, {.max_bytes = kMaxResolverJsonBytes});",
       "lines": [
-        594
+        549
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -8329,7 +8328,7 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> authored_asset_digests;",
       "lines": [
-        687
+        643
       ],
       "classification": "explicit_exception",
       "occurrences": 1,
@@ -8344,7 +8343,7 @@
       "kind": "json_decode",
       "code": "auto decoded_raw = io::parse_json(text.value(), {.max_bytes = kMaxResolverJsonBytes});",
       "lines": [
-        1078
+        1035
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -8359,7 +8358,7 @@
       "kind": "json_decode",
       "code": "auto decoded = io::parse_json(text.value(), {.max_bytes = kMaxResolverJsonBytes});",
       "lines": [
-        1104
+        1061
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -8374,7 +8373,7 @@
       "kind": "json_encode",
       "code": "auto payload_text = parsed.dump();",
       "lines": [
-        1112
+        1069
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -8892,8 +8891,8 @@
       "lines": [
         271,
         457,
-        554,
-        697
+        556,
+        701
       ],
       "classification": "protocol_boundary",
       "occurrences": 4,
@@ -8939,8 +8938,8 @@
       "kind": "json_encode",
       "code": "return Result<std::string>::Ok(j.dump());",
       "lines": [
-        550,
-        693
+        552,
+        697
       ],
       "classification": "protocol_boundary",
       "occurrences": 2,
@@ -9060,7 +9059,7 @@
       "kind": "string_registry",
       "code": "[[nodiscard]] std::map<std::string, std::string> python_node_provenance_attributes(",
       "lines": [
-        108
+        109
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -9075,8 +9074,8 @@
       "kind": "string_registry",
       "code": "std::map<std::string, std::string> attributes;",
       "lines": [
-        112,
-        142
+        113,
+        143
       ],
       "classification": "display_text",
       "occurrences": 2,
@@ -9091,7 +9090,7 @@
       "kind": "string_registry",
       "code": "[[nodiscard]] std::map<std::string, std::string> python_output_provenance_attributes(",
       "lines": [
-        140
+        141
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -9106,7 +9105,7 @@
       "kind": "json_decode",
       "code": "request.parameters = io::parse_json_or_throw(payload_to_string(*parameters));",
       "lines": [
-        393
+        396
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -9121,7 +9120,7 @@
       "kind": "json_decode",
       "code": "request.parameters = io::parse_json_or_throw(payload_to_string(found->second));",
       "lines": [
-        397
+        400
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -9948,7 +9947,7 @@
       "kind": "json_encode",
       "code": "'message': json.dumps({'options': native['resolved_options'],",
       "lines": [
-        141
+        143
       ],
       "classification": "display_text",
       "occurrences": 1,
@@ -9963,7 +9962,7 @@
       "kind": "json_decode",
       "code": "parsed = parse_json(raw, max_bytes=MAX_REQUEST_BYTES)",
       "lines": [
-        204
+        229
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -9978,7 +9977,7 @@
       "kind": "json_encode",
       "code": "encoded = json.dumps(response, separators=(',', ':'), allow_nan=False).encode()",
       "lines": [
-        209
+        234
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -9993,7 +9992,7 @@
       "kind": "json_encode",
       "code": "encoded = json.dumps({'protocol': PROTOCOL, 'kind': 'result', 'request_id': request.get('request_id', ''),",
       "lines": [
-        218
+        243
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -10038,7 +10037,7 @@
       "kind": "json_encode",
       "code": "(args.output / (plugin_id + '.spec.json')).write_text(json.dumps(spec, indent=2, ensure_ascii=False) + '\\n')",
       "lines": [
-        51
+        58
       ],
       "classification": "protocol_boundary",
       "occurrences": 1,
@@ -10180,6 +10179,915 @@
       "owner": "Project",
       "reason": "Graph edge uses FieldBinding object codec and propagates failure instead of omitting an invalid binding.",
       "evidence": "Baseline 9ee152c; structured integration S01/S04/S05/S08/S10; regression execution deferred."
+    },
+    {
+      "id": "5bef88b8301f294816af06612b38fa4eda41a5f835284dfb2b404b3bd577f5b2",
+      "repository": "Framework",
+      "path": "studio/src/components/ValidatedFieldInput.tsx",
+      "kind": "json_encode",
+      "code": "const display = (value: unknown) => typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');",
+      "lines": [
+        8
+      ],
+      "classification": "display_text",
+      "occurrences": 1,
+      "owner": "Studio / parameter editing",
+      "reason": "Explicit advanced JSON editor display text only; contract forms maintain object drafts and submit owned structured values.",
+      "evidence": "studio/src/components/ValidatedFieldInput.tsx; docs/framework/当前/后M20开发日志/2026-09-15_PARAMETER_FORMS.md; Studio build and authored regressions (unrun)."
+    },
+    {
+      "id": "46b5921ea92e74ba892e2a74eb5d84e05f8ad0e178498729750ac9dd1f3d3aae",
+      "repository": "Domain-Marine",
+      "path": "tools/emit_munk_workflow.py",
+      "kind": "json_encode",
+      "code": "path.write_text(json.dumps(recipe, ensure_ascii=False, indent=2)+'\\n')",
+      "lines": [
+        89
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Domain Marine / workflow authoring",
+      "reason": "Standard JSON encoding of the generated authoring recipe at the existing C++ BlueprintDocument exporter file boundary. The generator never executes a solver.",
+      "evidence": "tools/emit_munk_workflow.py; docs/MUNK_WORKFLOW.md; real Munk Runner demonstration and authored regression (test suite deferred)."
+    },
+    {
+      "id": "74c96701c6ea2f0328881dbe9221d683bd7594ef62ea9e38b9cb5ccde12f689d",
+      "repository": "Domain-Marine",
+      "path": "tools/emit_munk_workflow.py",
+      "kind": "json_decode",
+      "code": "presets = json.loads((Path(__file__).resolve().parents[1] / 'plugins/munk-card-controls.json').read_text())",
+      "lines": [
+        76
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Marine authoring / Studio parameter controls",
+      "reason": "Standard JSON file boundary for a domain-owned workflow card preset and its deployed editor catalog. Blueprint metadata carries only a profile identifier; runtime payloads remain typed objects.",
+      "evidence": "plugins/munk-card-controls.json; tools/emit_munk_workflow.py; browser common-settings-edit.json verifies numeric/unit/grid round trips without payload loss. Regression suites deferred."
+    },
+    {
+      "id": "f69c02bdd4e3b8e2a5685efa3d9faedd2cd9023cbc43e52657d6212963cf8dab",
+      "repository": "Domain-Marine",
+      "path": "tools/emit_munk_workflow.py",
+      "kind": "json_encode",
+      "code": "(args.output/'workbench-card-profiles.json').write_text(json.dumps(catalog, ensure_ascii=False, indent=2)+'\\n')",
+      "lines": [
+        87
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Marine authoring / Studio parameter controls",
+      "reason": "Standard JSON file boundary for a domain-owned workflow card preset and its deployed editor catalog. Blueprint metadata carries only a profile identifier; runtime payloads remain typed objects.",
+      "evidence": "plugins/munk-card-controls.json; tools/emit_munk_workflow.py; browser common-settings-edit.json verifies numeric/unit/grid round trips without payload loss. Regression suites deferred."
+    },
+    {
+      "id": "22a518acf03391052b8f0db24ae7ec18fddab4d918766440c6ae6a43371a3080",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/run_history.cpp",
+      "kind": "json_decode",
+      "code": "auto parsed = io::parse_json(text.value(), {.max_bytes = 64U * 1024U * 1024U});",
+      "lines": [
+        126
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Application",
+      "reason": "Bounded durable history/debug JSON and NDJSON records; no internal JSON-text forwarding.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "b25981213b5cec941d65b9cdbb321e2352d12c6a0c157324ea6b1e10bb3146b9",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/run_history.cpp",
+      "kind": "json_encode",
+      "code": "auto encoded = object.dump();",
+      "lines": [
+        139
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Application",
+      "reason": "Bounded durable history/debug JSON and NDJSON records; no internal JSON-text forwarding.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "1089a8609773cf5da1f13afc205591067e178c06fbe8ea86af9dac6e29593fe3",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/run_history.cpp",
+      "kind": "json_decode",
+      "code": "auto object = io::parse_json(text.value(), {.max_bytes = 64U * 1024U * 1024U});",
+      "lines": [
+        151
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Application",
+      "reason": "Bounded durable history/debug JSON and NDJSON records; no internal JSON-text forwarding.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "f26b60102df74f8976334b04bf240eeb3cc58cc066a322a1c348ae4b7cd59e30",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/run_history.cpp",
+      "kind": "json_encode",
+      "code": "auto line = nlohmann::json(event).dump() + \"\\n\";",
+      "lines": [
+        184
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Application",
+      "reason": "Bounded durable history/debug JSON and NDJSON records; no internal JSON-text forwarding.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "11d9c0077ac650cec631f44c91ca40f7fe7200971694498ff8a72e87859222ae",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/run_history.cpp",
+      "kind": "json_encode",
+      "code": "auto text = value.dump();",
+      "lines": [
+        205
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Application",
+      "reason": "Bounded durable history/debug JSON and NDJSON records; no internal JSON-text forwarding.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "1b59dc58c4dd1bf9705942e3d0797a8740ccaed7c3cad8283678c0d58965f1fd",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/run_history.cpp",
+      "kind": "json_decode",
+      "code": "auto decoded = io::parse_json(line, {.max_bytes = 1024U * 1024U});",
+      "lines": [
+        243
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Application",
+      "reason": "Bounded durable history/debug JSON and NDJSON records; no internal JSON-text forwarding.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "fc34035a97f547b1c706b34c3e0338c06524d7151b79a2df116019e5003e1f60",
+      "repository": "Framework",
+      "path": "cpp/src/cache/cache_store.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, CacheFileInfo> files;",
+      "lines": [
+        207
+      ],
+      "classification": "standard_format",
+      "owner": "Storage",
+      "reason": "Filesystem path indexes are local cache file locators, not composite semantic identities.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "429fe29249be6dd152c809a333362df9c1843b9d77a0d6e8a61ee4cacd098e2c",
+      "repository": "Framework",
+      "path": "cpp/src/compiler/graph_compiler.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::size_t> indices;",
+      "lines": [
+        224
+      ],
+      "classification": "explicit_exception",
+      "owner": "Compiler",
+      "reason": "Private single-graph authoring node-id indexes and legacy payload map signature; keys are opaque already validated IDs, not delimiter encodings.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "c162fa7e3521d937a01a5a302e79997c4f7c1bf14bf361c0c772f2c88e55e522",
+      "repository": "Framework",
+      "path": "cpp/src/compiler/graph_compiler.cpp",
+      "kind": "string_registry",
+      "code": "std::unordered_map<std::string, detail::NodeBits> dominators;",
+      "lines": [
+        227
+      ],
+      "classification": "explicit_exception",
+      "owner": "Compiler",
+      "reason": "Private single-graph authoring node-id indexes and legacy payload map signature; keys are opaque already validated IDs, not delimiter encodings.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "421801598bce9370c8b80f0fcd38a6d00778cd8f1adbf02c88e09b8570693b69",
+      "repository": "Framework",
+      "path": "cpp/src/compiler/graph_compiler.cpp",
+      "kind": "string_registry",
+      "code": "std::unordered_map<std::string, detail::NodeBits> available_before;",
+      "lines": [
+        284
+      ],
+      "classification": "explicit_exception",
+      "owner": "Compiler",
+      "reason": "Private single-graph authoring node-id indexes and legacy payload map signature; keys are opaque already validated IDs, not delimiter encodings.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "20f48f73325f243d530b7f4938d73f97e1e6b0c548a4dce2e6ea15be37612fcb",
+      "repository": "Framework",
+      "path": "cpp/src/compiler/graph_compiler.cpp",
+      "kind": "string_registry",
+      "code": "const std::map<std::string, nlohmann::json>* node_payloads) const try {",
+      "lines": [
+        1299
+      ],
+      "classification": "explicit_exception",
+      "owner": "Compiler",
+      "reason": "Private single-graph authoring node-id indexes and legacy payload map signature; keys are opaque already validated IDs, not delimiter encodings.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "4beff72ea1a209c535cd7bb5d091277af3f534e1a19b7c6e8a4a4d7226d5832a",
+      "repository": "Framework",
+      "path": "cpp/src/compiler/graph_index.hpp",
+      "kind": "string_registry",
+      "code": "std::unordered_map<std::string, const blueprint::Node*> node_index_;",
+      "lines": [
+        53
+      ],
+      "classification": "explicit_exception",
+      "owner": "Compiler",
+      "reason": "Private lexical node-id to dense-index mapping for bitsets; no composite identity parsing or runtime state ownership.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "4b5d93cafd122667815dbeb0529d322b615e18e50e79f09ad8f3fec8384d0a90",
+      "repository": "Framework",
+      "path": "cpp/src/compiler/graph_index.hpp",
+      "kind": "string_registry",
+      "code": "explicit NodeBits(const std::map<std::string, std::size_t>& indices, bool full = false)",
+      "lines": [
+        59
+      ],
+      "classification": "explicit_exception",
+      "owner": "Compiler",
+      "reason": "Private lexical node-id to dense-index mapping for bitsets; no composite identity parsing or runtime state ownership.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "16c1ac0e902c6b0bccc0a2cccee51a9c3d191c616167688e06eda46cd3b90e55",
+      "repository": "Framework",
+      "path": "cpp/src/compiler/graph_index.hpp",
+      "kind": "string_registry",
+      "code": "const std::map<std::string, std::size_t>* indices_{};",
+      "lines": [
+        70
+      ],
+      "classification": "explicit_exception",
+      "owner": "Compiler",
+      "reason": "Private lexical node-id to dense-index mapping for bitsets; no composite identity parsing or runtime state ownership.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "8c472b0f19defdc0f709288011ef3bdb04df435970f99f04d3016649af56bf9a",
+      "repository": "Framework",
+      "path": "cpp/src/plugin/package_catalog.cpp",
+      "kind": "json_decode",
+      "code": "auto decoded_registry = io::parse_json(text.value(), {.max_bytes = kMaxResolverJsonBytes});",
+      "lines": [
+        16
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Plugin Package",
+      "reason": "Bounded installed registry/package metadata JSON decoding; immutable descriptions reused internally.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "438d12fd555d7ba475f71ee0883a866932b55ec4092266351dc265e36086dcc9",
+      "repository": "Framework",
+      "path": "cpp/src/plugin/package_catalog.cpp",
+      "kind": "json_decode",
+      "code": "return io::parse_json_or_throw(file.content);",
+      "lines": [
+        136
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Plugin Package",
+      "reason": "Bounded installed registry/package metadata JSON decoding; immutable descriptions reused internally.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "f9d140d8c9a7aca91dc10453c787d9658b328bd1332a51ecea5aec46eb41c547",
+      "repository": "Framework",
+      "path": "cpp/src/project/project_workspace.cpp",
+      "kind": "json_decode",
+      "code": "auto decoded = io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});",
+      "lines": [
+        256,
+        351
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Project",
+      "reason": "Versioned checkpoint/asset persistence boundary; bounded JSON read and atomic write, recovery gaps tracked separately.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 2
+    },
+    {
+      "id": "ddedc0d08a12e76ec9a7fed2fef5a8c08d38635adfbdc90a74e4de89b1dc439d",
+      "repository": "Framework",
+      "path": "cpp/src/project/project_workspace.cpp",
+      "kind": "json_encode",
+      "code": "status = atomic_write(root / (digest.value() + \".asset.json\"), value.dump());",
+      "lines": [
+        452
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Project",
+      "reason": "Versioned checkpoint/asset persistence boundary; bounded JSON read and atomic write, recovery gaps tracked separately.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "41205f4a614f9d1b911a6ab7ba1485d1d83355d998bdf8f067de18e21a52b868",
+      "repository": "Framework",
+      "path": "cpp/src/project/project_workspace.cpp",
+      "kind": "json_encode",
+      "code": "auto text = checkpoint.dump();",
+      "lines": [
+        468
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Project",
+      "reason": "Versioned checkpoint/asset persistence boundary; bounded JSON read and atomic write, recovery gaps tracked separately.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "8c39e2f5a02e6e75d84c86065eeb10877525954ad0c141ca1c87e23b2b4c4e1e",
+      "repository": "Framework",
+      "path": "cpp/src/project/project_workspace.cpp",
+      "kind": "json_encode",
+      "code": "status = atomic_write(root / \"latest.json\", Json{{\"digest\", digest.value()}, {\"format_version\", 2}}.dump());",
+      "lines": [
+        477
+      ],
+      "classification": "replaced",
+      "owner": "Project",
+      "reason": "v2 latest pointer 已由 v3 内容寻址历史段锚点替换；新候选 bc2e4cac08b7f96d741e1287a64d5a4c94a7b0aa7131cd5b5c1db117b59b65bb 继续审计持久化边界。",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 0
+    },
+    {
+      "id": "820327168990eb3b44887cb12e3d21a30b81aeb58867b0ba3d449c47c353f412",
+      "repository": "Framework",
+      "path": "cpp/src/python/python_embedded_artifacts.cpp",
+      "kind": "json_decode",
+      "code": "auto parsed = io::parse_json(std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size()), {.max_bytes = spec.max_message_bytes});",
+      "lines": [
+        10
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Plugin Execution",
+      "reason": "Bounded worker response JSON inspected for embedded file descriptors; SHA256 and allowed-root checks retained.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "107d306be09f0f6692d312777536cbf844ba55f8930c6bb9abe3b79330013a07",
+      "repository": "Framework",
+      "path": "cpp/src/resource/performance_policy.cpp",
+      "kind": "json_decode",
+      "code": "auto value = io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 65536});",
+      "lines": [
+        91
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Foundation",
+      "reason": "Finite 64 KiB configuration JSON input parsed once with Foundation codec.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "9ed342c0894c6f2226c30f49abf964619c1c9e5ff9dc9f12f1d18e1079d49301",
+      "repository": "Framework",
+      "path": "cpp/tools/openocean_app_host/run_interactive.cpp",
+      "kind": "json_encode",
+      "code": "auto text = response.dump();",
+      "lines": [
+        12
+      ],
+      "classification": "replaced",
+      "owner": "AppHost",
+      "reason": "Replaced by shared bounded JSON decoding in the independent channel dispatcher.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "7151f076b79f89b6c1350c6aae51b8bcffb3bc5b28220326529db717d0129e8e",
+      "repository": "Framework",
+      "path": "service/openocean_service/adapters/interactive_app_host.py",
+      "kind": "json_encode",
+      "code": "text = json.dumps(request, ensure_ascii=False, separators=(\",\", \":\")).encode(\"utf-8\") + b\"\\n\"",
+      "lines": [
+        70
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Service",
+      "reason": "NDJSON transport encoding and legacy receive boundary; request correlation stays structured.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "926be448badeaac2bd135284aa795338d43d35e865d257a9a343229448ab3969",
+      "repository": "Framework",
+      "path": "service/openocean_service/adapters/interactive_app_host.py",
+      "kind": "json_decode",
+      "code": "response = parse_json(channel.receive(max(0, deadline - time.monotonic())))",
+      "lines": [
+        79
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Service",
+      "reason": "NDJSON transport encoding and legacy receive boundary; request correlation stays structured.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "72890ee38c52bfb52dc959fbf720decf893a75c4d12ca458c967451d82b8ca5c",
+      "repository": "Framework",
+      "path": "service/openocean_service/adapters/interactive_app_host.py",
+      "kind": "json_encode",
+      "code": "encoded = (json.dumps(request) + \"\\n\").encode(\"utf-8\")",
+      "lines": [
+        151
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Service",
+      "reason": "NDJSON transport encoding and legacy receive boundary; request correlation stays structured.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "e9a9aa0a777509e0c16bce06e6230405eb4d82c144938ae1b6c44147a30fd073",
+      "repository": "Framework",
+      "path": "service/openocean_service/adapters/multiplex_channel.py",
+      "kind": "json_decode",
+      "code": "response = parse_json(line.decode(\"utf-8\", errors=\"strict\"))",
+      "lines": [
+        91
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Service",
+      "reason": "Strict UTF-8 and bounded NDJSON response decoder, followed by structured dispatch.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "64e502e51e5176dc4bec0fb353b6751bda58c9a7a47254b9fdd48257c5e6cce5",
+      "repository": "Framework",
+      "path": "service/openocean_service/performance.py",
+      "kind": "json_decode",
+      "code": "value = parse_json(raw.decode(\"utf-8\"))",
+      "lines": [
+        51
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Service",
+      "reason": "Bounded performance configuration load into validated frozen policy.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "4339cb7054e55d55bb0e0b88c9a9456dc4d560d44fbf8502e143ae5524153b21",
+      "repository": "Framework",
+      "path": "service/openocean_service/state/history_index.py",
+      "kind": "json_encode",
+      "code": "(data['run_id'], data['lifecycle'], stat.st_mtime_ns, stat.st_size, json.dumps(metadata, allow_nan=False)))",
+      "lines": [
+        54
+      ],
+      "classification": "replaced",
+      "owner": "Service",
+      "reason": "SQL metadata write extended with typed admission index columns.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "195068caae42d31ce2292ab824faec2010342a2b13a0f8050e8a95b26ad8c68a",
+      "repository": "Framework",
+      "path": "service/openocean_service/state/history_index.py",
+      "kind": "json_decode",
+      "code": "return {'ok': True, 'runs': [json.loads(row[1]) for row in rows[:limit]],",
+      "lines": [
+        68
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Service",
+      "reason": "SQLite metadata JSON cell boundary; internal records remain objects; index is auxiliary and rebuildable.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "10426cf9f463eb7d0d4434af2c0c4c28dceb9f38858bbc5fa1507f832f4dd892",
+      "repository": "Framework",
+      "path": "service/openocean_service/state/memory_store.py",
+      "kind": "json_decode",
+      "code": "value = parse_json(raw.decode(\"utf-8\"))",
+      "lines": [
+        311
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Service",
+      "reason": "Bounded durable state JSON decode/atomic encode without internal string round trips.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "315d0172e6d145746fd741047ee73cf019118091290741636451d0f325385abb",
+      "repository": "Framework",
+      "path": "service/openocean_service/state/memory_store.py",
+      "kind": "json_encode",
+      "code": "encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2)",
+      "lines": [
+        319
+      ],
+      "classification": "protocol_boundary",
+      "owner": "Service",
+      "reason": "Bounded durable state JSON decode/atomic encode without internal string round trips.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "9c19c52ae553ec6e6d88a868538de65af30055c2dac2472f3a94e05dc655f8ac",
+      "repository": "Framework",
+      "path": "studio/src/studio/scratch/usePluginLibrary.tsx",
+      "kind": "json_encode",
+      "code": "queryKey: ['blueprint-node-templates', pluginsQuery.data?.packages.map(p => [p.install_root, p.plugin_id, p.plugin_version, p.package_digest, p.generation]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))],",
+      "lines": [
+        18
+      ],
+      "classification": "explicit_exception",
+      "owner": "Studio",
+      "reason": "JSON tuple comparison orders a React Query directory cache key; not a plan fingerprint or runtime identity.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "b959d0243811ccbab267c4c2fb1a93a8eef648c3eff1d15f08c4d292f1ae9eac",
+      "repository": "Framework",
+      "path": "cpp/tools/openocean_app_host/run_interactive.cpp",
+      "kind": "json_decode",
+      "code": "auto decoded = io::parse_json(*line, {.max_bytes = static_cast<std::size_t>(policy.control_frame_bytes)});",
+      "lines": [
+        91
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Process / AppHost transport",
+      "reason": "Bounded Foundation JSON decode at independent TCP and legacy NDJSON EOF boundaries; no internal text roundtrip.",
+      "evidence": "SA05 source review; service/tests/test_local_control_channel.py (6 focused regressions passed); native build/sa-control."
+    },
+    {
+      "id": "75db992a4930ed2a1f15f4d3302cbb8c8c47c60392abfe05e690fd8d1746d441",
+      "repository": "Framework",
+      "path": "cpp/tools/openocean_app_host/run_interactive.cpp",
+      "kind": "json_decode",
+      "code": "auto decoded = io::parse_json(pending, {.max_bytes = kMaxScenarioBytes});",
+      "lines": [
+        174,
+        182
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 2,
+      "owner": "Process / AppHost transport",
+      "reason": "Bounded Foundation JSON decode at independent TCP and legacy NDJSON EOF boundaries; no internal text roundtrip.",
+      "evidence": "SA05 source review; service/tests/test_local_control_channel.py (6 focused regressions passed); native build/sa-control."
+    },
+    {
+      "id": "a2fd7295249959aee32a5719e0f27e9b2d92adab3d0c1dbd0cbb69880ac93ce3",
+      "repository": "Framework",
+      "path": "service/openocean_service/adapters/interactive_app_host.py",
+      "kind": "json_encode",
+      "code": "wire = json.dumps(request, separators=(',', ':'), allow_nan=False).encode('utf-8') + b'\\n'",
+      "lines": [
+        254
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Process / AppHost transport",
+      "reason": "Single standard JSON encoding at authenticated control bootstrap transport boundary.",
+      "evidence": "SA05 source review; service/tests/test_local_control_channel.py (6 focused regressions passed); native build/sa-control."
+    },
+    {
+      "id": "02831f294a2d4fb52edbc8ff575f7c11b9c0a7249272adec8c745de13c030e4e",
+      "repository": "Framework",
+      "path": "service/openocean_service/adapters/interactive_app_host.py",
+      "kind": "composite_identity",
+      "code": "response = self._channel.exchange(request_id, 'connect_control', wire, time.monotonic() + timeout)",
+      "lines": [
+        255
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Process / AppHost transport",
+      "reason": "False positive: deadline addition is an exchange argument; request identity is an independent UUID, never concatenated.",
+      "evidence": "SA05 source review; service/tests/test_local_control_channel.py (6 focused regressions passed); native build/sa-control."
+    },
+    {
+      "id": "4b9345d58aa61ebc20f9ec93d03abc81985b22384c972de9c9875da80d8b807c",
+      "repository": "Framework",
+      "path": "service/openocean_service/adapters/local_control_channel.py",
+      "kind": "json_decode",
+      "code": "value = parse_json(hello.decode('utf-8'))",
+      "lines": [
+        28
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Process / AppHost transport",
+      "reason": "Bounded 4096-byte authenticated handshake uses shared strict JSON parser before accepting control peer.",
+      "evidence": "SA05 source review; service/tests/test_local_control_channel.py (6 focused regressions passed); native build/sa-control."
+    },
+    {
+      "id": "4ec1c598597cca0b977d0ab4ffcaf14df80ea8f9cf1ccb008220b9bde55776c0",
+      "repository": "Framework",
+      "path": "cpp/tools/openocean_app_host/command_receipts.cpp",
+      "kind": "json_decode",
+      "code": "auto object = io::parse_json(text.value(), {.max_bytes = receipt_limit});",
+      "lines": [
+        21
+      ],
+      "classification": "replaced",
+      "occurrences": 1,
+      "owner": "Application / Service receipt and observation ownership",
+      "reason": "Bounded receipt parser now accepts a separately bounded original-result file budget.",
+      "evidence": "SA02 native build and 27 state / 9 receipt-control focused regressions; build/receipt-service-state.log and build/receipt-native-tests.log."
+    },
+    {
+      "id": "2de4c1f93c70d03aa178302942690223ffcbfca7860d43528ab9beed9f293d4d",
+      "repository": "Framework",
+      "path": "service/openocean_service/state/memory_store.py",
+      "kind": "json_roundtrip",
+      "code": "self.history_index = HistoryIndex(self.config.runs_root, lambda path: RunRecord.from_json(self._read_json(path)).to_json())",
+      "lines": [
+        230
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Application / Service receipt and observation ownership",
+      "reason": "False positive: from_json/to_json operate on objects, normalizing legacy/versioned storage envelopes for the existing history index without encoding to text.",
+      "evidence": "SA02 native build and 27 state / 9 receipt-control focused regressions; build/receipt-service-state.log and build/receipt-native-tests.log."
+    },
+    {
+      "id": "3a214be4bbb9a840a6c8934ecd19a1628570bc5e26d8d81c2f128d605f35b573",
+      "repository": "Framework",
+      "path": "service/openocean_service/state/history_index.py",
+      "kind": "json_encode",
+      "code": "(data['run_id'], data['lifecycle'], stat.st_mtime_ns, stat.st_size, json.dumps(metadata, allow_nan=False),",
+      "lines": [
+        65
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Service history index",
+      "reason": "Standard JSON encoding once at SQLite metadata storage boundary; admission columns are separately typed.",
+      "evidence": "28 focused submission/reconciliation regressions; build/receipt-admission-tests.log."
+    },
+    {
+      "id": "5d6987813569fb6b441b3b3bad8db855360acad2096a4f8cbacee42aa22a1514",
+      "repository": "Framework",
+      "path": "cpp/src/runtime/execution_context.cpp",
+      "kind": "composite_identity",
+      "code": "invalid_context(\"ContextAddress exceeds its address-segment budget of \" +",
+      "lines": [
+        88
+      ],
+      "classification": "display_text",
+      "occurrences": 1,
+      "owner": "Runtime",
+      "reason": "Finite address budget diagnostic only; not used for identity, comparison or parsing.",
+      "evidence": "completion-w1 f8a90b6; ContextAddress budget boundary regression and explicit source review."
+    },
+    {
+      "id": "0aac48ae573517b290174e76ac02bf0adc2d3f6074ab06dfef4cfc7681a62396",
+      "repository": "Framework",
+      "path": "cpp/tools/openocean_app_host/command_receipts.cpp",
+      "kind": "json_decode",
+      "code": "auto object = io::parse_json(text.value(), {.max_bytes = limit});",
+      "lines": [
+        23
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Application / AppHost receipts",
+      "reason": "Standard Foundation JSON decoding at the durable file boundary, after bounded read; 64 KiB receipts and explicitly limited result files. Internal values remain objects.",
+      "evidence": "7f1abb8; service/tests/test_command_receipts.py 6 passed; scripts/quality_gates/tests/test_command_receipt_results.py 1 passed."
+    },
+    {
+      "id": "4f87c09651883de0f6f1a4331bc2270a4684535f498d612d0769f5bdf9ebf102",
+      "repository": "Framework",
+      "path": "cpp/src/project/project_workspace.cpp",
+      "kind": "json_encode",
+      "code": "auto segment_text = segment.dump();",
+      "lines": [
+        674
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Project",
+      "reason": "Versioned immutable project-history segment encoding at a bounded atomic file boundary; the object is content-addressed and read back before the recovery anchor is published.",
+      "evidence": "docs/framework/当前/后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_PLAN.md; test_project_recovery 447 assertions / 10 cases passed."
+    },
+    {
+      "id": "bc2e4cac08b7f96d741e1287a64d5a4c94a7b0aa7131cd5b5c1db117b59b65bb",
+      "repository": "Framework",
+      "path": "cpp/src/project/project_workspace.cpp",
+      "kind": "json_encode",
+      "code": "Json{{\"digest\", digest.value()}, {\"format_version\", 3}}.dump());",
+      "lines": [
+        703
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Project",
+      "reason": "Small versioned latest-pointer encoding at the durable checkpoint boundary; it contains only a verified content digest and format version.",
+      "evidence": "docs/framework/当前/后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_PLAN.md; v3 anchor, fallback and no-valid-anchor recovery regressions passed."
+    },
+    {
+      "id": "88eaa0241c8dae7e6aa2ec108792965831f0ef5dda53ea9bbfb5a5feda291031",
+      "repository": "Framework",
+      "path": "cpp/src/runtime/blueprint_language_runtime.cpp",
+      "kind": "string_registry",
+      "code": "std::unordered_map<std::string, std::size_t> node_indexes;",
+      "lines": [
+        26
+      ],
+      "classification": "explicit_exception",
+      "occurrences": 1,
+      "owner": "Runtime",
+      "reason": "Immutable prepared-callable index from one opaque compiled node_id to its plan position; no composite string is parsed or used across frame ownership boundaries.",
+      "evidence": "2026-09-16 P04 lightweight callable-frame review; test_blueprint_language_runtime 320 assertions / 34 cases passed."
+    },
+    {
+      "id": "ff511df99ac871366e5b3ed4bd314267cc616a7947646b9eb7f30fb3dfb1ec42",
+      "repository": "Framework",
+      "path": "cpp/src/runtime/blueprint_language_runtime.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, RunContext::DataPayload> fixed_payloads;",
+      "lines": [
+        27
+      ],
+      "classification": "explicit_exception",
+      "occurrences": 1,
+      "owner": "Runtime",
+      "reason": "Immutable prepared-callable table from one compiled node_id to its pre-encoded fixed payload; frame and data addresses remain typed separately.",
+      "evidence": "2026-09-16 P04 lightweight callable-frame review; fixed payloads are encoded once and runtime-focused regressions passed."
+    },
+    {
+      "id": "cac257dc9b6c8cab841ff981a98d75586a7085f9e96069ef353d0f16b40b3818",
+      "repository": "Framework",
+      "path": "cpp/src/runtime/blueprint_language_runtime.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, PreparedCallablePlan> callables;",
+      "lines": [
+        32
+      ],
+      "classification": "explicit_exception",
+      "occurrences": 1,
+      "owner": "Runtime / Compiler",
+      "reason": "Prepared program lookup by the callable's declared opaque asset_id; the immutable compiled object owns identity and no delimiter-based composite key is decoded.",
+      "evidence": "2026-09-16 P04 shared immutable callable implementation; blueprint language and hybrid executor focused regressions passed."
+    },
+    {
+      "id": "a982519584168c4050b8e5844a187f5737bac572e274d8375315c2b8e94fc0ec",
+      "repository": "Framework",
+      "path": "cpp/src/runtime/blueprint_language_runtime.cpp",
+      "kind": "json_encode",
+      "code": "const auto text = payload.dump();",
+      "lines": [
+        59
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Runtime / Compiler",
+      "reason": "Compiled JSON fixed value is encoded once into the existing RunContext DataPayload byte boundary during immutable program preparation; the text is not used as identity or an object-to-object API.",
+      "evidence": "2026-09-16 P04 shared immutable callable implementation; test_blueprint_language_runtime 320 assertions / 34 cases passed."
+    },
+    {
+      "id": "f9d7c78479762af263c9ad8271af9c7842c0f69f20a43245d84f446afc3b2ff9",
+      "repository": "Framework",
+      "path": "cpp/src/runtime/blueprint_language_runtime.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::string> runtime_nodes;",
+      "lines": [
+        806,
+        966
+      ],
+      "classification": "explicit_exception",
+      "occurrences": 2,
+      "owner": "Runtime",
+      "reason": "Per-frame bidirectional lookup between one opaque source node_id and one canonical projected runtime node id; neither value is split to infer semantic identity.",
+      "evidence": "2026-09-16 P04 frame projection review; nested invocation, hybrid executor and checkpoint identity focused regressions passed."
+    },
+    {
+      "id": "2a34117902226f08c6b88146489e91b5e2c75e2a0823323cd5e9311d9185f3b9",
+      "repository": "Framework",
+      "path": "cpp/src/runtime/blueprint_language_runtime.cpp",
+      "kind": "string_registry",
+      "code": "std::unordered_map<std::string, std::vector<std::size_t>> incoming_data_edge_indexes;",
+      "lines": [
+        27
+      ],
+      "classification": "explicit_exception",
+      "occurrences": 1,
+      "owner": "Runtime",
+      "reason": "Immutable prepared-callable lookup from one opaque compiled target node_id to source-plan edge positions; it prevents per-activation full-edge scans and does not parse a composite identity.",
+      "evidence": "2026-09-16 P04 review follow-up; blueprint language 320/34 and hybrid 103/15 focused regressions passed."
+    },
+    {
+      "id": "27501e9a126181e37b536aacdd3b3dd8d67bcc6fb896bc7d2d0b9b525b9c5461",
+      "repository": "Framework",
+      "path": "service/openocean_service/state/history_index.py",
+      "kind": "json_decode",
+      "code": "return [json.loads(row[0]) for row in rows]",
+      "lines": [
+        107
+      ],
+      "classification": "replaced",
+      "occurrences": 1,
+      "owner": "Service history index",
+      "reason": "Replaced by bounded page() metadata decoding; the unbounded list comprehension was removed after final review.",
+      "evidence": "2026-09-16 P07 final review follow-up; compatibility listing and reconciliation now use hard-bounded cursor pages."
     }
   ]
 }

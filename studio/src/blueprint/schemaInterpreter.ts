@@ -1,3 +1,4 @@
+import { parameterForms } from './parameterForm';
 import { parseJsonInput, validateJsonValue } from './jsonInput';
 import { legacyFieldPath, readPath, assignPath, type FieldPath, type SocketHandleRegistry } from './fieldPath';
 import { parse as parseYaml } from 'yaml';
@@ -30,10 +31,12 @@ export function fieldsForSchema(
   if (!metadata || !schemaId) return [];
   const iface = metadata.interfaces.find((item) => item.schema_id === schemaId);
   const yamlFields = fieldsFromEditorYaml(iface?.editor_yaml);
-  if (yamlFields.length > 0) return normalizeFields(yamlFields);
+  const forms = parameterForms(metadata, schemaId);
+  const withForms = (fields: PortFieldView[]) => fields.map(field => ({ ...field, form: forms?.[field.id] }));
+  if (yamlFields.length > 0) return withForms(normalizeFields(yamlFields));
   const editorFields = iface?.editor_payload.fields;
   const canonicalFields = iface?.interface_json.canonical_schema?.fields;
-  return normalizeFields(editorFields ?? canonicalFields ?? []);
+  return withForms(normalizeFields(editorFields ?? canonicalFields ?? []));
 }
 
 export function groupsForSchema(

@@ -898,3 +898,40 @@ TEST_CASE(
     options.field_bindings.push_back({graph.edges.front().id, binding});
     CHECK_FALSE(compiler.validate_edit(graph, options).empty());
 }
+
+TEST_CASE("Compiler resource admission rejects graphs before expensive analysis", "[compiler][performance]") {
+    Graph graph;
+    graph.id = "budget";
+    graph.nodes.resize(3);
+    for (std::size_t i = 0; i < graph.nodes.size(); ++i) graph.nodes[i].id = std::to_string(i);
+    CompileOptions options;
+    options.max_nodes = 2;
+    auto result = GraphCompiler{}.compile(graph, options);
+    REQUIRE_FALSE(result.plan.has_value());
+    REQUIRE(result.diagnostics.front().code == "OO-COMPILER-BUDGET");
+    openocean::concurrency::CancellationTokenSource cancellation;
+    cancellation.cancel();
+    options.max_nodes = 10;
+    options.cancellation = cancellation.token();
+    result = GraphCompiler{}.compile(graph, options);
+    REQUIRE_FALSE(result.plan.has_value());
+    REQUIRE(result.diagnostics.front().message.find("cancelled") != std::string::npos);
+}
+
+TEST_CASE("Compiler bounds port indexes independently of node count", "[compiler][performance]") {
+    Graph graph;
+    graph.id = "port-budget";
+    Node node;
+    node.id = "producer";
+    node.manifest_node_id = "producer";
+    for (int i = 0; i < 16; ++i) node.outputs.push_back(output_pin("out" + std::to_string(i), "schema", "number"));
+    REQUIRE(graph.add_node(std::move(node)));
+    CompileOptions options;
+    options.max_analysis_bytes = 4096;
+    options.require_registered_pin_types = false;
+    options.require_external_input_adapters = false;
+    const auto result = GraphCompiler().compile(graph, options);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-COMPILER-BUDGET"; }));
+}

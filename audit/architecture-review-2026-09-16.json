@@ -1,0 +1,211 @@
+{
+  "format": "openocean.architecture-review.v1",
+  "date": "2026-09-16",
+  "head": "f30770e8f5904d3e8f7878d38a1db4ef4263826f",
+  "source_scope": "current dirty Framework worktree; attached file hashes identify reviewed implementation",
+  "product_source_modified_in_this_audit": false,
+  "domain_marine": "paused; not modified",
+  "findings": [
+    {
+      "id": "SA01",
+      "severity": "P1",
+      "title": "AppHost task exception escapes worker boundary",
+      "evidence_level": "isolated_reproducer",
+      "fixed": false,
+      "locations": [
+        {
+          "path": "cpp/tools/openocean_app_host/command_scheduler.cpp",
+          "line": 53,
+          "sha256": "d2ddf76a12aeb43f08fe9000be198be79a020f71f23f104421a34c58d1bb38c7"
+        },
+        {
+          "path": "cpp/tools/openocean_app_host/run_interactive.cpp",
+          "line": 136,
+          "sha256": "716f872f93dfb734fb42b154a2ea391f16831eedf61f2a676fe41408d81e23a6"
+        }
+      ]
+    },
+    {
+      "id": "SA02",
+      "severity": "P1",
+      "title": "Observation failure converts reconciliation into permanent business terminal state",
+      "evidence_level": "service_state_machine_reproducer",
+      "fixed": false,
+      "locations": [
+        {
+          "path": "service/openocean_service/services/engine/runs.py",
+          "line": 252,
+          "sha256": "660ba22cc4062b32caa0b1ff2649913d3e77c6600b36ae8cd15d55a3f2058697"
+        },
+        {
+          "path": "service/openocean_service/services/engine/runs.py",
+          "line": 299,
+          "sha256": "660ba22cc4062b32caa0b1ff2649913d3e77c6600b36ae8cd15d55a3f2058697"
+        }
+      ]
+    },
+    {
+      "id": "SA03",
+      "severity": "P1",
+      "title": "File Artifact ownership released before enclosing commit",
+      "evidence_level": "static_call_chain",
+      "fixed": false,
+      "locations": [
+        {
+          "path": "cpp/src/python/python_worker.cpp",
+          "line": 498,
+          "sha256": "cfbd74b0136628a606422ac3565f8be676b76fff4f11e5c41a79cdfe1fdc9649"
+        },
+        {
+          "path": "cpp/src/runtime/node_activation_engine.cpp",
+          "line": 507,
+          "sha256": "b0e9539519b902cc55990c89cb754df93ca2a6355ccc4153feea6c009ae2f1c8"
+        },
+        {
+          "path": "cpp/src/runtime/blueprint_language_runtime.cpp",
+          "line": 536,
+          "sha256": "53bdccfa6a427c05b6297b7e850165a518d8d150fd1d59408c9915f5e46bfaf5"
+        },
+        {
+          "path": "cpp/src/runtime/run_context.cpp",
+          "line": 337,
+          "sha256": "0a6f22d930f0600a83f58c862320ba2efe22e24011e78dec33b7212c1428a807"
+        }
+      ]
+    },
+    {
+      "id": "SA04",
+      "severity": "P1",
+      "title": "Persistence fault poisons global admission without in-engine reconciliation",
+      "evidence_level": "static_call_chain",
+      "fixed": false,
+      "locations": [
+        {
+          "path": "cpp/src/app/engine/execution.cpp",
+          "line": 599,
+          "sha256": "48411ce788901a3521dae88444255a10c192046e09133c48fba7b702478101bf"
+        },
+        {
+          "path": "cpp/src/app/engine/execution.cpp",
+          "line": 823,
+          "sha256": "48411ce788901a3521dae88444255a10c192046e09133c48fba7b702478101bf"
+        },
+        {
+          "path": "cpp/src/app/engine/run_history.cpp",
+          "line": 179,
+          "sha256": "5312466b7e9238b65cedbe446b6f779f0dc5c563986edb5e80fde78a0d03cdb7"
+        }
+      ]
+    },
+    {
+      "id": "SA05",
+      "severity": "P1",
+      "title": "Shared blocking response transport defeats end-to-end control isolation under backpressure",
+      "evidence_level": "conditional_static_risk",
+      "fixed": false,
+      "locations": [
+        {
+          "path": "cpp/tools/openocean_app_host/run_interactive.cpp",
+          "line": 10,
+          "sha256": "716f872f93dfb734fb42b154a2ea391f16831eedf61f2a676fe41408d81e23a6"
+        },
+        {
+          "path": "service/openocean_service/adapters/multiplex_channel.py",
+          "line": 105,
+          "sha256": "2ec9440906cb35187076d217d322e3545ee0ade914518a294c999419ba0a3005"
+        }
+      ]
+    },
+    {
+      "id": "SA06",
+      "severity": "P2",
+      "title": "Nested definition recompilation and per-frame plan copies",
+      "evidence_level": "static_call_chain",
+      "fixed": false,
+      "locations": [
+        {
+          "path": "cpp/src/runtime/blueprint_language_runtime.cpp",
+          "line": 849,
+          "sha256": "53bdccfa6a427c05b6297b7e850165a518d8d150fd1d59408c9915f5e46bfaf5"
+        },
+        {
+          "path": "cpp/src/plugin/runtime_resolver.cpp",
+          "line": 683,
+          "sha256": "e88761920478b415469e790f6cb4dcf405874bb25ac960c9f11389e077f2fafb"
+        },
+        {
+          "path": "cpp/src/app/engine/prepare_composites.cpp",
+          "line": 93,
+          "sha256": "2fa922b211667693958364430f7e91634cf18ca425dd263c811523ecf0037ef4"
+        }
+      ]
+    },
+    {
+      "id": "SA07",
+      "severity": "P2",
+      "title": "Global catalog health blocks unrelated workflow preparation",
+      "evidence_level": "static_call_chain",
+      "fixed": false,
+      "locations": [
+        {
+          "path": "cpp/src/plugin/package_catalog.cpp",
+          "line": 115,
+          "sha256": "738b65af7f403487a56ce4f11bda8ac45a975a211bb4440543ec93f5490b6d9a"
+        },
+        {
+          "path": "cpp/src/app/engine/prepare_catalog.cpp",
+          "line": 58,
+          "sha256": "4c5d3cee3cb9fc9949112655c8da7668330720756506f699f10508ee42891b46"
+        }
+      ]
+    },
+    {
+      "id": "SA08",
+      "severity": "P2",
+      "title": "History retention lacks bounded paging and temporary query budgets",
+      "evidence_level": "static_call_chain",
+      "fixed": false,
+      "locations": [
+        {
+          "path": "cpp/src/app/engine/run_history.cpp",
+          "line": 233,
+          "sha256": "5312466b7e9238b65cedbe446b6f779f0dc5c563986edb5e80fde78a0d03cdb7"
+        },
+        {
+          "path": "cpp/src/trace/trace_archive.cpp",
+          "line": 28,
+          "sha256": "2604615d7fab599ccc60022b979b002a0bd35d1e919912e6e35a950dd5f82a0d"
+        },
+        {
+          "path": "cpp/src/app/engine/execution.cpp",
+          "line": 874,
+          "sha256": "48411ce788901a3521dae88444255a10c192046e09133c48fba7b702478101bf"
+        }
+      ]
+    }
+  ],
+  "checks": {
+    "module_gate": "12 modules; 0 ownership/dependency violations",
+    "scheduler_reproducer": {
+      "exit_code": 77,
+      "terminate_sentinel": 77,
+      "uncaught_worker_exception_reached_terminate": true,
+      "scope": "isolated scheduler + JSON serialization reproducer; no live AppHost"
+    },
+    "observation_reproducer": {
+      "after_transport_fault": "failed",
+      "session_binding": "",
+      "after_host_recovers": "failed",
+      "additional_status_queries": 0
+    }
+  },
+  "not_executed": [
+    "full test suites",
+    "stress/soak",
+    "browser E2E",
+    "model computations",
+    "Windows acceptance"
+  ],
+  "report": "docs/framework/当前/后M20开发日志/2026-09-16_ARCHITECTURE_REVIEW.md",
+  "production_certified": false
+}

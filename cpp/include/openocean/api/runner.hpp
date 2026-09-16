@@ -49,6 +49,8 @@ struct RunnerRequest {
     std::string run_id;
     std::string workflow_name;
     std::filesystem::path cache_root;
+    std::shared_ptr<cache::CacheStore> cache_store;
+    std::shared_ptr<memory::BufferBudget> inline_budget;
     std::filesystem::path snapshot_path;
     std::filesystem::path resume_snapshot_path;
     const runtime::NodeExecutorRegistry* node_executors = nullptr;

@@ -6,6 +6,22 @@ const preview = () => ({ format: 'openocean.scalar-grid.v1',
   values: [1, 2, 3, 4], valid: [true, false, true, true],
   value: { label: 'Scalar', unit: 'dB', reference: 'provider declared reference' } });
 describe('explicit scalar-grid presentation', () => {
+  it('accepts a 301 by 501 grid without changing its values or validity mask', () => {
+    const nx = 501, ny = 301;
+    const grid = { ...preview(),
+      x: { label: 'range', unit: 'm', values: Array.from({ length: nx }, (_, i) => i * 100) },
+      y: { label: 'depth', unit: 'm', values: Array.from({ length: ny }, (_, i) => i * 5000 / 300) },
+      values: Array.from({ length: nx * ny }, (_, i) => i / 100),
+      valid: Array.from({ length: nx * ny }, (_, i) => i !== 1000) };
+    const parsed = parseScalarGrid(grid);
+    expect(parsed.values).toBe(grid.values);
+    expect(parsed.valid[1000]).toBe(false);
+    expect(parsed.values).toHaveLength(150801);
+    const axis = Array.from({ length: 513 }, (_, i) => i);
+    expect(() => parseScalarGrid({ ...grid, x: { ...grid.x, values: axis },
+      y: { ...grid.y, values: axis }, values: Array(513 * 513).fill(1),
+      valid: Array(513 * 513).fill(true) })).toThrow('262,144');
+  });
   it('retains masks, axis units and reference without guessing domain fields', () => {
     const parsed = parseScalarGrid(preview());
     expect(parsed.valid[1]).toBe(false);

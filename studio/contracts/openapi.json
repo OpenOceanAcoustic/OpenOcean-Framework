@@ -799,6 +799,34 @@
         "title": "BuildPluginResponse",
         "type": "object"
       },
+      "CatalogDiagnostic": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_version": {
+            "title": "Plugin Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "plugin_version",
+          "code",
+          "message"
+        ],
+        "title": "CatalogDiagnostic",
+        "type": "object"
+      },
       "CleanupItem": {
         "properties": {
           "bytes": {
@@ -1244,6 +1272,14 @@
         ],
         "title": "ConnectionCandidate",
         "type": "object"
+      },
+      "ConnectionState": {
+        "enum": [
+          "healthy",
+          "unavailable"
+        ],
+        "title": "ConnectionState",
+        "type": "string"
       },
       "ContractEndpoint": {
         "properties": {
@@ -1939,6 +1975,11 @@
             "title": "Events",
             "type": "array"
           },
+          "exhausted": {
+            "description": "True when the page reaches the current event tail.",
+            "title": "Exhausted",
+            "type": "boolean"
+          },
           "next_sequence": {
             "description": "Pass this as sequence on the next poll.",
             "title": "Next Sequence",
@@ -1961,9 +2002,49 @@
           "event_count",
           "dropped_count",
           "next_sequence",
+          "exhausted",
           "events"
         ],
         "title": "EventsResponse",
+        "type": "object"
+      },
+      "FaultListResponse": {
+        "properties": {
+          "faults": {
+            "items": {
+              "$ref": "#/components/schemas/RunFaultResponse"
+            },
+            "title": "Faults",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "faults"
+        ],
+        "title": "FaultListResponse",
+        "type": "object"
+      },
+      "FaultRetryResponse": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "retry_accepted": {
+            "title": "Retry Accepted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "retry_accepted"
+        ],
+        "title": "FaultRetryResponse",
         "type": "object"
       },
       "FileContentResponse": {
@@ -2556,6 +2637,38 @@
         "title": "OpsRunSummary",
         "type": "object"
       },
+      "OpsRunsPageResponse": {
+        "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/OpsRunSummary"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "runs"
+        ],
+        "title": "OpsRunsPageResponse",
+        "type": "object"
+      },
       "OpsRunsResponse": {
         "properties": {
           "lifecycle": {
@@ -2568,6 +2681,17 @@
               }
             ],
             "title": "Lifecycle"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "ok": {
             "title": "Ok",
@@ -2641,6 +2765,54 @@
           }
         },
         "title": "PauseRunRequest",
+        "type": "object"
+      },
+      "PluginCatalogResponse": {
+        "properties": {
+          "diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogDiagnostic"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
+          "identity": {
+            "description": "Opaque generation identity; consumers compare it as a whole.",
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Identity",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/PluginEntry"
+            },
+            "title": "Packages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "identity",
+          "packages",
+          "diagnostics"
+        ],
+        "title": "PluginCatalogResponse",
         "type": "object"
       },
       "PluginEntry": {
@@ -2761,6 +2933,17 @@
             "description": "Plugin ABI version.",
             "title": "Abi Version",
             "type": "string"
+          },
+          "cleanup_warnings": {
+            "description": "Installation receipt remains valid; these owned upload paths require cleanup reconciliation.",
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Cleanup Warnings",
+            "type": "array"
           },
           "generation": {
             "default": 0,
@@ -2964,10 +3147,23 @@
       },
       "ReconcileRequest": {
         "properties": {
+          "after": {
+            "default": "",
+            "maxLength": 4096,
+            "title": "After",
+            "type": "string"
+          },
           "dry_run": {
             "default": true,
             "title": "Dry Run",
             "type": "boolean"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
           },
           "stuck_seconds": {
             "default": 600,
@@ -2992,6 +3188,17 @@
           "dry_run": {
             "title": "Dry Run",
             "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "ok": {
             "title": "Ok",
@@ -3018,6 +3225,17 @@
         ],
         "title": "ReconcileResponse",
         "type": "object"
+      },
+      "ReconciliationState": {
+        "enum": [
+          "none",
+          "required",
+          "in_progress",
+          "resolved",
+          "manual_required"
+        ],
+        "title": "ReconciliationState",
+        "type": "string"
       },
       "RecoveryListResponse": {
         "properties": {
@@ -3124,6 +3342,44 @@
         "title": "ResumeRunRequest",
         "type": "object"
       },
+      "RunFaultResponse": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "recovery_condition": {
+            "title": "Recovery Condition",
+            "type": "string"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          },
+          "retry_state": {
+            "title": "Retry State",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "scope",
+          "resource",
+          "recovery_condition",
+          "attempts",
+          "retry_state"
+        ],
+        "title": "RunFaultResponse",
+        "type": "object"
+      },
       "RunRequest": {
         "example": {
           "run_id": "ui-run-001",
@@ -3196,20 +3452,84 @@
           "snapshot_path": "E:/workspace/service_state/runs/ui-run-001/snapshot.json"
         },
         "properties": {
+          "command_receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command Receipt"
+          },
+          "confirmed_lifecycle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Lifecycle"
+          },
+          "connection_state": {
+            "$ref": "#/components/schemas/ConnectionState",
+            "default": "healthy"
+          },
+          "host_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Generation"
+          },
           "lifecycle": {
             "description": "Run lifecycle state.",
             "title": "Lifecycle",
             "type": "string"
+          },
+          "observation_error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Error"
           },
           "ok": {
             "description": "True only for accepted starts or completed successful runs.",
             "title": "Ok",
             "type": "boolean"
           },
+          "reconciliation_attempts": {
+            "default": 0,
+            "title": "Reconciliation Attempts",
+            "type": "integer"
+          },
+          "reconciliation_state": {
+            "$ref": "#/components/schemas/ReconciliationState",
+            "default": "none"
+          },
           "report_path": {
             "default": "",
             "description": "HTML report path inside workspace.",
             "title": "Report Path",
+            "type": "string"
+          },
+          "request_id": {
+            "default": "",
+            "title": "Request Id",
             "type": "string"
           },
           "result": {
@@ -4718,6 +5038,69 @@
         ]
       }
     },
+    "/ops/faults": {
+      "get": {
+        "operationId": "faults_ops_faults_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Faults",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/ops/faults/{run_id}/retry": {
+      "post": {
+        "operationId": "retry_faults_ops_faults__run_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultRetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Faults",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
     "/ops/health": {
       "get": {
         "operationId": "health_ops_health_get",
@@ -4782,6 +5165,29 @@
         ]
       }
     },
+    "/ops/performance-policy": {
+      "get": {
+        "operationId": "performance_policy_ops_performance_policy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Performance Policy Ops Performance Policy Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Performance Policy",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
     "/ops/resources": {
       "get": {
         "operationId": "resources_ops_resources_get",
@@ -4807,6 +5213,28 @@
       "get": {
         "operationId": "runs_ops_runs_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
           {
             "in": "query",
             "name": "lifecycle",
@@ -4847,6 +5275,77 @@
           }
         },
         "summary": "Runs",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/ops/runs/page": {
+      "get": {
+        "operationId": "runs_page_ops_runs_page_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lifecycle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lifecycle"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsRunsPageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Runs Page",
         "tags": [
           "ops"
         ]
@@ -4971,6 +5470,48 @@
           }
         },
         "summary": "Build an .apkg through the official canonical builder",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/plugins/catalog": {
+      "get": {
+        "operationId": "plugin_catalog_plugins_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Plugin Catalog",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/plugins/catalog/refresh": {
+      "post": {
+        "operationId": "refresh_plugin_catalog_plugins_catalog_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refresh Plugin Catalog",
         "tags": [
           "plugins"
         ]
@@ -5247,6 +5788,57 @@
           }
         },
         "summary": "Resolve an installed composite package dependency lock",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/plugins/{plugin_id}/{plugin_version}/editor": {
+      "get": {
+        "operationId": "plugin_editor_description_plugins__plugin_id___plugin_version__editor_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "plugin_version",
+            "required": true,
+            "schema": {
+              "title": "Plugin Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInspectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plugin Editor Description",
         "tags": [
           "plugins"
         ]
@@ -6894,7 +7486,20 @@
             "required": false,
             "schema": {
               "default": 0,
+              "minimum": 0,
               "title": "Sequence",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
               "type": "integer"
             }
           }

@@ -178,3 +178,32 @@ TEST_CASE("RunContext data ownership cannot collide through delimiters", "[runti
     CHECK_FALSE(context.restore_node_checkpoint_data({"other"}, owned).ok());
     CHECK(context.checkpoint_data() == before);
 }
+
+TEST_CASE("Immutable payload fanout reserves bytes once and outlives its context", "[runtime][performance]") {
+    auto budget = std::make_shared<openocean::memory::BufferBudget>(16);
+    RunContext::DataView saved;
+    {
+        RunContext context("shared", "fanout");
+        context.set_inline_budget(budget);
+        context.put_data("producer", "out", "schema", "type", std::vector<std::uint8_t>(16, 7));
+        const DataAddress source{ContextAddress::root(), {openocean::contracts::NodeId("producer"), openocean::contracts::PinId("out")}, openocean::contracts::SchemaId("schema"), openocean::contracts::TypeId("type")};
+        const DataAddress target{ContextAddress::root(), {openocean::contracts::NodeId("consumer"), openocean::contracts::PinId("in")}, openocean::contracts::SchemaId("schema"), openocean::contracts::TypeId("type")};
+        REQUIRE(context.share_data(source, target).ok());
+        REQUIRE(context.get_data_view(source) == context.get_data_view(target));
+        saved = context.get_data_view(target);
+        context.erase_node_data({"producer", "consumer"});
+        REQUIRE(budget->used() == 16);
+        REQUIRE_THROWS(context.put_data("other", "out", "schema", "type", {1}));
+    }
+    REQUIRE(saved->at(0) == 7);
+    saved.reset();
+    REQUIRE(budget->used() == 0);
+}
+
+TEST_CASE("Payload imports reject a different run budget", "[runtime][performance][isolation]") {
+    RunContext source("source", "source"), target("target", "target");
+    source.put_data("n", "p", "s", "t", {1, 2});
+    const DataAddress address{ContextAddress::root(), {openocean::contracts::NodeId("n"), openocean::contracts::PinId("p")}, openocean::contracts::SchemaId("s"), openocean::contracts::TypeId("t")};
+    REQUIRE_FALSE(target.import_data(source, address, address).ok());
+    REQUIRE_FALSE(target.has_data("n", "p", "s", "t"));
+}

@@ -19,6 +19,8 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <thread>
+#include "openocean/resource/scope_guard.hpp"
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -145,7 +147,20 @@ ExecutionResult DAGExecutor::execute(const SimpleExecutionPlan& plan, RunContext
 
         emit(ExecutionEvent::Type::kTaskStarted, id);
         running.fetch_add(1, std::memory_order_release);
-        const bool submitted = pool->submit_detached(concurrency::TaskPriority::kNormal, [&, id]() {
+        const bool submitted = [&] { try { return pool->submit_detached(concurrency::TaskPriority::kNormal, [&, id]() {
+            bool settled = false;
+            resource::ScopeGuard completion([&]() noexcept {
+                if (!settled) {
+                    failed.fetch_add(1, std::memory_order_relaxed);
+                    ctx.request_cancel();
+                    try {
+                        emit(ExecutionEvent::Type::kTaskFailed, id, "infrastructure exception during activation finalization");
+                        scheduler.mark_completed(id, false);
+                    } catch (...) { /* Cancellation and failure count remain authoritative. */ }
+                }
+                running.fetch_sub(1, std::memory_order_release);
+            });
+
             bool ok = false;
             std::string error_msg;
             try {
@@ -181,8 +196,9 @@ ExecutionResult DAGExecutor::execute(const SimpleExecutionPlan& plan, RunContext
             }
 
             scheduler.mark_completed(id, ok);
-            running.fetch_sub(1, std::memory_order_release);
+            settled = true;
         });
+        } catch (...) { return false; } }();
         if (!submitted) {
             failed.fetch_add(1, std::memory_order_relaxed);
             running.fetch_sub(1, std::memory_order_release);
@@ -192,6 +208,12 @@ ExecutionResult DAGExecutor::execute(const SimpleExecutionPlan& plan, RunContext
     };
 
     // --- 4. 启动初始就绪任务 ---
+    resource::ScopeGuard join_owned_workers([&]() noexcept {
+        if (running.load(std::memory_order_acquire) == 0) return;
+        ctx.request_cancel();
+        while (running.load(std::memory_order_acquire) > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.workflow_name);
     if (!mark_paused_boundary()) {
         auto initial = scheduler.take_ready_tasks();
@@ -559,7 +581,7 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                 scheduler.mark_completed(id, false);
                 return;
             }
-            auto cached = runtime_cache_store->get(*runtime_cache_key);
+            auto cached = detail::read_runtime_cache(*runtime_cache_store, *runtime_cache_key);
             if (cached.ok()) {
                 const auto before_cache = ctx.checkpoint_node_data({node->node_id});
                 auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
@@ -599,7 +621,7 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
             return;
         }
         if (runtime_cache_key.has_value() && runtime_cache_store != nullptr) {
-            auto cached = runtime_cache_store->get(*runtime_cache_key);
+            auto cached = detail::read_runtime_cache(*runtime_cache_store, *runtime_cache_key);
             if (cached.ok()) {
                 const auto before_cache = ctx.checkpoint_node_data({node->node_id});
                 auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
@@ -682,7 +704,6 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
         }
 
         emit(ExecutionEvent::Type::kTaskStarted, id);
-        running.fetch_add(1, std::memory_order_release);
         const auto cache_key_for_write = runtime_cache_key;
         auto* cache_store_for_write = runtime_cache_store;
         const auto* adapter_registry_for_node = contract_adapter_executor_registry_;
@@ -694,10 +715,29 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
         const auto submit = kind == concurrency::TaskKind::kIoBound
                                 ? &concurrency::ThreadPool::submit_io_detached
                                 : &concurrency::ThreadPool::submit_detached;
-        const bool submitted = (pool->*submit)(
+        running.fetch_add(1, std::memory_order_release);
+        const bool submitted = [&] { try { return (pool->*submit)(
             concurrency::TaskPriority::kNormal,
             [&, id, node, node_executor, cache_key_for_write, cache_store_for_write,
              adapter_registry_for_node, language_call_node, language_runtime_for_node]() {
+                bool settled = false;
+                resource::ScopeGuard completion([&]() noexcept {
+                    if (!settled) {
+                        failed.fetch_add(1, std::memory_order_relaxed);
+                        ctx.request_cancel();
+                        try {
+                            std::vector<Endpoint> unpublished;
+                            for (const auto& pin : node->outputs)
+                                if (pin.kind == blueprint::PinKind::kData)
+                                    unpublished.push_back({contracts::NodeId(node->node_id), contracts::PinId(pin.pin_id)});
+                            ctx.erase_endpoint_data(unpublished);
+                            emit(ExecutionEvent::Type::kTaskFailed, id, "infrastructure exception during activation finalization");
+                            scheduler.mark_completed(id, false);
+                        } catch (...) { /* Cancellation and failure count remain authoritative. */ }
+                    }
+                    running.fetch_sub(1, std::memory_order_release);
+                });
+
                 bool ok = false;
                 bool cancelled_status = false;
                 bool call_paused = false;
@@ -715,7 +755,8 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                     } else if (language_call_node) {
                         std::map<std::string, RunContext::DataPayload> inputs;
                         for (const auto& pin : node->inputs) {
-                            if (ctx.has_data(node->node_id, pin.pin_id, pin.schema_id,
+                            if (pin.kind == blueprint::PinKind::kData &&
+                                ctx.has_data(node->node_id, pin.pin_id, pin.schema_id,
                                              pin.type_id)) {
                                 inputs[pin.pin_id] = ctx.get_data(node->node_id, pin.pin_id,
                                                                   pin.schema_id, pin.type_id);
@@ -749,8 +790,14 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                         } else {
                             call_recovered = invoked.value().completed_with_recovery;
                             if (call_recovered) recovered.store(true, std::memory_order_release);
-                            ctx.set_node_provenance_attribute(node->node_id, "language.frame_id",
-                                                              invoked.value().frame_id);
+                            const auto attributes =
+                                ctx.node_provenance_attributes(node->node_id);
+                            ctx.set_node_provenance_attribute(
+                                node->node_id,
+                                attributes.contains("language.frame_id")
+                                    ? "language.child_frame_id"
+                                    : "language.frame_id",
+                                invoked.value().frame_id);
                             ctx.set_node_provenance_attribute(node->node_id,
                                                               "language.state_digest",
                                                               invoked.value().state_digest);
@@ -772,7 +819,6 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                             ok = false;
                             contract_error = validated;
                             error_msg = validated.message();
-                            ctx.erase_node_data({node->node_id});
                         }
                     }
                 } catch (const std::exception& e) {
@@ -781,15 +827,23 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                     error_msg = "unknown exception";
                 }
 
-                if (!ok && !call_paused &&
-                    std::any_of(node->outputs.begin(), node->outputs.end(),
-                                [](const auto& pin) { return !pin.contract_schema_json.empty(); }))
-                    ctx.erase_node_data({node->node_id});
+                if (!call_paused && ctx.cancellation_token().is_cancelled()) {
+                    ok = false;
+                    cancelled_status = true;
+                    if (error_msg.empty()) error_msg = "node activation cancelled before result commit";
+                }
+                if (!ok && !call_paused) {
+                    std::vector<Endpoint> unpublished;
+                    for (const auto& pin : node->outputs)
+                        if (pin.kind == blueprint::PinKind::kData)
+                            unpublished.push_back({contracts::NodeId(node->node_id), contracts::PinId(pin.pin_id)});
+                    ctx.erase_endpoint_data(unpublished);
+                }
 
                 if (call_paused) {
                     // Leave this scheduler task pending: its continuation owns all unpublished
                     // outputs.
-                    running.fetch_sub(1, std::memory_order_release);
+                    settled = true;
                     return;
                 }
                 if (ok) {
@@ -798,7 +852,7 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                         auto entry = build_runtime_node_cache_entry(*node, ctx);
                         if (entry.ok()) {
                             auto status =
-                                cache_store_for_write->put(*cache_key_for_write, entry.value());
+                                detail::write_runtime_cache(*cache_store_for_write, *cache_key_for_write, entry.value());
                             if (!status.ok()) {
                                 emit_runtime_warning(
                                     ctx, "OO-RUNTIME-CACHE-WRITE-001", status.message(),
@@ -847,8 +901,9 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                     debug_boundary(*node, debug::DebugBoundaryKind::kAfterNode);
                 if (!after_debug.ok()) ctx.request_cancel();
                 scheduler.mark_completed(id, ok);
-                running.fetch_sub(1, std::memory_order_release);
+                settled = true;
             });
+        } catch (...) { return false; } }();
         if (!submitted) {
             failed.fetch_add(1, std::memory_order_relaxed);
             running.fetch_sub(1, std::memory_order_release);
@@ -857,6 +912,12 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
         }
     };
 
+    resource::ScopeGuard join_owned_workers([&]() noexcept {
+        if (running.load(std::memory_order_acquire) == 0) return;
+        ctx.request_cancel();
+        while (running.load(std::memory_order_acquire) > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.id);
     if (!mark_paused_boundary()) {
         auto initial = scheduler.take_ready_tasks();

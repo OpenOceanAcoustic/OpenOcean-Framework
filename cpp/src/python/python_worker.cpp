@@ -27,6 +27,7 @@
 #include "python_environment.hpp"
 #include "python_execution.hpp"
 #include "python_payload.hpp"
+#include "python_embedded_artifacts.hpp"
 #include "python_support.hpp"
 namespace openocean::python {
 namespace detail {
@@ -200,6 +201,8 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     if (!spec.staging_root.empty())
         granted_request.artifact_roots.push_back(
             std::filesystem::absolute(spec.staging_root).string());
+    granted_request.artifact_output_root = std::filesystem::absolute(spec.staging_root).string();
+    granted_request.capabilities = {"embedded_file_artifacts.v1"};
     granted_request.resources = PythonResourceGrant{};
     granted_request.resources->max_output_bytes =
         std::min(spec.max_message_bytes, spec.max_stdout_bytes);
@@ -480,6 +483,11 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
                 node.node_id, python_output_provenance_attributes(output_id, output_it->second));
             pending.emplace_back(output, std::move(runtime_payload).value());
             has_file_result = has_file_result || output_it->second.encoding != "json";
+            if (output_it->second.encoding == "json") {
+                auto embedded = validate_embedded_artifacts(output_it->second.payload, *spec, 256U * 1024U * 1024U);
+                if (!embedded.ok()) throw std::runtime_error(embedded.status().message());
+                has_file_result = has_file_result || embedded.value();
+            }
         }
         // Validate and stage every result before publishing any port. The parent
         // activation engine owns the final frame commit and cancellation check.

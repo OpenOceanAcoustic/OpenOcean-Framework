@@ -24,8 +24,9 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
     result.stage = api::RunnerStage::kRequestValidation;
     result.status = api::RunnerStatus::kRuntimeFailed;
 
+    auto inspection = std::make_shared<plugin::PackageInspectionSession>(config.performance.metadata_cache_bytes);
     std::vector<PreparedComposite> composites;
-    auto dir_status = preparation.resolve_composite_nodes(graph, composites);
+    auto dir_status = preparation.resolve_composite_nodes(graph, composites, inspection);
     const bool composite_resolved = dir_status.ok();
     if (!dir_status.ok()) {
         result.diagnostics.push_back(
@@ -60,7 +61,7 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
         } else {
             auto runtime_status = preparation.prepare_runtime(
                 run_id, graph, payloads, artifact_store, pool, executors, stateful_executors,
-                input.control->cancellation_token());
+                input.control->cancellation_token(), inspection);
             if (!runtime_status.ok()) {
                 result.diagnostics.push_back(diagnostics::Diagnostic::error(
                     "OO-APP-ENGINE-RUNTIME-001", runtime_status.message()));
@@ -75,24 +76,42 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                     result.status = api::RunnerStatus::kInvalidRequest;
                     result.stage = api::RunnerStage::kRequestValidation;
                 } else {
-                    auto catalog = preparation.build_compile_catalog();
+                    std::optional<std::unique_lock<std::mutex>> project_lock;
+                    if (project_binding.has_value() && project_handle) {
+                        project_lock.emplace(project_handle->mutex);
+                        auto inspected = preparation.inspect_project_packages(
+                            project_handle->workspace, project_binding->asset_id, inspection);
+                        if (!inspected.ok()) {
+                            result.diagnostics.push_back(
+                                diagnostics::Diagnostic::from_status(inspected));
+                            result.status = api::RunnerStatus::kInvalidRequest;
+                            result.stage = api::RunnerStage::kRequestValidation;
+                            return result;
+                        }
+                    }
+                    auto catalog = preparation.build_compile_catalog(inspection);
                     if (catalog.is_error()) {
                         result.diagnostics.push_back(diagnostics::Diagnostic::error(
                             "OO-APP-ENGINE-CATALOG-001", catalog.status().message()));
                         result.status = api::RunnerStatus::kInvalidRequest;
                         result.stage = api::RunnerStage::kRequestValidation;
                     } else {
-                        auto catalog_value = std::move(catalog).value();
+                        const auto& catalog_value = *catalog.value();
                         api::RunnerRequest request;
                         request.blueprint_document = std::move(document);
                         request.compile_options = catalog_value.options;
                         request.compile_options.plan_id_prefix = "app";
+                        request.compile_options.cancellation = input.control->cancellation_token();
+                        request.compile_options.analysis_deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(request.compile_options.timeout_ms);
                         request.run_id = run_id;
                         request.workflow_name = options.workflow_name.empty()
                                                     ? "OpenOcean Facade run"
                                                     : options.workflow_name;
-                        request.cache_root = options.cache_root.empty() ? config.cache_root / run_id
+                        request.cache_root = options.cache_root.empty() ? config.cache_root
                                                                         : options.cache_root;
+                        request.cache_store = input.resources->cache;
+                        request.inline_budget = input.resources->inline_budget;
                         request.snapshot_path = options.snapshot_path;
                         request.resume_snapshot_path = options.resume_snapshot_path;
                         if (options.write_trace) {
@@ -139,7 +158,6 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                                 result.status = api::RunnerStatus::kInvalidRequest;
                                 language_compile_ok = false;
                             } else {
-                                std::lock_guard<std::mutex> project_lock(project_handle->mutex);
                                 auto root_asset = project_handle->workspace.load_working_asset(
                                     project_binding->asset_id);
                                 if (!root_asset.ok()) {
@@ -172,6 +190,7 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                                 }
                             }
                         }
+                        project_lock.reset();
                         if (language_compile_ok && !composites.empty()) {
                             if (!request.precompiled_plan.has_value()) {
                                 result.diagnostics.push_back(diagnostics::Diagnostic::error(
@@ -194,7 +213,7 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                         if (language_compile_ok && request.precompiled_plan.has_value()) {
                             auto composite_runtime = preparation.prepare_composite_runtime(
                                 run_id, *request.precompiled_plan, artifact_store, pool, executors,
-                                stateful_executors, input.control->cancellation_token());
+                                stateful_executors, input.control->cancellation_token(), inspection);
                             if (!composite_runtime.ok()) {
                                 result.diagnostics.push_back(
                                     diagnostics::Diagnostic::from_status(composite_runtime));
@@ -203,7 +222,7 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                             }
                         }
                         if (language_compile_ok) {
-                            api::Runner runner(std::move(catalog_value.types));
+                            api::Runner runner(catalog_value.types);
                             auto request_diagnostics = api::detail::validate_run_request(request);
                             if (!request_diagnostics.empty()) {
                                 result = {};

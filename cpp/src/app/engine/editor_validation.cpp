@@ -46,8 +46,11 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
         }
     }
 
+    auto inspection = std::make_shared<plugin::PackageInspectionSession>(
+        config.performance.metadata_cache_bytes);
     std::vector<PreparedComposite> composites;
-    auto composite_status = preparation.resolve_composite_nodes(document.graph, composites);
+    auto composite_status =
+        preparation.resolve_composite_nodes(document.graph, composites, inspection);
     if (!composite_status.ok()) {
         return invalid_runner_result(composite_status.message(), "graph.nodes[].plugin_id");
     }
@@ -69,13 +72,25 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
 
     api::RunnerRequest request;
     request.blueprint_document = std::move(document);
-    auto catalog = preparation.build_compile_catalog();
+    std::optional<std::unique_lock<std::mutex>> project_lock;
+    if (binding.has_value()) {
+        if (!project_handle) {
+            return invalid_runner_result("bound project is not open", "project_id");
+        }
+        project_lock.emplace(project_handle->mutex);
+        auto inspected = preparation.inspect_project_packages(
+            project_handle->workspace, binding->asset_id, inspection);
+        if (!inspected.ok()) {
+            return invalid_runner_result(inspected.message(), "asset.dependencies");
+        }
+    }
+    auto catalog = preparation.build_compile_catalog(inspection);
     if (catalog.is_error()) {
         return invalid_runner_result(catalog.status().message(), "compile_catalog");
     }
-    request.compile_options = catalog.value().options;
+    const auto& catalog_value = *catalog.value();
+    request.compile_options = catalog_value.options;
     request.compile_options.plan_id_prefix = "app-validate";
-    auto catalog_value = std::move(catalog).value();
     if (!binding.has_value() && !composites.empty()) {
         compiler::GraphCompiler graph_compiler(catalog_value.types);
         auto compiled =
@@ -90,10 +105,6 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
         request.precompiled_plan = std::move(*compiled.plan);
     }
     if (binding.has_value()) {
-        if (!project_handle) {
-            return invalid_runner_result("bound project is not open", "project_id");
-        }
-        std::lock_guard<std::mutex> project_lock(project_handle->mutex);
         auto root = project_handle->workspace.load_working_asset(binding->asset_id);
         if (!root.ok()) return invalid_runner_result(root.status().message(), "asset_id");
         compiler::BlueprintProgramCompiler program_compiler(catalog_value.types);
@@ -114,6 +125,7 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
             return failed;
         }
         request.precompiled_plan = std::move(*program.plan);
+        project_lock.reset();
     }
     if (!composites.empty()) {
         if (!request.precompiled_plan.has_value()) {
@@ -126,7 +138,7 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
             return invalid_runner_result(attached.message(), "language.composite_call_sites");
         }
     }
-    api::Runner runner(std::move(catalog_value.types));
+    api::Runner runner(catalog_value.types);
     return runner.compile(request);
 }
 

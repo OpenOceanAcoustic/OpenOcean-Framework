@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import anyio
+
 from openocean_service.services.request_boundary import StructuredJsonRoute
 
 from pathlib import Path
@@ -9,6 +11,7 @@ from fastapi import APIRouter, Depends, File, UploadFile
 
 from openocean_service.models.plugins import (
     InstallPluginRequest,
+    PluginCatalogResponse,
     BuildPluginRequest,
     BuildPluginResponse,
     PluginInspectResponse,
@@ -63,6 +66,16 @@ def list_plugins(service: EngineService = Depends(engine_service)) -> dict:
     return service.list_plugins()
 
 
+@router.get("/catalog", response_model=PluginCatalogResponse)
+def plugin_catalog(service: EngineService = Depends(engine_service)) -> dict:
+    return service.plugins.catalog()
+
+
+@router.post("/catalog/refresh", response_model=PluginCatalogResponse)
+def refresh_plugin_catalog(service: EngineService = Depends(engine_service)) -> dict:
+    return service.plugins.catalog(refresh=True)
+
+
 @router.post("/install", response_model=PluginInstallResponse, summary="Install local .apkg package")
 def install_plugin(
     request: InstallPluginRequest,
@@ -103,7 +116,12 @@ async def install_uploaded_plugin(
 ) -> dict:
     if not files:
         raise PathGuardError("uploaded .apkg contains no files")
-    upload_root = service.prepare_upload_root()
+    policy = service.config.performance
+    if len(files) > policy.upload_file_count:
+        raise PathGuardError("upload exceeds PerformancePolicy.upload_file_count")
+    upload_root = await anyio.to_thread.run_sync(service.prepare_upload_root)
+    total = 0
+    result, failure = None, None
     try:
         for item in files:
             relative = _safe_upload_relative_path(item.filename or "")
@@ -112,15 +130,28 @@ async def install_uploaded_plugin(
                 target.relative_to(upload_root.resolve())
             except ValueError as exc:
                 raise PathGuardError(f"uploaded file escapes package root: {item.filename}") from exc
-            target.parent.mkdir(parents=True, exist_ok=True)
-            content = await item.read()
-            if len(content) > 128 * 1024 * 1024:
-                raise PathGuardError(f"uploaded file is too large: {item.filename}")
-            target.write_bytes(content)
-        apkg_root = _find_uploaded_apkg_root(upload_root)
-        result = service.install_uploaded_apkg(apkg_root)
+            await anyio.to_thread.run_sync(lambda: target.parent.mkdir(parents=True, exist_ok=True))
+            written = 0
+            async with await anyio.open_file(target, "xb") as output:
+                while content := await item.read(64 * 1024):
+                    written += len(content)
+                    total += len(content)
+                    if written > policy.upload_file_bytes or total > policy.upload_total_bytes:
+                        raise PathGuardError("upload exceeds PerformancePolicy file/aggregate byte limit")
+                    await output.write(content)
+        apkg_root = await anyio.to_thread.run_sync(_find_uploaded_apkg_root, upload_root)
+        result = await anyio.to_thread.run_sync(service.install_uploaded_apkg, apkg_root)
+    except BaseException as exc:
+        failure = exc
+        raise
     finally:
-        service.cleanup_upload_root(upload_root)
+        with anyio.CancelScope(shield=True):
+            issue = await anyio.to_thread.run_sync(service.cleanup_upload_root, upload_root)
+            if issue:
+                if failure is not None:
+                    failure.add_note(f"Upload cleanup requires reconciliation: {issue}")
+                elif result is not None:
+                    result.setdefault("cleanup_warnings", []).append(issue)
     return result
 
 
@@ -178,3 +209,8 @@ def validate_composite_package(
 ) -> dict:
     return service.project_command({"command": "validate_composite_package",
                                     **request.model_dump()})
+
+
+@router.get("/{plugin_id}/{plugin_version}/editor", response_model=PluginInspectResponse)
+def plugin_editor_description(plugin_id: str, plugin_version: str, service: EngineService = Depends(engine_service)) -> dict:
+    return service.plugins.editor_description(plugin_id, plugin_version)

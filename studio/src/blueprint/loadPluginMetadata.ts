@@ -1,4 +1,4 @@
-import { inspectPlugin, type OpenOceanGraph, type PluginInspectResponse } from '../api/client';
+import { getPluginEditorDescription, type OpenOceanGraph, type PluginInspectResponse } from '../api/client';
 import { pluginKey } from './schemaInterpreter';
 
 export async function loadGraphPluginMetadata(
@@ -13,7 +13,7 @@ export async function loadGraphPluginMetadata(
     if (!known[key]) missing.set(key, { id: node.plugin_id, version: node.plugin_version });
   }
   const loaded = await Promise.all([...missing].map(async ([key, ref]) => {
-    const metadata = await inspectPlugin(ref.id, ref.version, signal);
+    const metadata = await getPluginEditorDescription(ref.id, ref.version, signal);
     if (metadata.plugin_id !== ref.id || metadata.plugin_version !== ref.version) {
       throw new Error(`插件元数据与锁定引用不一致：${key}`);
     }

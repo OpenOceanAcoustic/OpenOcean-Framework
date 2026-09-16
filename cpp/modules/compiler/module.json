@@ -14,7 +14,8 @@
   "headers": [
     "cpp/include/openocean/compiler/blueprint_program_compiler.hpp",
     "cpp/include/openocean/compiler/execution_plan_validator.hpp",
-    "cpp/include/openocean/compiler/graph_compiler.hpp"
+    "cpp/include/openocean/compiler/graph_compiler.hpp",
+    "cpp/src/compiler/graph_index.hpp"
   ],
   "tests": [
     "test_blueprint_program_compiler",

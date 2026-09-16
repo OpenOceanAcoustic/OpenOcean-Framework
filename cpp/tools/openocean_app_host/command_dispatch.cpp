@@ -4,6 +4,11 @@ namespace openocean::app_host {
 
 Result<CommandKind> parse_command_kind(std::string_view text) {
     static const std::pair<std::string_view, CommandKind> kinds[] = {
+        {"performance_policy", CommandKind::kPerformancePolicy},
+        {"faults", CommandKind::kFaults},
+        {"retry_run_faults", CommandKind::kRetryRunFaults},
+        {"plugin_catalog", CommandKind::kPluginCatalog},
+        {"plugin_editor_description", CommandKind::kPluginEditorDescription},
         {"apply_blueprint_transaction", CommandKind::kApplyBlueprintTransaction},
         {"apply_graph_patch", CommandKind::kApplyGraphPatch},
         {"autosave_blueprint_asset", CommandKind::kAutosaveBlueprintAsset},
@@ -69,6 +74,7 @@ Result<CommandKind> parse_command_kind(std::string_view text) {
         {"run_blocking", CommandKind::kRunBlocking},
         {"run_blueprint_asset", CommandKind::kRunBlueprintAsset},
         {"run_status", CommandKind::kRunStatus},
+        {"run_status_light", CommandKind::kRunStatusLight},
         {"save_project_checkpoint", CommandKind::kSaveProjectCheckpoint},
         {"set_blueprint_document_json", CommandKind::kSetBlueprintDocumentJson},
         {"set_debug_breakpoints", CommandKind::kSetDebugBreakpoints},
@@ -121,7 +127,7 @@ Result<CommandKind> parse_command_kind(std::string_view text) {
                             "required_capabilities", "Use capability identifiers."));
         for (const auto& capability : capabilities) {
             if (!capability.is_string() ||
-                (capability != "structured_documents.v1" && capability != "field_path_segments.v1"))
+                (capability != "structured_documents.v1" && capability != "field_path_segments.v1" && capability != "concurrent_commands.v1" && capability != "plugin_editor_description.v1" && capability != "independent_control.v1"))
                 return command_failure(
                     name,
                     host_status(ErrorCode::kInvalidArgument, "required capability is unsupported",
@@ -130,6 +136,25 @@ Result<CommandKind> parse_command_kind(std::string_view text) {
     }
     auto decoded = CommandRequest::decode(command, kind.value());
     if (!decoded.ok()) return command_failure(name, decoded.status());
+    if (kind.value() == CommandKind::kPerformancePolicy)
+        return Json{{"command", name}, {"ok", true}, {"policy", engine.performance_policy()}};
+    if (kind.value() == CommandKind::kPluginCatalog) {
+        auto result = engine.plugin_catalog(command.value("refresh", false));
+        if (!result.ok()) return command_failure(name, result.status());
+        Json value = std::move(result).value(); value["command"] = name; value["ok"] = true; return value;
+    }
+    if (kind.value() == CommandKind::kFaults)
+        return Json{{"command", name}, {"ok", true}, {"faults", engine.faults()}};
+    if (kind.value() == CommandKind::kRetryRunFaults) {
+        auto status = engine.retry_run_faults(command.at("run_id").get<std::string>());
+        if (!status.ok()) return command_failure(name, status);
+        return Json{{"command", name}, {"ok", true}, {"retry_accepted", true}};
+    }
+    if (kind.value() == CommandKind::kPluginEditorDescription) {
+        auto result = engine.plugin_editor_description(command.at("plugin_id").get<std::string>(), command.at("plugin_version").get<std::string>());
+        if (!result.ok()) return command_failure(name, result.status());
+        Json value = result.value(); value["command"] = name; return value;
+    }
     if (auto result = session_commands(engine, workspace_root, decoded.value(), kind.value()))
         return result;
     if (auto result = project_commands(engine, workspace_root, decoded.value(), kind.value()))

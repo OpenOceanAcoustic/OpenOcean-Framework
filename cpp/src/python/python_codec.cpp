@@ -527,6 +527,8 @@ Result<std::string> python_worker_request_to_json(const PythonWorkerRequest& req
     }
     j["parameters"] = parameters;
     j["artifact_roots"] = request.artifact_roots;
+    j["artifact_output_root"] = request.artifact_output_root;
+    j["capabilities"] = request.capabilities;
     j["output_contracts"] = nlohmann::json::object();
     for (const auto& [pin_id, ref] : request.output_contracts) {
         j["output_contracts"][pin_id] = {{"schema_id", ref.schema_id},
@@ -582,6 +584,8 @@ Result<PythonWorkerRequest> python_worker_request_from_json(std::string_view jso
         request.manifest_node_id = parsed.value("manifest_node_id", "");
         request.adapter_id = parsed.value("adapter_id", "");
         request.artifact_roots = parsed.value("artifact_roots", std::vector<std::string>{});
+        request.artifact_output_root = parsed.value("artifact_output_root", std::string{});
+        request.capabilities = parsed.value("capabilities", std::vector<std::string>{});
         if (parsed.contains("parameters")) {
             if (!parsed.at("parameters").is_object()) {
                 return Result<PythonWorkerRequest>::Error(python_error(

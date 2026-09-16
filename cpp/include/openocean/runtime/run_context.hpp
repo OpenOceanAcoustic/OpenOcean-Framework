@@ -39,6 +39,7 @@
 #include "openocean/diagnostics/diagnostic_sink.hpp"
 #include "openocean/logging/logger.hpp"
 #include "openocean/memory/memory_budget.hpp"
+#include "openocean/memory/buffer_budget.hpp"
 #include "openocean/memory/object_pool.hpp"
 #include "openocean/resource/resource_manager.hpp"
 #include "openocean/runtime/execution_event.hpp"
@@ -167,7 +168,8 @@ public:
         return debug_controller_;
     }
 
-    [[nodiscard]] Status publish_data_batch(std::map<DataAddress, DataPayload> entries);
+    [[nodiscard]] Status publish_data_batch(std::map<DataAddress, DataPayload> entries,
+                                            bool reject_cancelled = false);
 
     // -- 运行期 canonical 数据通道 --
     void put_data(const std::string& node_id, const std::string& pin_id,
@@ -189,6 +191,16 @@ public:
     // Remove only payloads owned by the named nodes, across all scoped contexts.
     // Used to roll back callable-local data without replacing unrelated writes.
     void erase_node_data(const std::vector<std::string>& node_ids);
+    // Roll back selected output ports while retaining inputs for diagnostics.
+    void erase_endpoint_data(const std::vector<Endpoint>& endpoints);
+    void inherit_inline_budget(const RunContext& parent);
+    [[nodiscard]] Status import_data(const RunContext& source, const DataAddress& from, const DataAddress& to);
+    using DataView = std::shared_ptr<const DataPayload>;
+    void set_inline_budget(std::shared_ptr<memory::BufferBudget> budget);
+    [[nodiscard]] DataView get_data_view(const DataAddress& address) const;
+    [[nodiscard]] Status share_data(const DataAddress& source, const DataAddress& target);
+    [[nodiscard]] Result<DataPayload> find_endpoint_data(const Endpoint& endpoint,
+        std::string_view schema_id, std::string_view type_id) const;
     [[nodiscard]] std::map<DataAddress, DataPayload> checkpoint_data() const;
     [[nodiscard]] std::map<DataAddress, DataPayload> checkpoint_node_data(
         const std::vector<std::string>& node_ids) const;
@@ -241,22 +253,23 @@ public:
     // -------------------------------------------------------------------------
 
     [[nodiscard]] concurrency::CancellationToken cancellation_token() const noexcept {
-        if (external_control_) return external_control_->cancellation_token();
-        return cancel_source_.token();
+        return shared_control()->cancellation_token();
     }
+    // Configure before execution; activation children share the same control lifetime.
     void set_external_control(std::shared_ptr<RunControl> control) noexcept;
+    [[nodiscard]] std::shared_ptr<RunControl> shared_control() const noexcept {
+        return external_control_ ? external_control_ : owned_control_;
+    }
     void request_cancel() noexcept;
 
     [[nodiscard]] concurrency::PauseToken pause_token() const noexcept {
-        if (external_control_) return external_control_->pause_token();
-        return pause_source_.token();
+        return shared_control()->pause_token();
     }
     void request_pause(std::string reason = {});
     void request_resume() noexcept;
     [[nodiscard]] bool pause_requested() const noexcept;
     [[nodiscard]] bool resume_requested() const noexcept {
-        if (external_control_) return external_control_->resume_requested();
-        return pause_source_.is_resume_requested();
+        return shared_control()->resume_requested();
     }
     [[nodiscard]] std::string pause_reason() const;
     void mark_paused(std::string checkpoint_id = {});
@@ -302,8 +315,7 @@ private:
     std::shared_ptr<debug::DebugController> debug_controller_;
 
     // 取消控制
-    concurrency::CancellationTokenSource cancel_source_;
-    concurrency::PauseTokenSource pause_source_;
+    std::shared_ptr<RunControl> owned_control_ = std::make_shared<RunControl>();
     std::shared_ptr<RunControl> external_control_;
     std::atomic<RunLifecycleState> lifecycle_state_{RunLifecycleState::kRunning};
     mutable std::mutex resume_mutex_;
@@ -311,7 +323,8 @@ private:
     std::map<std::string, std::string> language_checkpoints_;
 
     mutable std::mutex data_mutex_;
-    std::map<DataAddress, DataPayload> data_store_;
+    std::map<DataAddress, DataView> data_store_;
+    std::shared_ptr<memory::BufferBudget> inline_budget_ = std::make_shared<memory::BufferBudget>(256U * 1024U * 1024U);
     std::unordered_map<std::string, std::vector<DataInputBinding>> input_bindings_;
     std::unordered_map<std::string, DataPayload> fixed_node_payloads_;
 

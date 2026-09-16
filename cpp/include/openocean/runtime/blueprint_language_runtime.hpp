@@ -10,6 +10,8 @@
 
 namespace openocean::runtime {
 
+struct PreparedLanguageProgram;
+
 class LanguageStateStore {
 public:
     static constexpr std::size_t kDefaultRunBudget = 64U * 1024U * 1024U;
@@ -69,6 +71,11 @@ public:
     [[nodiscard]] std::unique_ptr<BlueprintLanguageRuntime> make_invocation_runtime() const;
 
 private:
+    BlueprintLanguageRuntime(const compiler::LanguageProgram& program,
+                             const NodeExecutorRegistry& executors,
+                             const ContractAdapterExecutorRegistry* adapters,
+                             LanguageStateStore& state_store,
+                             std::shared_ptr<const PreparedLanguageProgram> prepared);
     [[nodiscard]] Result<LanguageInvocationResult> invoke_frame(
         std::string_view callable_asset_id, std::string call_site_path,
         std::map<std::string, RunContext::DataPayload> inputs, RunContext& context,
@@ -78,6 +85,7 @@ private:
     const NodeExecutorRegistry& executors_;
     const ContractAdapterExecutorRegistry* adapters_;
     LanguageStateStore& state_store_;
+    std::shared_ptr<const PreparedLanguageProgram> prepared_;
     std::map<StateAddress, std::uint64_t> invocation_counters_;
     // One language transaction may cross synchronous hybrid executor boundaries.
     // Recursive locking keeps re-entry in the same transaction while serializing

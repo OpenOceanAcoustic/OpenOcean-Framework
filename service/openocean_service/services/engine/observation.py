@@ -6,7 +6,6 @@ import json
 import re
 from typing import Any
 
-from openocean_service.adapters.app_host import AppHostError
 from openocean_service.models.structured import object_copy, parse_json
 
 
@@ -45,20 +44,15 @@ class ObservationService:
                 "debug": result.get("debug", result)}
 
 
-    def events_since(self, run_id: str, sequence: int) -> dict:
+    def events_since(self, run_id: str, sequence: int, limit: int = 500) -> dict:
         self.store.get_run(run_id)
-        try:
-            data = self.host_documents._host_command(
-                {"command": "events_since", "run_id": run_id, "sequence": sequence}
-            )
-            data["ok"] = True
-            data["run_id"] = run_id
-            return data
-        except AppHostError:
-            data = self.events.since(run_id, sequence)
-            data["ok"] = True
-            data["run_id"] = run_id
-            return data
+        data = self.host_documents._host_command(
+            {"command": "events_since", "run_id": run_id, "sequence": sequence,
+             "limit": min(1000, max(1, limit))}
+        )
+        data["ok"] = True
+        data["run_id"] = run_id
+        return data
 
 
     def trace_summary(self, run_id: str) -> dict:
@@ -159,5 +153,3 @@ class ObservationService:
         if len(data) > 16 * 1024 * 1024:
             raise ValueError(f"{label} exceeds the file byte budget")
         return path, data.decode("utf-8")
-
-

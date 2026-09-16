@@ -159,6 +159,7 @@ void ThreadPool::shutdown(std::chrono::milliseconds drain_timeout) {
     {
         std::lock_guard<std::mutex> lock(global_mutex_);
         while (!global_queue_.empty()) global_queue_.pop();
+        while (!global_io_queue_.empty()) global_io_queue_.pop();
         global_cpu_count_ = 0;
         global_io_count_ = 0;
     }
@@ -240,8 +241,9 @@ std::size_t ThreadPool::discard_queued_tasks() {
     std::size_t discarded = 0;
     {
         std::lock_guard<std::mutex> lock(global_mutex_);
-        discarded += global_queue_.size();
+        discarded += global_queue_.size() + global_io_queue_.size();
         while (!global_queue_.empty()) global_queue_.pop();
+        while (!global_io_queue_.empty()) global_io_queue_.pop();
         global_cpu_count_ = 0;
         global_io_count_ = 0;
     }
@@ -330,7 +332,7 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
         }
 
         if (options_.max_global_queue_size > 0 &&
-            global_queue_.size() >= options_.max_global_queue_size) {
+            global_queue_.size() + global_io_queue_.size() >= options_.max_global_queue_size) {
             // 拒绝策略
             switch (options_.rejected_policy) {
                 case RejectedPolicy::kReturnError:
@@ -362,7 +364,7 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
         } else {
             ++global_cpu_count_;
         }
-        global_queue_.push(std::move(entry));
+        (is_io ? global_io_queue_ : global_queue_).push(std::move(entry));
     }
 
     submitted_.fetch_add(1, std::memory_order_relaxed);
@@ -573,30 +575,13 @@ std::optional<ThreadPool::TaskEntry> ThreadPool::steal_task(std::size_t thief_id
 }
 
 std::optional<ThreadPool::TaskEntry> ThreadPool::pop_global_task_locked(TaskKind kind) {
-    std::vector<TaskEntry> skipped;
-    std::optional<TaskEntry> selected;
-
-    while (!global_queue_.empty()) {
-        auto candidate = global_queue_.top();
-        global_queue_.pop();
-        if (candidate.kind == kind) {
-            selected = std::move(candidate);
-            if (kind == TaskKind::kIoBound) {
-                assert(global_io_count_ > 0);
-                --global_io_count_;
-            } else {
-                assert(global_cpu_count_ > 0);
-                --global_cpu_count_;
-            }
-            break;
-        }
-        skipped.push_back(std::move(candidate));
-    }
-
-    for (auto& entry : skipped) {
-        global_queue_.push(std::move(entry));
-    }
-
+    auto& queue = kind == TaskKind::kIoBound ? global_io_queue_ : global_queue_;
+    if (queue.empty()) return std::nullopt;
+    auto selected = queue.top();
+    queue.pop();
+    auto& count = kind == TaskKind::kIoBound ? global_io_count_ : global_cpu_count_;
+    assert(count > 0);
+    --count;
     return selected;
 }
 
@@ -618,7 +603,7 @@ ThreadPoolStats ThreadPool::stats() const noexcept {
 
     {
         std::lock_guard<std::mutex> lock(global_mutex_);
-        s.global_queue_size = global_queue_.size();
+        s.global_queue_size = global_queue_.size() + global_io_queue_.size();
     }
 
     std::size_t local_total = 0;

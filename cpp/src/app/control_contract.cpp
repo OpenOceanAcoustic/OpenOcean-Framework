@@ -6,6 +6,14 @@ namespace openocean::app {
 
 const std::vector<AppControlCommandDescriptor>& application_control_commands() {
     static const std::vector<AppControlCommandDescriptor> commands{
+        {"faults", "host", {}, "Read scoped resource and publication faults."},
+        {"retry_run_faults", "run", {"run_id"}, "Schedule bounded recovery of owned resources and original publication."},
+        {"plugin_catalog", "plugin", {}, "Read immutable catalog entries and diagnostics; refresh explicitly discovers external changes."},
+        {"command_receipt", "host", {"request_id"}, "Query durable command facts without replay.", false, true},
+        {"run_status_light", "run", {"run_id"}, "Read bounded run state; full diagnostics use run_status."},
+        {"connect_control", "host", {"port", "token", "generation"}, "Bootstrap an authenticated loopback control transport.", false, true},
+        {"performance_policy", "host", {}, "Read effective resource policy."},
+        {"plugin_editor_description", "plugin", {"plugin_id", "plugin_version"}, "Read verified editor-only metadata."},
         {"probe", "host", {}, "Report host, workspace, sessions, and plugin store facts."},
         {"list_control_commands",
          "host",

@@ -1,3 +1,4 @@
+import { isConfirmedTerminal, observationPollInterval } from "./runObservationState";
 import { RequestScope } from "./requestScope";
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -32,11 +33,11 @@ export function useRunObservation({ appendLog, dispatch, appendError }: Dependen
         queryKey: ['run', activeRunId],
         queryFn: ({ signal }) => getRun(activeRunId, signal),
         enabled: Boolean(activeRunId),
-        refetchInterval: (query) => (query.state.data as RunResponse | undefined)?.lifecycle === 'running' ? 1000 : false,
+        refetchInterval: (query) => observationPollInterval(query.state.data as RunResponse | undefined),
     });
     const eventsQuery = useQuery({
-        queryKey: ['events', activeRunId, eventSequence],
-        queryFn: ({ signal }) => getEvents(activeRunId, eventSequence, signal),
+        queryKey: ['events', activeRunId, eventSequence, runQuery.data?.lifecycle],
+        queryFn: ({ signal }) => getEvents(activeRunId, eventSequence, 500, signal),
         enabled: Boolean(activeRunId),
         refetchInterval: activeRunId && runQuery.data?.lifecycle === 'running' ? 1200 : false,
     });
@@ -50,22 +51,23 @@ export function useRunObservation({ appendLog, dispatch, appendError }: Dependen
     const traceQuery = useQuery({
         queryKey: ['trace', activeRunId],
         queryFn: ({ signal }) => getTraceEvents(activeRunId, 0, 500, signal),
-        enabled: Boolean(activeRunId) && ['completed', 'failed', 'cancelled'].includes(runQuery.data?.lifecycle ?? ''),
+        enabled: Boolean(activeRunId) && isConfirmedTerminal(runQuery.data),
         retry: false,
     });
     useEffect(() => {
         const data = eventsQuery.data as EventsResponse | undefined;
         if (!data || data.run_id !== currentRun.current)
             return;
-        if (data.events.length > 0)
-            setEvents((current) => [...current, ...data.events].slice(-200));
-        if (data.next_sequence !== eventSequence)
+        const incoming = data.events.filter(event => typeof event.sequence === 'number' && event.sequence > eventSequence);
+        if (incoming.length > 0)
+            setEvents((current) => [...current, ...incoming].slice(-200));
+        if (data.next_sequence > eventSequence)
             setEventSequence(data.next_sequence);
     }, [eventSequence, eventsQuery.data]);
     useEffect(() => {
         if (!activeRunId || consoleLoadedRunId === activeRunId)
             return;
-        if (!['completed', 'failed', 'cancelled', 'canceled'].includes(runQuery.data?.lifecycle ?? ''))
+        if (!isConfirmedTerminal(runQuery.data))
             return;
         setConsoleLoadedRunId(activeRunId);
         appendLog(`run ${runQuery.data?.lifecycle ?? 'finished'} ${activeRunId}`);
@@ -77,7 +79,7 @@ export function useRunObservation({ appendLog, dispatch, appendError }: Dependen
         }
     }, [activeRunId, consoleLoadedRunId, dispatch, runQuery.data]);
     useEffect(() => {
-        if (!activeRunId || runQuery.data?.lifecycle !== 'completed' || autoLoadedRunId === activeRunId)
+        if (!activeRunId || !isConfirmedTerminal(runQuery.data) || runQuery.data?.lifecycle !== 'completed' || autoLoadedRunId === activeRunId)
             return;
         setAutoLoadedRunId(activeRunId);
         const isCurrent = requests.capture();

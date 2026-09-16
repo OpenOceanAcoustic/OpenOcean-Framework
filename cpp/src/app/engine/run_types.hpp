@@ -1,5 +1,6 @@
 #pragma once
 #include <deque>
+#include "openocean/cache/cache_store.hpp"
 #include <mutex>
 #include <thread>
 
@@ -7,6 +8,7 @@
 #include "project_types.hpp"
 #include "resources.hpp"
 #include "session_types.hpp"
+#include "run_faults.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -19,6 +21,8 @@ struct RunResourceBundle {
           process_pool(process_pool_policy(config.process_max_workers), std::move(worker_budget)),
           shared_artifacts(shared_artifact_budget(config), 1, std::move(artifact_budget)) {}
 
+    std::shared_ptr<cache::FileCacheStore> cache;
+    std::shared_ptr<memory::BufferBudget> inline_budget;
     concurrency::ThreadPool& thread_pool;
     process::ProcessPoolManager process_pool;
     artifact::SharedArtifactStore shared_artifacts;
@@ -28,7 +32,15 @@ struct PreparedComposite {
     std::string node_id;
     plugin::ResolvedCompositePackage package;
 };
+class RunEventJournal;
 struct RunRecord {
+    RunFaults faults;
+    bool worker_joined = false;
+    bool recovery_in_progress = false;
+    std::shared_ptr<RunEventJournal> event_journal;
+    bool history_published = false;
+    std::mutex event_order;
+    bool event_journal_failed = false;
     EngineRunStatus status;
     std::string debug_session_id;
     bool admission_owned = false;

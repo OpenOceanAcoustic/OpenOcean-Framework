@@ -164,8 +164,10 @@ void install_mock_process_package(app::OpenOceanEngine& engine,
     package_spec.execution.kind = plugin::PackageExecutionKind::kNativeWorker;
     package_spec.execution.entrypoint = worker.filename().string();
     package_spec.execution.source_executable = worker;
-    package.package_spec_json = plugin::plugin_package_spec_to_json(package_spec).dump(2);
+    package.package_spec = plugin::plugin_package_spec_to_json(package_spec);
+    package.package_spec_json.clear();
     auto built = plugin::build_apkg_package(package, apkg_path);
+    INFO((built.ok() ? "package built" : built.status().message()));
     REQUIRE(built.ok());
     auto installed = engine.install_plugin(apkg_path);
     REQUIRE(installed.ok());
@@ -376,6 +378,12 @@ TEST_CASE("OpenOceanEngine compiles composite calls from project-bound Blueprint
     run.snapshot_path = temp.path / "composite-project.snapshot.json";
     auto result = engine.run_blocking("composite.project", run);
     REQUIRE(result.ok());
+    std::string diagnostic_text;
+    for (const auto& diagnostic : result.value().diagnostics) {
+        diagnostic_text += diagnostic.code + ": " + diagnostic.message + " [" +
+                           diagnostic.node_id + "/" + diagnostic.pin_id + "]\n";
+    }
+    INFO(diagnostic_text);
     REQUIRE(result.value().ok());
 
     app::BuildCompositeRequest publish;
@@ -844,9 +852,16 @@ TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through 
     REQUIRE(std::filesystem::is_regular_file(options.snapshot_path));
     REQUIRE(std::filesystem::is_regular_file(options.report_path));
 
-    auto events = engine.events_since("facade-oob-run", 0);
+    auto events = engine.events_since("facade-oob-run", 0, 1);
     REQUIRE(events.ok());
-    REQUIRE_FALSE(events.value().events.empty());
+    REQUIRE(events.value().events.size() == 1);
+    REQUIRE(events.value().next_sequence == events.value().events.back().sequence);
+    if (!events.value().exhausted) {
+        const auto next = engine.events_since("facade-oob-run", events.value().next_sequence, 1);
+        REQUIRE(next.ok());
+        REQUIRE(next.value().events.size() == 1);
+        REQUIRE(next.value().events.front().sequence > events.value().next_sequence);
+    }
 
     provenance::ProvenanceWriter writer;
     auto snapshot = writer.read_json(options.snapshot_path);
@@ -2067,6 +2082,25 @@ TEST_CASE("Session edit reservations cannot cross service owners with matching i
     CHECK(second.apply_patch(second_edit.value(), {}).ok());
 }
 
+TEST_CASE("Compile catalog is scoped to the inspected package closure and shared on hot hits",
+          "[unit][app][catalog][performance]") {
+    TempRoot temp;
+    auto config = engine_config(temp);
+    std::filesystem::create_directories(config.plugin_store_root);
+    write_text(config.plugin_store_root / "registry.json", "not-json");
+    app::engine::RunPreparation preparation(
+        config, std::make_shared<process::ProcessWorkerBudget>());
+    auto inspection = std::make_shared<plugin::PackageInspectionSession>(
+        config.performance.metadata_cache_bytes);
+
+    auto first = preparation.build_compile_catalog(inspection);
+    REQUIRE(first.ok());
+    auto second = preparation.build_compile_catalog(inspection);
+    REQUIRE(second.ok());
+    CHECK(first.value() == second.value());
+    CHECK(first.value()->types.find_type("builtin.value") != nullptr);
+}
+
 // Added for the decomposition audit; execution is explicitly deferred by the user.
 TEST_CASE("Completed asynchronous run ids cannot replace retained run history",
           "[unit][app][run-identity]") {
@@ -2225,4 +2259,289 @@ TEST_CASE("Contract ports keep ambiguous matches unbound and commit explicit cho
     REQUIRE(reverse.ok());  // ambiguity alone must not mutate
     request.selected_connections = {reverse.value().connection_candidates.front()};
     CHECK(engine.connect_compatible_fields(request).is_error());  // instantaneous data cycle
+}
+
+TEST_CASE("Generic run options cannot reuse a retired debug identity", "[app][performance][run-identity]") {
+    TempRoot temp;
+    const auto config = engine_config(temp);
+    {
+        app::OpenOceanEngine engine(config);
+        REQUIRE(engine.create_session("owner", {}).ok());
+        app::RunOptions options;
+        options.run_id = "debug-owner";
+        options.write_report = false;
+        options.debug_config.emplace();
+        options.debug_config->debug_session_id = "retained-debug";
+        const auto initial = engine.run_blocking("owner", options);
+        INFO((initial.ok() ? "run accepted" : initial.status().message()));
+        // The deliberately empty graph may fail compilation after admission.
+        // Its run/debug identity still belongs to retained history.
+        REQUIRE(engine.run_status(options.run_id).ok());
+        options.run_id = "debug-reuse";
+        const auto refused = engine.start_run("owner", options);
+        REQUIRE_FALSE(refused.ok());
+        REQUIRE(refused.status().field_path() == "debug_session_id");
+    }
+    app::OpenOceanEngine reopened(config);
+    REQUIRE(reopened.create_session("new-owner", {}).ok());
+    app::RunOptions options;
+    options.run_id = "after-restart";
+    options.write_report = false;
+    options.debug_config.emplace();
+    options.debug_config->debug_session_id = "retained-debug";
+    const auto refused = reopened.run_blocking("new-owner", options);
+    REQUIRE_FALSE(refused.ok());
+    REQUIRE(refused.status().field_path() == "debug_session_id");
+}
+
+TEST_CASE("Run history creates missing directories and roundtrips committed journal", "[app][performance][history]") {
+    TempRoot temp;
+    const auto root = temp.path / "new" / "history";
+    app::engine::RunHistory history(root);
+    const auto missing_debug = history.debug("new-debug");
+    REQUIRE_FALSE(missing_debug.ok());
+    REQUIRE(missing_debug.status().code() == ErrorCode::kFileNotFound);
+    app::EngineRunStatus status;
+    status.run_id = "retained";
+    status.session_id = "owner";
+    status.lifecycle = app::SessionLifecycle::kFailed;
+    app::EngineEvent event;
+    event.run_id = status.run_id;
+    event.sequence = 1;
+    event.type = "run.failed";
+    event.message = "expected failure";
+    app::engine::RunEventJournal journal(root, status.run_id);
+    REQUIRE(journal.append(event).ok());
+    REQUIRE(journal.finish().ok());
+    app::EngineEvents events;
+    events.events.push_back(event);
+    events.next_sequence = 2;
+    REQUIRE(history.publish(status, events, journal.segment_records()).ok());
+    app::engine::RunHistory reopened(root);
+    REQUIRE(reopened.status(status.run_id).value().session_id == "owner");
+    const auto restored = reopened.events(status.run_id, 0);
+    REQUIRE(restored.ok());
+    REQUIRE(restored.value().events.size() == 1);
+    REQUIRE(restored.value().events.front().message == "expected failure");
+    CHECK(restored.value().next_sequence == 1);
+    CHECK(restored.value().exhausted);
+    const auto tail = reopened.events(status.run_id, 1);
+    REQUIRE(tail.ok());
+    CHECK(tail.value().events.empty());
+    CHECK(tail.value().next_sequence == 1);
+    CHECK(tail.value().exhausted);
+}
+
+TEST_CASE("Archived event pages use segment ranges and skip old payloads at the tail",
+          "[app][performance][history][paging]") {
+    TempRoot temp;
+    const auto root = temp.path / "history";
+    app::engine::RunHistory history(root);
+    app::EngineRunStatus status;
+    status.run_id = "paged-run";
+    status.session_id = "owner";
+    status.lifecycle = app::SessionLifecycle::kCompleted;
+    app::engine::RunEventJournal journal(root, status.run_id);
+    app::EngineEvent event;
+    event.run_id = status.run_id;
+    event.type = "node.completed";
+    for (std::uint64_t sequence = 1; sequence <= 130; ++sequence) {
+        event.sequence = sequence;
+        event.message = std::to_string(sequence);
+        REQUIRE(journal.append(event).ok());
+    }
+    REQUIRE(journal.finish().ok());
+    app::EngineEvents summary;
+    summary.next_sequence = 131;
+    REQUIRE(history.publish(status, summary, journal.segment_records()).ok());
+
+    const auto page = history.events(status.run_id, 63, 2);
+    REQUIRE(page.ok());
+    REQUIRE(page.value().events.size() == 2);
+    CHECK(page.value().events.front().sequence == 64);
+    CHECK(page.value().events.back().sequence == 65);
+    CHECK(page.value().next_sequence == 65);
+    CHECK_FALSE(page.value().exhausted);
+
+    const auto segment_records = journal.segment_records();
+    REQUIRE(segment_records.size() >= 3);
+    REQUIRE(segment_records.size() < 130);
+    std::uint64_t expected_sequence = 1;
+    std::size_t total_records = 0;
+    for (const auto& segment : segment_records) {
+        CHECK(segment.first_sequence == expected_sequence);
+        CHECK(segment.last_sequence >= segment.first_sequence);
+        CHECK(segment.count <= 64);
+        total_records += segment.count;
+        expected_sequence = segment.last_sequence + 1;
+    }
+    CHECK(total_records == 130);
+    const auto segments = journal.segments();
+    REQUIRE(std::filesystem::remove(segments.front()));
+    const auto empty_tail = history.events(status.run_id, 130, 2);
+    REQUIRE(empty_tail.ok());
+    CHECK(empty_tail.value().events.empty());
+    CHECK(empty_tail.value().next_sequence == 130);
+    CHECK(empty_tail.value().exhausted);
+    CHECK_FALSE(history.events(status.run_id, 0, 2).ok());
+}
+
+TEST_CASE("Transient history publication faults recover without rerunning or changing computation facts",
+          "[unit][app][scoped-recovery]") {
+    TempRoot temp;
+    app::engine::RunResources resources(engine_config(temp));
+    std::mutex gate;
+    app::engine::RunPreparation preparation(resources.config, resources.worker_budget, resources.plugin_store_gate);
+    app::engine::SessionService sessions(gate, preparation);
+    app::engine::ProjectService projects(resources.config, gate, sessions, preparation);
+    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation, resources);
+    REQUIRE(sessions.create_session("recovery-session", {}).ok());
+    app::RunOptions options;
+    options.run_id = "publication-owner";
+    blueprint::BlueprintDocument document;
+    std::shared_ptr<app::engine::RunRecord> owner;
+    {
+        std::lock_guard lock(gate);
+        auto reserved = runs.begin_run_locked("recovery-session", options, document);
+        REQUIRE(reserved.ok());
+        owner = std::move(reserved).value();
+    }
+    const auto business = runs.fail_run(owner, "injected terminal computation failure");
+    const auto history_root = resources.config.workspace_root / "run_history";
+    write_text(history_root, "temporary storage obstruction");
+    runs.publish_history(owner);
+    REQUIRE(runs.read_faults().size() == 1);
+    CHECK(runs.read_status(options.run_id).value().status == business.status);
+    runs.finished_worker(owner);
+    REQUIRE(std::filesystem::remove(history_root));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (!runs.read_faults().empty() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    REQUIRE(runs.read_faults().empty());
+    const auto restored = runs.read_status(options.run_id);
+    REQUIRE(restored.ok());
+    CHECK(restored.value().lifecycle == business.lifecycle);
+    CHECK(restored.value().status == business.status);
+    CHECK(runs.begin_maintenance().ok());
+    runs.end_maintenance();
+}
+
+TEST_CASE("A run cleanup fault does not prevent another run publishing and releasing admission",
+          "[unit][app][scoped-recovery]") {
+    TempRoot temp;
+    auto config = engine_config(temp);
+    config.max_concurrent_runs = 2;
+    app::engine::RunResources resources(config);
+    std::mutex gate;
+    app::engine::RunPreparation preparation(resources.config, resources.worker_budget, resources.plugin_store_gate);
+    app::engine::SessionService sessions(gate, preparation);
+    app::engine::ProjectService projects(resources.config, gate, sessions, preparation);
+    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation, resources);
+    REQUIRE(sessions.create_session("faulty", {}).ok());
+    REQUIRE(sessions.create_session("healthy", {}).ok());
+    app::RunOptions options;
+    options.run_id = "cleanup-owner";
+    blueprint::BlueprintDocument document;
+    std::shared_ptr<app::engine::RunRecord> owner;
+    {
+        std::lock_guard lock(gate);
+        auto reserved = runs.begin_run_locked("faulty", options, document);
+        REQUIRE(reserved.ok());
+        owner = std::move(reserved).value();
+    }
+    (void)runs.fail_run(owner, "cleanup fault fixture");
+    {
+        std::lock_guard lock(gate);
+        owner->faults.set(app::engine::RunFaultKind::kCleanup);
+    }
+    runs.publish_history(owner);
+    app::RunOptions independent;
+    independent.run_id = "independent-owner";
+    independent.write_report = false;
+    REQUIRE(runs.run_blocking("healthy", independent).ok());
+    REQUIRE(runs.read_status(independent.run_id).ok());
+    app::engine::RunHistory history(resources.config.workspace_root / "run_history");
+    REQUIRE(history.status(independent.run_id).ok());
+    const auto faults = runs.read_faults();
+    REQUIRE(faults.size() == 1);
+    CHECK(faults.front().at("run_id") == "cleanup-owner");
+    CHECK(faults.front().at("scope") == "run");
+    runs.finished_worker(owner);
+}
+
+TEST_CASE("Event journal retries exact pending records and verifies previously committed segments",
+          "[unit][app][scoped-recovery]") {
+    TempRoot temp;
+    const auto blocked = temp.path / "journal";
+    write_text(blocked, "temporarily not a directory");
+    app::engine::RunEventJournal journal(blocked, "journal-owner");
+    app::EngineEvent event;
+    event.run_id = "journal-owner";
+    event.message = "retained event";
+    event.sequence = 1;
+    REQUIRE(journal.append(event).ok());  // submission does not wait for the blocked filesystem
+    for (std::uint64_t sequence = 2; sequence <= 65; ++sequence) {
+        event.sequence = sequence;
+        (void)journal.append(event);  // writer failure is reported while retaining the exact tail
+    }
+    REQUIRE_FALSE(journal.finish().ok());
+    REQUIRE(std::filesystem::remove(blocked));
+    REQUIRE(journal.recover(66).ok());
+    REQUIRE(journal.segments().size() == 2);
+    const auto first = read_text(journal.segments().front());
+    CHECK(std::count(first.begin(), first.end(), '\n') == 64);
+    CHECK(read_text(journal.segments().back()).find("retained event") != std::string::npos);
+    write_text(journal.segments().front(), "modified");
+    REQUIRE_FALSE(journal.recover(66).ok());
+}
+
+TEST_CASE("Reaper join failures retain ownership and allow explicit retry", "[unit][app][reaper-ownership]") {
+    TempRoot temp;
+    app::engine::RunResources resources(engine_config(temp));
+    std::mutex gate;
+    app::engine::RunPreparation preparation(resources.config, resources.worker_budget, resources.plugin_store_gate);
+    app::engine::SessionService sessions(gate, preparation);
+    app::engine::ProjectService projects(resources.config, gate, sessions, preparation);
+    static std::atomic<bool> inject{true};
+    inject = true;
+    auto probe = +[] { if (inject.load()) throw std::runtime_error("injected join failure"); };
+    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation, resources, probe);
+    REQUIRE(sessions.create_session("join-session", {}).ok());
+    app::RunOptions options;
+    options.run_id = "join-owner";
+    blueprint::BlueprintDocument document;
+    std::shared_ptr<app::engine::RunRecord> owner;
+    {
+        std::lock_guard lock(gate);
+        auto reserved = runs.begin_run_locked("join-session", options, document);
+        REQUIRE(reserved.ok());
+        owner = std::move(reserved).value();
+    }
+    (void)runs.fail_run(owner, "completed fixture");
+    owner->worker = std::thread([] {});
+    runs.finished_worker(owner);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (runs.read_faults().empty() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE_FALSE(runs.read_faults().empty());
+    {
+        std::lock_guard lock(gate);
+        CHECK(owner->worker.joinable());
+        CHECK_FALSE(owner->worker_joined);
+        CHECK(owner->admission_owned);
+        CHECK_FALSE(owner->recovery_in_progress);
+    }
+    CHECK(runs.read_faults().front().at("resource") == "worker_thread");
+    CHECK_FALSE(runs.begin_maintenance().ok());
+    inject = false;
+    REQUIRE(runs.retry_faults(options.run_id).ok());
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!runs.read_faults().empty() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(runs.read_faults().empty());
+    {
+        std::lock_guard lock(gate);
+        CHECK(owner->worker_joined);
+        CHECK_FALSE(owner->worker.joinable());
+    }
 }

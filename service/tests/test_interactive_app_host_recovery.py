@@ -179,3 +179,20 @@ def test_old_paused_run_cannot_take_new_runs_session_binding(service_config) -> 
     current = service.store.get_session(session.session_id)
     assert current.active_run_id == "new-run"
     assert current.lifecycle == "running"
+
+
+def test_probe_preserves_success_after_command_envelope_is_unwrapped(service_config, monkeypatch):
+    adapter = InteractiveAppHostAdapter(service_config)
+    payload = {"packages": [{"plugin_id": "demo"}], "package_count": 1}
+    monkeypatch.setattr(adapter, "command", lambda request: payload)
+    assert adapter.probe() == {"ok": True, **payload}
+    assert "ok" not in payload
+
+
+def test_probe_does_not_turn_command_failure_into_success(service_config, monkeypatch):
+    adapter = InteractiveAppHostAdapter(service_config)
+    def fail(request):
+        raise AppHostError("host failed", status={"code": "Internal"})
+    monkeypatch.setattr(adapter, "command", fail)
+    with pytest.raises(AppHostError):
+        adapter.probe()

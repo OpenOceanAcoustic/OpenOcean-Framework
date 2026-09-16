@@ -124,3 +124,32 @@ TEST_CASE("Activation rejects malformed output addresses before publishing the b
     CHECK_FALSE(activation.commit().ok());
     CHECK(context.checkpoint_data().empty());
 }
+
+TEST_CASE("Cancelled activation commit leaves previous values and other scopes intact", "[runtime][performance][defensive]") {
+    RunContext context("cancel-commit", "generic");
+    context.put_data("node", "out", "schema", "json", bytes("previous"));
+    context.put_data("other", "out", "schema", "json", bytes("unrelated"));
+    ActivationContext activation(context, ContextAddress::root(), "activation", "node");
+    activation.put_data("out", "schema", "json", bytes("uncommitted"));
+    context.request_cancel();
+    const auto result = activation.commit();
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.code() == openocean::ErrorCode::kCancelled);
+    REQUIRE(text(context.get_data("node", "out", "schema", "json")) == "previous");
+    REQUIRE(text(context.get_data("other", "out", "schema", "json")) == "unrelated");
+}
+
+TEST_CASE("Address scope budget is independent of callable depth", "[runtime][context][depth]") {
+    auto address = ContextAddress::root();
+    for (std::size_t index = 1; index < ContextAddress::kMaxDepth; ++index) {
+        auto next = address.child(ContextSegmentKind::kCallFrame, std::to_string(index));
+        REQUIRE(next.ok());
+        address = std::move(next).value();
+    }
+    CHECK(address.segments().size() == 256);
+    CHECK(ContextAddress::from_segments(address.segments()).ok());
+    CHECK_FALSE(address.child(ContextSegmentKind::kNodeActivation, "over").ok());
+    auto oversized = address.segments();
+    oversized.push_back({ContextSegmentKind::kNodeActivation, "over"});
+    CHECK_FALSE(ContextAddress::from_segments(std::move(oversized)).ok());
+}

@@ -12,6 +12,7 @@
 #include "../composite_package_service.hpp"
 #include "diagnostics.hpp"
 #include "execution.hpp"
+#include "preparation.hpp"
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/blueprint/document.hpp"
@@ -35,7 +36,9 @@ Result<plugin::InstalledPluginPackage> PluginService::install_plugin(
     plugin::PluginInstallOptions options;
     options.plugin_store_root = config.plugin_store_root;
     options.mode = mode;
-    return plugin::install_apkg_package(apkg_root, options);
+    auto result = plugin::install_apkg_package(apkg_root, options);
+    if (result.ok()) execution.preparation.invalidate_catalog();
+    return result;
 }
 
 Result<plugin::RemovedPluginPackage> PluginService::uninstall_plugin(
@@ -46,7 +49,9 @@ Result<plugin::RemovedPluginPackage> PluginService::uninstall_plugin(
     std::unique_lock store_access(*execution.resources.plugin_store_gate);
     plugin::PluginInstallOptions options;
     options.plugin_store_root = config.plugin_store_root;
-    return plugin::uninstall_apkg_package(plugin_id, plugin_version, options);
+    auto result = plugin::uninstall_apkg_package(plugin_id, plugin_version, options);
+    if (result.ok()) execution.preparation.invalidate_catalog();
+    return result;
 }
 
 Result<std::vector<plugin::PluginStoreEntry>> PluginService::list_plugins() const {

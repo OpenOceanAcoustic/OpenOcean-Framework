@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "openocean/plugin/sdk.hpp"
+#include "openocean/plugin/package_catalog.hpp"
+#include <memory>
 #include "openocean/resource/scoped_temp_dir.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
@@ -433,4 +435,26 @@ TEST_CASE("SDK installation refuses a corrupt registry without replacing it",
     std::string content;
     std::getline(registry, content);
     REQUIRE(content == "corrupt original registry");
+}
+
+TEST_CASE("Preparation checks an exact package once and rechecks in the next run", "[unit][plugin][performance]") {
+    resource::ScopedTempDir temporary("openocean-preparation-inspection-");
+    const auto root = std::filesystem::path(temporary.path());
+    const auto package_root = root / "package";
+    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(), package_root).ok());
+    PluginInstallOptions options;
+    options.plugin_store_root = root / "store";
+    auto installed = install_apkg_package(package_root, options);
+    REQUIRE(installed.ok());
+    auto entries = list_installed_plugins(options.plugin_store_root);
+    REQUIRE(entries.ok());
+    REQUIRE(entries.value().size() == 1);
+    const auto& entry = entries.value().front();
+    auto session = std::make_shared<PackageInspectionSession>(128U * 1024U * 1024U);
+    REQUIRE(inspect_for_preparation(entry, session).ok());
+    { std::ofstream damaged(entry.install_root / "package-spec.json", std::ios::app); damaged << "broken"; }
+    // A preparation owns a fixed checked description under the store's read gate.
+    REQUIRE(inspect_for_preparation(entry, session).ok());
+    auto next = std::make_shared<PackageInspectionSession>(128U * 1024U * 1024U);
+    REQUIRE_FALSE(inspect_for_preparation(entry, next).ok());
 }

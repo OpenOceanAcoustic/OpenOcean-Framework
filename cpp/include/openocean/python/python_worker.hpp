@@ -126,6 +126,8 @@ struct PythonWorkerRequest {
     std::string parameters_json;  // Legacy text DTO, mutually exclusive with parameters.
     std::unordered_map<std::string, PythonDataRef> output_contracts;
     std::vector<std::string> artifact_roots;
+    std::string artifact_output_root;
+    std::vector<std::string> capabilities;
     std::optional<nlohmann::json> parameters;
 };
 

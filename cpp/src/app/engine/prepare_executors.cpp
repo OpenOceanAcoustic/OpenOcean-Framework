@@ -44,7 +44,8 @@ using Json = nlohmann::ordered_json;
     artifact::SharedArtifactStore& artifact_store, process::ProcessPoolManager& pool,
     runtime::NodeExecutorRegistry& executors,
     simulation::StatefulExecutorFactoryRegistry& stateful_executors,
-    const concurrency::CancellationToken& run_cancellation) const {
+    const concurrency::CancellationToken& run_cancellation,
+    const std::shared_ptr<plugin::PackageInspectionSession>& inspection) const {
     std::shared_lock store_read(*store_gate);
     nodes::BuiltinRuntimeOptions builtin_options;
     builtin_options.allow_output_overwrite = false;
@@ -112,6 +113,7 @@ using Json = nlohmann::ordered_json;
         }
 
         plugin::RuntimeResolveOptions options;
+        options.inspection = inspection;
         options.plugin_store_root = config.plugin_store_root;
         options.plugin_id = node.plugin_id;
         options.plugin_version = node.plugin_version;
@@ -142,6 +144,7 @@ using Json = nlohmann::ordered_json;
                     "packaged Python workers support only batch execution", "node.execution.mode",
                     "Use batch nodes or a protocol worker with scheduled execution support.");
             }
+            options.process_root = config.workspace_root / "artifacts" / run_id / "python-workers";
             auto resolved = plugin::resolve_python_worker_runtime(options, node.manifest_node_id);
             if (!resolved.ok()) return resolved.status();
             const auto patched =
@@ -207,6 +210,7 @@ using Json = nlohmann::ordered_json;
     for (const auto& [node_id, payload] : payloads) {
         runtime_options.default_inputs_by_node_id.emplace(node_id, payload);
         command_options.default_inputs_by_node_id.emplace(node_id, payload);
+        python_options.default_inputs_by_node_id.emplace(node_id, payload);
     }
 
     auto install =
@@ -233,7 +237,8 @@ using Json = nlohmann::ordered_json;
     artifact::SharedArtifactStore& artifact_store, process::ProcessPoolManager& pool,
     runtime::NodeExecutorRegistry& executors,
     simulation::StatefulExecutorFactoryRegistry& stateful_executors,
-    const concurrency::CancellationToken& run_cancellation) const {
+    const concurrency::CancellationToken& run_cancellation,
+    const std::shared_ptr<plugin::PackageInspectionSession>& inspection) const {
     std::shared_lock store_read(*store_gate);
     process::ProtocolWorkerRuntimeOptions process_options;
     process_options.pool_manager = &pool;
@@ -257,6 +262,7 @@ using Json = nlohmann::ordered_json;
             }
 
             plugin::RuntimeResolveOptions options;
+        options.inspection = inspection;
             options.plugin_store_root = config.plugin_store_root;
             options.plugin_id = node.plugin_id;
             options.plugin_version = node.plugin_version;
@@ -284,6 +290,7 @@ using Json = nlohmann::ordered_json;
                                       "language.callables[].nodes[].execution.mode",
                                       "Use batch execution for packaged Python plugins.");
                 }
+                options.process_root = config.workspace_root / "artifacts" / run_id / "python-workers";
                 auto resolved =
                     plugin::resolve_python_worker_runtime(options, node.manifest_node_id);
                 if (!resolved.ok()) return resolved.status();

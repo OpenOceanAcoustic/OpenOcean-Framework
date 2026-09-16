@@ -1,4 +1,5 @@
 #pragma once
+#include "openocean/resource/performance_policy.hpp"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -46,6 +47,7 @@ inline constexpr std::size_t kMaxManagedWorkers = 8;
 inline constexpr std::size_t kMaxSharedArtifactBytes = 512U * 1024U * 1024U;
 
 struct EngineConfig {
+    resource::PerformancePolicy performance;
     std::filesystem::path workspace_root;
     std::filesystem::path plugin_store_root;
     std::filesystem::path cache_root;
@@ -256,7 +258,8 @@ struct EngineEvent {
 struct EngineEvents {
     std::vector<EngineEvent> events;
     std::uint64_t dropped_count = 0;
-    std::uint64_t next_sequence = 1;
+    std::uint64_t next_sequence = 0;
+    bool exhausted = true;
 };
 
 struct EngineRunStatus {
@@ -597,6 +600,8 @@ public:
                                                RunOptions options = {});
     [[nodiscard]] Status request_pause(const std::string& run_id, std::string reason = {});
     [[nodiscard]] Status request_cancel(const std::string& run_id);
+    /// Close admission and request cancellation before the host drains command threads.
+    [[nodiscard]] Status request_shutdown();
     [[nodiscard]] Result<debug::DebugSessionStatus> debug_status(
         const std::string& debug_session_id) const;
     [[nodiscard]] Status set_debug_breakpoints(const std::string& debug_session_id,
@@ -619,8 +624,14 @@ public:
         const std::string& run_id) const;
     [[nodiscard]] Result<EngineRunStatus> run_status(const std::string& run_id) const;
     [[nodiscard]] EngineResourceStatus resource_status() const;
+    [[nodiscard]] nlohmann::json performance_policy() const;
+    [[nodiscard]] Result<nlohmann::json> plugin_catalog(bool refresh = false);
+    [[nodiscard]] nlohmann::json faults() const;
+    [[nodiscard]] Status retry_run_faults(const std::string& run_id);
+    [[nodiscard]] Result<nlohmann::json> plugin_editor_description(std::string_view id, std::string_view version) const;
     [[nodiscard]] Result<EngineEvents> events_since(const std::string& run_id,
-                                                    std::uint64_t sequence) const;
+                                                    std::uint64_t sequence,
+                                                    std::size_t limit = 500) const;
     [[nodiscard]] Result<trace::TraceSummary> trace_summary(const std::string& run_id) const;
     [[nodiscard]] Result<trace::TraceEventPage> trace_events(
         const std::string& run_id, const trace::TraceEventQuery& query = {}) const;

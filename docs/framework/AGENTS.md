@@ -152,3 +152,38 @@ SDK Toolchain 是 post-M20 插件基础设施收口切片，不是 M21。`interf
 - JSON/YAML 解析复用统一受限库入口，重复键、非法数值、标签/别名循环和预算超限均明确失败。字面字符串不因内容像 JSON 而变成对象；Tensor 元数据不等同完整数值内容。
 - 内部注册、寻址、帧归属和依赖遍历使用强类型身份、端点、路径段。旧点路径/占位符只在兼容或准备边界解析；展示串不参与语义身份。Identity 拥有规范编码，既有外部包摘要遵循原格式。
 - 新旧字段同时出现必须拒绝；兼容层与内部对象链分开。每个解析或复合字符串键候选记录分类、所有者和依据，静态门禁不等同运行正确性证明。
+
+## Performance Ownership Rules
+
+Directory descriptions are immutable generation-scoped snapshots; executable integrity is
+checked within each run preparation. Keep request correlation independent of waiting,
+reserve bounded control capacity, and never replay timed-out mutations automatically.
+Read-only polling must not create durable writes. Retire active run objects only after
+history publication and owned cleanup; preserve failed publication ownership and admission.
+Evict only reconstructible caches, never published results or history references. Immutable
+payload references carry their resource lifetime; transport optimizations preserve physical
+values, provenance and cancellation/commit boundaries. Performance targets require measured
+evidence at the final source and dependency lock, separate from compilation.
+
+### 取消、观察与失败所有权
+
+子激活共享父运行控制及预算；输出原子提交前再次检查取消。任务异常退出必须先等待
+已拥有的异步回调结束，不能留下对栈状态的引用。缓存异常保留诊断，可回退计算，不能伪造输出。
+Service 观察请求不持会话事务等待宿主；发布时检查当前记录。结果未知的修改保留关联身份及
+资源归属，不能自动重放。上传限额在库解析器接收字节时生效；清理错误不覆盖原始结果。
+
+### Receipt and observation ownership
+
+A communication failure is not a computation terminal state. Keep last confirmed
+business state separate from transport health and reconciliation, retaining admission
+and resource ownership for unknown outcomes. Durable command claims bind request
+identity, semantic digest and host generation; claimed mutations never replay after
+a timeout, disconnect or restart. A submission acknowledgement is not proof that a
+run completed. Independent control I/O must remain usable under ordinary output
+backpressure. Publish bounded fallback errors without re-encoding the failing value.
+
+## 线程回收与删除所有权
+
+join 失败必须保留线程句柄及资源所有者，不以 detach 或提前释放准入代替回收。
+回收器故障保留诊断并限制无法安全回收的新工作。常规清理不得按年龄或路径标签删除
+历史、已发布结果和作者资产；资源删除需要权威所有权及排他引用检查。

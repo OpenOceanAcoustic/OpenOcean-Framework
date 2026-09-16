@@ -2,7 +2,11 @@ import { encodeJsonRequest } from '../blueprint/jsonInput';
 import { apiFetch } from './runtime';
 import { ensureOk } from './http';
 
-export interface RunResponse {
+type ObservationFields = Pick<import('./generated').components['schemas']['RunResponse'],
+  'confirmed_lifecycle' | 'connection_state' | 'reconciliation_state' | 'reconciliation_attempts' |
+  'observation_error' | 'request_id' | 'host_generation' | 'command_receipt'>;
+// Optional observation fields retain compatibility with older Service responses.
+export interface RunResponse extends Partial<ObservationFields> {
   ok: boolean;
   run_id: string;
   session_id: string;
@@ -62,4 +66,18 @@ export async function resumeRun(runId: string, nextRunId?: string): Promise<RunR
   });
   await ensureOk(response, 'run resume failed');
   return response.json() as Promise<RunResponse>;
+}
+
+/** Read only one indexed history page; full results are fetched by run id. */
+export async function getRunHistoryPage(
+  options: { after?: string; limit?: number; lifecycle?: string } = {},
+  signal?: AbortSignal,
+): Promise<import('./generated').components['schemas']['OpsRunsPageResponse']> {
+  const query = new URLSearchParams();
+  if (options.after) query.set('after', options.after);
+  if (options.limit !== undefined) query.set('limit', String(options.limit));
+  if (options.lifecycle) query.set('lifecycle', options.lifecycle);
+  const response = await apiFetch(`/api/ops/runs/page?${query}`, { signal });
+  await ensureOk(response, 'run history page failed');
+  return response.json();
 }

@@ -15,7 +15,8 @@
       "target": "openocean_app_host",
       "owner": "application",
       "dependencies": [
-        "application"
+        "application",
+        "process"
       ],
       "sources": [
         "cpp/tools/openocean_app_host/command_dispatch.cpp",
@@ -32,10 +33,18 @@
         "cpp/tools/openocean_app_host/run_interactive.cpp",
         "cpp/tools/openocean_app_host/run_scenario.cpp",
         "cpp/tools/openocean_app_host/session_commands.cpp",
-        "cpp/tools/openocean_app_host/workspace.cpp"
+        "cpp/tools/openocean_app_host/workspace.cpp",
+        "cpp/tools/openocean_app_host/command_scheduler.cpp",
+        "cpp/tools/openocean_app_host/response_encoding.cpp",
+        "cpp/tools/openocean_app_host/response_publisher.cpp",
+        "cpp/tools/openocean_app_host/command_receipts.cpp"
       ],
       "headers": [
-        "cpp/tools/openocean_app_host/host_internal.hpp"
+        "cpp/tools/openocean_app_host/host_internal.hpp",
+        "cpp/tools/openocean_app_host/command_scheduler.hpp",
+        "cpp/tools/openocean_app_host/response_encoding.hpp",
+        "cpp/tools/openocean_app_host/response_publisher.hpp",
+        "cpp/tools/openocean_app_host/command_receipts.hpp"
       ]
     },
     {

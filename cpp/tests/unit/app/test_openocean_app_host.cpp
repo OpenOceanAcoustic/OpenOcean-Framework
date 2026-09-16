@@ -711,6 +711,7 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
                              {"command", "events_since"},
                              {"run_id", "host-run"},
                              {"sequence", 0},
+                             {"limit", 2},
                          },
                          nlohmann::json{
                              {"command", "run_status"},
@@ -760,6 +761,10 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
     REQUIRE(result.at("commands").at(5).at("result").at("trace_event_count").get<std::uint64_t>() >=
             4U);
     REQUIRE(result.at("commands").at(6).at("event_count").get<std::size_t>() > 0U);
+    REQUIRE(result.at("commands").at(6).at("event_count").get<std::size_t>() <= 2U);
+    REQUIRE(result.at("commands").at(6).at("next_sequence") ==
+            result.at("commands").at(6).at("events").back().at("sequence"));
+    REQUIRE(result.at("commands").at(6).contains("exhausted"));
     const auto& runtime_event = result.at("commands").at(6).at("events").front();
     REQUIRE(runtime_event.contains("outcome_id"));
     REQUIRE(runtime_event.contains("outcome_class"));
@@ -858,6 +863,19 @@ TEST_CASE("openocean_app_host exports a standalone versioned control contract",
     REQUIRE(contract.at("commands").is_array());
     REQUIRE(contract.at("command_count") == contract.at("commands").size());
     REQUIRE(contract.at("commands").size() >= 20U);
+    const auto policy = [&](std::string_view name) {
+        const auto found = std::find_if(contract.at("commands").begin(), contract.at("commands").end(),
+            [&](const auto& command) { return command.at("name") == name; });
+        REQUIRE(found != contract.at("commands").end());
+        return found->at("receipt_policy").template get<std::string>();
+    };
+    REQUIRE(policy("request_pause") == "volatile");
+    REQUIRE(policy("request_cancel") == "volatile");
+    REQUIRE(policy("start_run") == "durable");
+    REQUIRE(policy("resume_run") == "durable");
+    REQUIRE(policy("create_session") == "durable");
+    REQUIRE(policy("shutdown") == "durable");
+    REQUIRE(policy("run_status") == "none");
 }
 
 TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
@@ -1022,6 +1040,7 @@ TEST_CASE("openocean_app_host interactive keeps engine state across NDJSON comma
     REQUIRE(responses.at(8).at("result").at("result").at("run_id") == "interactive-run");
     REQUIRE(responses.at(9).at("result").contains("event_count"));
     REQUIRE(responses.at(10).at("result").at("shutdown").get<bool>());
+    REQUIRE(responses.at(10).at("receipt_policy") == "durable");
 }
 
 TEST_CASE("openocean_app_host scenario reports structured failures",
@@ -1062,6 +1081,7 @@ TEST_CASE("AppHost structured capabilities and dual fields fail before mutation"
           "[unit][app][host][structured]") {
     TempRoot temp;
     const auto workspace = temp.path / "workspace";
+    const auto plugin_store = temp.path / "plugin-store";
     const auto input_path = temp.path / "input.ndjson";
     const auto stdout_path = temp.path / "stdout.ndjson";
     const auto stderr_path = temp.path / "stderr.txt";
@@ -1093,7 +1113,8 @@ TEST_CASE("AppHost structured capabilities and dual fields fail before mutation"
     input << R"({"id":"duplicate","command":"probe","command":"create_session"})" << '\n';
     input << nlohmann::json{{"id", "6"}, {"command", "shutdown"}}.dump() << '\n';
     write_text(input_path, input.str());
-    REQUIRE(invoke_app_host_with_stdin({"interactive", "--workspace", workspace.string()},
+    REQUIRE(invoke_app_host_with_stdin({"interactive", "--workspace", workspace.string(),
+                                        "--plugin-store", plugin_store.string()},
                                        input_path, stdout_path, stderr_path) == 0);
     const auto responses = parse_ndjson_file(stdout_path);
     REQUIRE(responses.size() == 6);
@@ -1102,4 +1123,6 @@ TEST_CASE("AppHost structured capabilities and dual fields fail before mutation"
     REQUIRE_FALSE(responses[2].at("ok").get<bool>());
     REQUIRE(responses[3].at("result").at("graph").at("id") == "structured.session.graph");
     REQUIRE_FALSE(responses[4].at("ok").get<bool>());
+    REQUIRE(responses[5].at("result").at("shutdown").get<bool>());
+    REQUIRE(responses[5].at("receipt_policy") == "durable");
 }

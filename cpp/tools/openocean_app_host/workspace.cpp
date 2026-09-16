@@ -1,4 +1,6 @@
 #include "host_internal.hpp"
+#include <cstdlib>
+#include <stdexcept>
 #include "openocean/io/read_text_file.hpp"
 
 namespace openocean::app_host {
@@ -17,6 +19,11 @@ namespace openocean::app_host {
     config.report_root = normalized_workspace / "reports";
     config.process_pool_root = normalized_workspace / "process_pool";
     config.export_root = normalized_workspace / "exports";
+    if (const char* policy_path = std::getenv("OPENOCEAN_PERFORMANCE_POLICY")) {
+        auto policy = openocean::resource::PerformancePolicy::load(policy_path);
+        if (!policy.ok()) throw std::invalid_argument(policy.status().message());
+        config.performance = std::move(policy).value();
+    }
     config.max_concurrent_runs = 4;
     config.event_ring_capacity = 4096;
     return config;

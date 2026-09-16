@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { graphToReactFlow } from './toReactFlow';
+import type { SocketHandleRegistry } from './fieldPath';
 import type { BlueprintNodeTemplate } from '../api/client';
 
 describe('graphToReactFlow', () => {
@@ -70,9 +71,10 @@ describe('graphToReactFlow', () => {
     });
 
     expect(converted.edges).toHaveLength(2);
-    expect(converted.edges.map((edge) => edge.targetHandle)).toEqual([
-      'input::frequency_values',
-      'input::theta_values',
+    const registry = converted.nodes.find((node) => node.id === 'writer')?.data.handleRegistry as SocketHandleRegistry;
+    expect(converted.edges.map((edge) => registry.resolve(edge.targetHandle))).toEqual([
+      { pin: 'input', path: ['frequency_values'] },
+      { pin: 'input', path: ['theta_values'] },
     ]);
     expect(converted.edges.map((edge) => edge.data?.backendEdgeId)).toEqual([
       'backend-edge',
@@ -154,5 +156,42 @@ describe('graphToReactFlow', () => {
       execInputs: [{ pin_id: 'in' }],
       execOutputs: [{ pin_id: 'out' }],
     });
+  });
+
+  it('resolves templates with work proportional to nodes plus templates', () => {
+    const templates = Array.from({ length: 96 }, (_, index) => ({
+      node_template_id: `vendor@1:Node.${index}`,
+      manifest_node_id: `Node.${index}`,
+      display_name: `Node ${index}`,
+      plugin_display_name: 'Vendor',
+      plugin_id: 'vendor',
+      plugin_version: '1',
+      category: 'algorithm',
+      node_role: 'algorithm',
+      adapter_source_schema_id: '', adapter_target_schema_id: '',
+      adapter_lossless: false, adapter_deterministic: true,
+      adapter_stateful: false, adapter_streaming: false,
+      sockets: [],
+    } as BlueprintNodeTemplate));
+    let identityReads = 0;
+    const nodes = Array.from({ length: 96 }, (_, index) => new Proxy({
+      id: `node-${index}`,
+      manifest_node_id: `Node.${index}`,
+      plugin_id: 'vendor',
+      plugin_version: '1',
+    }, {
+      get(target, property, receiver) {
+        if (property === 'plugin_id' || property === 'plugin_version' || property === 'manifest_node_id') {
+          identityReads += 1;
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    }));
+
+    const converted = graphToReactFlow({ id: 'large', nodes, edges: [] }, { nodeTemplates: templates });
+
+    expect(converted.nodes).toHaveLength(96);
+    expect(converted.nodes[95]?.data).toMatchObject({ typeLabel: 'Node 95' });
+    expect(identityReads).toBeLessThan(1500);
   });
 });

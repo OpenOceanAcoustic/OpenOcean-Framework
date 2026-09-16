@@ -8,6 +8,7 @@ export interface EventsResponse {
   event_count: number;
   dropped_count: number;
   next_sequence: number;
+  exhausted: boolean;
   events: Array<Record<string, unknown>>;
 }
 
@@ -59,9 +60,11 @@ export interface TraceEventPage {
 export async function getEvents(
   runId: string,
   sequence = 0,
+  limit = 500,
   signal?: AbortSignal,
 ): Promise<EventsResponse> {
-  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/events?sequence=${sequence}`, {
+  const params = new URLSearchParams({ sequence: String(sequence), limit: String(Math.min(1000, Math.max(1, limit))) });
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/events?${params}`, {
     signal,
   });
   await ensureOk(response, 'run events failed');

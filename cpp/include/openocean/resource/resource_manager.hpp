@@ -100,6 +100,9 @@ private:
         bool cleanup_failed = false;
     };
 
+    void cleanup_impl(bool force);
+    // Cleanup serialization never blocks registry snapshots or new registration.
+    std::mutex cleanup_mutex_;
     mutable std::mutex mutex_;
     std::vector<ManagedDir> temp_dirs_;
     std::atomic<std::uint64_t> cleanup_failures_{0};

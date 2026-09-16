@@ -15,7 +15,9 @@ export function usePluginLibrary({ appendLog, appendError }: Dependencies) {
         refetchInterval: 8000,
     });
     const nodeTemplatesQuery = useQuery({
-        queryKey: ['blueprint-node-templates', pluginsQuery.data?.packages.length ?? 0],
+        queryKey: ['blueprint-node-templates', pluginsQuery.data?.packages.map(p => [p.install_root, p.plugin_id, p.plugin_version, p.package_digest, p.generation]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))],
+        enabled: pluginsQuery.isSuccess,
+        staleTime: Infinity,
         queryFn: ({ signal }) => listNodeTemplates(signal),
     });
     const selectedPlugin = pluginsQuery.data?.packages.find((item) => item.plugin_id === selectedPluginId && item.plugin_version === selectedPluginVersion) ?? pluginsQuery.data?.packages[0];
@@ -33,7 +35,7 @@ export function usePluginLibrary({ appendLog, appendError }: Dependencies) {
             appendLog(`installed ${installed.plugin_id}@${installed.plugin_version}`);
             setSelectedPluginId(installed.plugin_id);
             setSelectedPluginVersion(installed.plugin_version);
-            await Promise.all([pluginsQuery.refetch(), nodeTemplatesQuery.refetch()]);
+            await pluginsQuery.refetch();
         },
         onError: appendError,
     });
@@ -43,7 +45,7 @@ export function usePluginLibrary({ appendLog, appendError }: Dependencies) {
             appendLog(`uploaded ${installed.plugin_id}@${installed.plugin_version}`);
             setSelectedPluginId(installed.plugin_id);
             setSelectedPluginVersion(installed.plugin_version);
-            await Promise.all([pluginsQuery.refetch(), nodeTemplatesQuery.refetch()]);
+            await pluginsQuery.refetch();
         },
         onError: appendError,
     });

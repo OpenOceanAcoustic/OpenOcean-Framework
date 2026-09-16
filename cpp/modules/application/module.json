@@ -74,7 +74,8 @@
     "cpp/src/app/engine/templates.hpp",
     "cpp/src/app/engine/prepare_run.cpp",
     "cpp/src/app/engine/prepared_run.cpp",
-    "cpp/src/api/runner_request_validation.cpp"
+    "cpp/src/api/runner_request_validation.cpp",
+    "cpp/src/app/engine/run_history.cpp"
   ],
   "headers": [
     "cpp/include/openocean/api/runner.hpp",
@@ -85,7 +86,9 @@
     "cpp/include/openocean/plugin/certification.hpp",
     "cpp/src/app/engine/prepare_run.hpp",
     "cpp/src/app/engine/prepared_run.hpp",
-    "cpp/src/api/runner_request_validation.hpp"
+    "cpp/src/api/runner_request_validation.hpp",
+    "cpp/src/app/engine/run_history.hpp",
+    "cpp/src/app/engine/run_faults.hpp"
   ],
   "tests": [
     "test_apkg_certification",

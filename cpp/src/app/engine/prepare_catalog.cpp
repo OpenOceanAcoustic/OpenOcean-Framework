@@ -38,31 +38,57 @@
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
+Result<nlohmann::json> RunPreparation::catalog_description(bool refresh) {
+    std::shared_lock store_read(*store_gate);
+    if (refresh) package_catalog.invalidate();
+    auto source = package_catalog.snapshot();
+    if (!source.ok()) return Result<nlohmann::json>::Error(source.status());
+    nlohmann::json result{{"identity", source.value()->identity}, {"packages", nlohmann::json::array()},
+                           {"diagnostics", nlohmann::json::array()}};
+    for (const auto& package : source.value()->packages)
+        result["packages"].push_back({{"plugin_id", package.manifest.plugin_id},
+            {"plugin_version", package.manifest.version}, {"package_digest", package.package_digest}});
+    for (const auto& diagnostic : source.value()->diagnostics)
+        result["diagnostics"].push_back({{"plugin_id", diagnostic.plugin_id},
+            {"plugin_version", diagnostic.plugin_version}, {"code", to_string(diagnostic.status.code())},
+            {"message", diagnostic.status.message()}});
+    return Result<nlohmann::json>::Ok(std::move(result));
+}
 [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>> RunPreparation::list_templates_locked()
     const try {
-    auto out = builtin_node_templates();
-    auto plugins = plugin::list_installed_plugins(config.plugin_store_root);
-    if (plugins.is_error()) {
-        if (plugins.status().code() == ErrorCode::kFileNotFound) {
-            return Result<std::vector<BlueprintNodeTemplate>>::Ok(std::move(out));
-        }
-        return Result<std::vector<BlueprintNodeTemplate>>::Error(plugins.status());
+    auto source = package_catalog.snapshot();
+    if (!source.ok()) return Result<std::vector<BlueprintNodeTemplate>>::Error(source.status());
+    std::lock_guard lock(derived_mutex);
+    if (derived_source != source.value()) {
+        auto templates = builtin_node_templates();
+        for (const auto& package : source.value()->packages) append_plugin_templates(package, templates);
+        derived_templates = std::move(templates);
+        derived_source = source.value();
     }
-    for (const auto& entry : plugins.value()) {
-        auto package = plugin::inspect_apkg_package(entry.install_root);
-        if (package.is_error())
-            return Result<std::vector<BlueprintNodeTemplate>>::Error(package.status());
-        append_plugin_templates(package.value(), out);
-    }
-    return Result<std::vector<BlueprintNodeTemplate>>::Ok(std::move(out));
+    return Result<std::vector<BlueprintNodeTemplate>>::Ok(derived_templates);
 } catch (const std::exception& error) {
     return Result<std::vector<BlueprintNodeTemplate>>::Error(ErrorCode::kSchemaViolation,
                                                              error.what());
 }
 
-[[nodiscard]] Result<ProductCompileCatalog> RunPreparation::build_compile_catalog() const {
-    std::shared_lock store_read(*store_gate);
+[[nodiscard]] Result<std::shared_ptr<const ProductCompileCatalog>>
+RunPreparation::build_compile_catalog(
+    const std::shared_ptr<plugin::PackageInspectionSession>& inspection) const {
+    if (!inspection) {
+        return Result<std::shared_ptr<const ProductCompileCatalog>>::Error(
+            ErrorCode::kInvalidArgument, "Compile catalog requires an exact package inspection closure");
+    }
+    const auto source = inspection->catalog_snapshot();
+    {
+        std::lock_guard catalog_lock(catalog_mutex);
+        if (compile_catalog && compile_identity == source.identity)
+            return Result<std::shared_ptr<const ProductCompileCatalog>>::Ok(compile_catalog);
+    }
     ProductCompileCatalog catalog;
+    catalog.options.max_nodes = config.performance.compile_nodes;
+    catalog.options.max_edges = config.performance.compile_edges;
+    catalog.options.max_analysis_bytes = config.performance.compile_bytes;
+    catalog.options.timeout_ms = config.performance.compile_timeout_ms;
     catalog.options.require_registered_pin_types = true;
     catalog.options.require_external_input_adapters = true;
     catalog.options.enforce_streaming_contracts = true;
@@ -88,21 +114,14 @@ using Json = nlohmann::ordered_json;
         return Status::Ok();
     };
 
-    auto plugins = plugin::list_installed_plugins(config.plugin_store_root);
-    if (plugins.is_error() && plugins.status().code() != ErrorCode::kFileNotFound) {
-        return Result<ProductCompileCatalog>::Error(plugins.status());
-    }
-    if (plugins.ok()) {
-        for (const auto& entry : plugins.value()) {
-            auto package = plugin::inspect_apkg_package(entry.install_root);
-            if (package.is_error()) {
-                return Result<ProductCompileCatalog>::Error(package.status());
-            }
-            for (const auto& file : package.value().files) {
+    {
+        for (const auto& inspected : source.packages) {
+            const auto& package = inspected.get();
+            for (const auto& file : package.files) {
                 if (file.relative_path.generic_string() != "package-spec.json") continue;
                 auto spec = plugin::plugin_package_spec_from_json(file.content);
                 if (spec.is_error()) {
-                    return Result<ProductCompileCatalog>::Error(spec.status());
+                    return Result<std::shared_ptr<const ProductCompileCatalog>>::Error(spec.status());
                 }
                 const auto& composite = spec.value().execution.composite;
                 if (composite.has_value()) {
@@ -110,13 +129,13 @@ using Json = nlohmann::ordered_json;
                         const auto remembered =
                             remember_type(binding.type_id, binding.schema_id, true);
                         if (!remembered.ok()) {
-                            return Result<ProductCompileCatalog>::Error(remembered);
+                            return Result<std::shared_ptr<const ProductCompileCatalog>>::Error(remembered);
                         }
                     }
                 }
                 break;
             }
-            for (const auto& file : package.value().files) {
+            for (const auto& file : package.files) {
                 const auto path = file.relative_path.generic_string();
                 const bool schema_path = path.rfind("schemas/", 0U) == 0U;
                 const bool interface_path = path.rfind("interfaces/", 0U) == 0U;
@@ -127,7 +146,7 @@ using Json = nlohmann::ordered_json;
                 }
                 auto schema = payload_schema_from_file(file);
                 if (schema.is_error()) {
-                    return Result<ProductCompileCatalog>::Error(schema.status());
+                    return Result<std::shared_ptr<const ProductCompileCatalog>>::Error(schema.status());
                 }
                 if (schema_ids.insert(schema.value().schema_id).second) {
                     catalog.options.payload_schemas.push_back(std::move(schema).value());
@@ -136,13 +155,13 @@ using Json = nlohmann::ordered_json;
         }
     }
 
-    auto templates = list_templates_locked();
-    if (templates.is_error()) return Result<ProductCompileCatalog>::Error(templates.status());
-    for (const auto& node : templates.value()) {
+    auto templates = builtin_node_templates();
+    for (const auto& package : source.packages) append_plugin_templates(package.get(), templates);
+    for (const auto& node : templates) {
         for (const auto& socket : node.sockets) {
             const auto remembered = remember_type(socket.type_id, socket.schema_id, false);
             if (!remembered.ok()) {
-                return Result<ProductCompileCatalog>::Error(remembered);
+                return Result<std::shared_ptr<const ProductCompileCatalog>>::Error(remembered);
             }
         }
     }
@@ -154,12 +173,86 @@ using Json = nlohmann::ordered_json;
         auto registered = catalog.types.register_type(std::move(type));
         if (!registered.ok()) {
             const auto& diagnostic = registered.diagnostics.front();
-            return Result<ProductCompileCatalog>::Error(
+            return Result<std::shared_ptr<const ProductCompileCatalog>>::Error(
                 app_status(ErrorCode::kSchemaViolation, diagnostic.message,
                            "compile_catalog.types." + type_id, diagnostic.suggestion));
         }
     }
-    return Result<ProductCompileCatalog>::Ok(std::move(catalog));
+    auto published = std::make_shared<const ProductCompileCatalog>(std::move(catalog));
+    {
+        std::lock_guard catalog_lock(catalog_mutex);
+        if (compile_catalog && compile_identity == source.identity)
+            return Result<std::shared_ptr<const ProductCompileCatalog>>::Ok(compile_catalog);
+        compile_identity = source.identity;
+        compile_catalog = published;
+    }
+    return Result<std::shared_ptr<const ProductCompileCatalog>>::Ok(std::move(published));
+}
+
+Status RunPreparation::inspect_compile_packages(
+    const blueprint::Graph& graph,
+    const std::shared_ptr<plugin::PackageInspectionSession>& inspection) const {
+    if (!inspection)
+        return app_status(ErrorCode::kInvalidArgument, "Package inspection closure is missing",
+                          "compile_catalog", "Create one inspection session per preparation.");
+    std::shared_lock store_read(*store_gate);
+    std::set<std::pair<std::string, std::string>> visited;
+    for (const auto& node : graph.nodes) {
+        if (node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
+            node.plugin_id == "openocean.flow" || node.plugin_id == "openocean.language" ||
+            !visited.emplace(node.plugin_id, node.plugin_version).second) {
+            continue;
+        }
+        plugin::RuntimeResolveOptions options;
+        options.inspection = inspection;
+        options.plugin_store_root = config.plugin_store_root;
+        options.plugin_id = node.plugin_id;
+        options.plugin_version = node.plugin_version;
+        auto kind = plugin::resolve_package_execution_kind(options);
+        if (!kind.ok()) {
+            // Legacy packages without PackageSpec are already present in the
+            // exact inspection session and retain their existing runtime path.
+            if (kind.status().code() == ErrorCode::kFieldMissing) continue;
+            return kind.status();
+        }
+        if (kind.value() == plugin::PackageExecutionKind::kBlueprintProgram) {
+            auto composite = plugin::resolve_composite_package(options);
+            if (!composite.ok()) return composite.status();
+        }
+    }
+    return Status::Ok();
+}
+
+Status RunPreparation::inspect_project_packages(
+    const project::ProjectWorkspace& workspace, const project::AssetId& root_asset_id,
+    const std::shared_ptr<plugin::PackageInspectionSession>& inspection) const {
+    auto registry = workspace.working_registry();
+    if (!registry.ok()) return registry.status();
+    std::deque<project::AssetId> pending{root_asset_id};
+    std::set<project::AssetId> visited;
+    while (!pending.empty()) {
+        auto asset_id = std::move(pending.front());
+        pending.pop_front();
+        if (!visited.insert(asset_id).second) continue;
+        const auto* entry = registry.value().find(asset_id);
+        if (!entry || entry->deleted)
+            return app_status(ErrorCode::kFileNotFound,
+                              "compile closure references a missing project asset",
+                              "asset.dependencies", "Restore or remove the missing dependency.");
+        auto asset = workspace.load_working_asset(asset_id);
+        if (!asset.ok()) return asset.status();
+        auto inspected = inspect_compile_packages(asset.value().document.graph, inspection);
+        if (!inspected.ok()) return inspected;
+        for (const auto& dependency : entry->dependencies) pending.push_back(dependency);
+    }
+    return Status::Ok();
+}
+
+void RunPreparation::invalidate_catalog() {
+    package_catalog.invalidate();
+    std::lock_guard lock(catalog_mutex);
+    compile_identity = nlohmann::json();
+    compile_catalog.reset();
 }
 
 [[nodiscard]] std::vector<diagnostics::Diagnostic> RunPreparation::validate_socket_graph(
@@ -255,10 +348,14 @@ using Json = nlohmann::ordered_json;
 }
 
 [[nodiscard]] Status RunPreparation::validate_edit(const blueprint::Graph& graph) const {
-    auto catalog = build_compile_catalog();
+    auto inspection = std::make_shared<plugin::PackageInspectionSession>(
+        config.performance.metadata_cache_bytes);
+    auto inspected = inspect_compile_packages(graph, inspection);
+    if (!inspected.ok()) return inspected;
+    auto catalog = build_compile_catalog(inspection);
     if (!catalog.ok()) return catalog.status();
-    compiler::GraphCompiler compiler(catalog.value().types);
-    for (const auto& diagnostic : compiler.validate_edit(graph, catalog.value().options)) {
+    compiler::GraphCompiler compiler(catalog.value()->types);
+    for (const auto& diagnostic : compiler.validate_edit(graph, catalog.value()->options)) {
         if (diagnostic.severity != diagnostics::Severity::kError &&
             diagnostic.severity != diagnostics::Severity::kFatal)
             continue;

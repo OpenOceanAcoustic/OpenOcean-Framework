@@ -1,6 +1,8 @@
 #include "openocean/versioning/version_lock.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <limits>
 #include <string>
 #include <tuple>
 
@@ -140,12 +142,22 @@ void feed_version_lock(cache::FingerprintBuilder& builder, std::string_view pref
         const auto item = p + ".schema." + std::to_string(i);
         builder.feed_param(item + ".pin_id", lock.schemas[i].pin_id);
         builder.feed_param(item + ".schema_id", lock.schemas[i].schema_id);
-        auto parsed = versioning::parse_semantic_version(lock.schemas[i].schema_version);
-        if (parsed.ok()) {
-            builder.feed_schema_version(lock.schemas[i].schema_id,
-                                        static_cast<int>(parsed.value().major));
+        const auto& version = lock.schemas[i].schema_version;
+        int contract_version = 0;
+        const auto integer =
+            std::from_chars(version.data(), version.data() + version.size(), contract_version);
+        if (integer.ec == std::errc{} && integer.ptr == version.data() + version.size() &&
+            contract_version > 0) {
+            builder.feed_schema_version(lock.schemas[i].schema_id, contract_version);
+        } else {
+            auto parsed = versioning::parse_semantic_version(version);
+            if (parsed.ok() && parsed.value().major > 0 &&
+                parsed.value().major <= static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+                builder.feed_schema_version(lock.schemas[i].schema_id,
+                                            static_cast<int>(parsed.value().major));
+            }
         }
-        builder.feed_param(item + ".schema_version", lock.schemas[i].schema_version);
+        builder.feed_param(item + ".schema_version", version);
     }
 }
 

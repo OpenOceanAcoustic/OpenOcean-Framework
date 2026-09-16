@@ -1,4 +1,5 @@
 #pragma once
+#include "openocean/plugin/package_catalog.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -20,14 +21,7 @@
 
 namespace openocean::plugin {
 
-struct PluginStoreEntry {
-    std::string plugin_id;
-    std::string plugin_version;
-    std::string abi_version;
-    std::string package_digest;
-    std::filesystem::path install_root;
-    std::uint64_t generation = 1;
-};
+
 
 struct RuntimeResolveOptions {
     std::filesystem::path plugin_store_root;
@@ -38,6 +32,7 @@ struct RuntimeResolveOptions {
     std::unordered_map<std::string, std::string> environment;
     // Host-approved roots only; package metadata cannot grant filesystem access.
     std::vector<std::filesystem::path> allowed_artifact_roots{};
+    std::shared_ptr<PackageInspectionSession> inspection{};
 };
 
 struct ResolvedPluginRuntime {
@@ -61,6 +56,7 @@ struct ResolvedPythonRuntime {
 };
 
 struct ResolvedCompositePackage {
+    std::shared_ptr<PackageInspectionSession> inspection{};
     std::filesystem::path plugin_store_root;
     PluginStoreEntry entry;
     ApkgPackage package;
@@ -86,6 +82,22 @@ struct ResolvedCompositePackage {
 
 [[nodiscard]] Result<ResolvedCompositePackage> resolve_composite_package(
     const RuntimeResolveOptions& options);
+
+// One preparation owns one immutable registry/options snapshot and dependency ledger.
+// Not shared between threads or reused after a failed preparation.
+class CompositeCompilationSession {
+public:
+    CompositeCompilationSession(const types::TypeRegistry& registry,
+                                const compiler::CompileOptions& options);
+    ~CompositeCompilationSession();
+    CompositeCompilationSession(const CompositeCompilationSession&) = delete;
+    CompositeCompilationSession& operator=(const CompositeCompilationSession&) = delete;
+    [[nodiscard]] Result<std::shared_ptr<const compiler::LanguageProgram>> compile(
+        const ResolvedCompositePackage& resolved);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 [[nodiscard]] Result<compiler::CompiledCallable> compile_composite_callable(
     const ResolvedCompositePackage& resolved, const types::TypeRegistry& type_registry = {},

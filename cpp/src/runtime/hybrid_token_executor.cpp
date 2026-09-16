@@ -378,14 +378,75 @@ public:
                   BlueprintLanguageRuntime* language_runtime,
                   const HybridExecutionCheckpoint* checkpoint = nullptr,
                   const HybridCallCompletion* completion = nullptr, bool yield_calls = false,
-                  bool run_events = true)
+                  bool run_events = true, const HybridPlanProjection* projection = nullptr)
         : plan_(plan),
           context_(context),
           activation_engine_(nodes, adapters, language_runtime),
           initial_checkpoint_(checkpoint),
           completion_(completion),
           yield_calls_(yield_calls),
-          run_events_(run_events) {}
+          run_events_(run_events),
+          projection_(projection) {}
+
+    [[nodiscard]] std::string runtime_node_id(std::string_view source_id) const {
+        return projection_ && projection_->runtime_node_id
+                   ? projection_->runtime_node_id(source_id)
+                   : std::string(source_id);
+    }
+
+    [[nodiscard]] std::string source_node_id(std::string_view runtime_id) const {
+        return projection_ && projection_->source_node_id
+                   ? projection_->source_node_id(runtime_id)
+                   : std::string(runtime_id);
+    }
+
+    [[nodiscard]] const compiler::PlanNode* find_runtime_node(
+        std::string_view runtime_id) const noexcept {
+        return find_node(plan_, source_node_id(runtime_id));
+    }
+
+    [[nodiscard]] compiler::PlanNode project_node(const compiler::PlanNode& source) const {
+        auto node = source;
+        node.node_id = runtime_node_id(source.node_id);
+        return node;
+    }
+
+    [[nodiscard]] compiler::ExecutionPlan activation_plan(
+        const compiler::PlanNode& source) const {
+        compiler::ExecutionPlan plan;
+        plan.id = plan_.id;
+        plan.graph_id = plan_.graph_id;
+        plan.version = plan_.version;
+        plan.blueprint_digest = plan_.blueprint_digest;
+        plan.context_schema_version = plan_.context_schema_version;
+        plan.execution_model = plan_.execution_model;
+        plan.language.root_asset_id = plan_.language.root_asset_id;
+        plan.language.digest = plan_.language.digest;
+        for (const auto& source_edge : plan_.edges) {
+            if (source_edge.kind != blueprint::EdgeKind::kData ||
+                source_edge.to_node_id != source.node_id)
+                continue;
+            auto edge = source_edge;
+            edge.from_node_id = runtime_node_id(source_edge.from_node_id);
+            edge.to_node_id = runtime_node_id(source_edge.to_node_id);
+            plan.edges.push_back(std::move(edge));
+        }
+        return plan;
+    }
+
+    Status materialize_inputs(const compiler::PlanNode& source, const ContextAddress& context,
+                              const ActivationId& activation_id) {
+        auto node = project_node(source);
+        auto plan = activation_plan(source);
+        return activation_engine_.materialize_inputs(plan, node, context_, context, activation_id);
+    }
+
+    Status execute_node(const compiler::PlanNode& source, const ContextAddress& context,
+                        const ActivationId& activation_id) {
+        auto node = project_node(source);
+        auto plan = activation_plan(source);
+        return activation_engine_.execute(plan, node, context_, context, activation_id);
+    }
 
     ExecutionResult run() {
         if (plan_.execution_model != blueprint::GraphExecutionModel::kHybridToken ||
@@ -431,13 +492,13 @@ public:
             ExecutionToken entry_token;
             entry_token.activation_id = next_activation_id(*entry);
             entry_token.context = ContextAddress::root();
-            entry_token.target_node_id = entry->node_id;
+            entry_token.target_node_id = runtime_node_id(entry->node_id);
             entry_token.sequence = next_sequence_++;
             queue_.push(std::move(entry_token));
         }
         if (pending_call_) {
             const auto token = *pending_call_;
-            const auto* node = find_node(plan_, token.target_node_id);
+            const auto* node = find_runtime_node(token.target_node_id);
             if (node == nullptr) {
                 fail(nullptr, runtime_error(nullptr, "pending language call target is missing"));
             } else if (completion_ != nullptr) {
@@ -445,8 +506,9 @@ public:
                 auto status = completion_->status;
                 nested_recovery_ = nested_recovery_ || completion_->completed_with_recovery;
                 if (status.ok()) {
+                    const auto runtime_id = runtime_node_id(node->node_id);
                     ActivationContext transaction(context_, token.context, token.activation_id,
-                                                  node->node_id);
+                                                  runtime_id);
                     for (const auto& pin : node->outputs) {
                         if (pin.kind != blueprint::PinKind::kData) continue;
                         const auto value = completion_->outputs.find(pin.pin_id);
@@ -460,9 +522,15 @@ public:
                         status = transaction.commit();
                     else
                         transaction.rollback();
-                    if (status.ok())
-                        context_.set_node_provenance_attribute(node->node_id, "language.frame_id",
-                                                               completion_->frame_id);
+                    if (status.ok()) {
+                        const auto attributes =
+                            context_.node_provenance_attributes(runtime_id);
+                        context_.set_node_provenance_attribute(
+                            runtime_id,
+                            attributes.contains("language.frame_id") ? "language.child_frame_id"
+                                                                      : "language.frame_id",
+                            completion_->frame_id);
+                    }
                 }
                 finish_activation(*node, token, status);
             } else {
@@ -523,8 +591,7 @@ private:
     void yield_language_call(const compiler::PlanNode& node, const ExecutionToken& token,
                              bool materialize = true) {
         if (materialize) {
-            auto status = activation_engine_.materialize_inputs(plan_, node, context_,
-                                                                token.context, token.activation_id);
+            auto status = materialize_inputs(node, token.context, token.activation_id);
             if (!status.ok()) {
                 fail(&node, status);
                 return;
@@ -532,10 +599,10 @@ private:
         }
         HybridCallRequest request;
         request.target_asset_id = node.language.target_asset_id;
-        request.node_id = node.node_id;
+        request.node_id = runtime_node_id(node.node_id);
         for (const auto& pin : node.inputs) {
             if (pin.kind != blueprint::PinKind::kData) continue;
-            auto value = resolve_data(context_, token.context, node.node_id, pin);
+            auto value = resolve_data(context_, token.context, runtime_node_id(node.node_id), pin);
             if (value) request.inputs.emplace(pin.pin_id, std::move(*value));
         }
         pending_call_ = token;
@@ -550,7 +617,7 @@ private:
     void activate(const ExecutionToken& token) {
         current_token_ = token;
         activation_loop_snapshot_ = loop_states_;
-        const auto* node = find_node(plan_, token.target_node_id);
+        const auto* node = find_runtime_node(token.target_node_id);
         if (node == nullptr) {
             fail(nullptr, runtime_error(nullptr, "Execution token targets an unknown node"));
             return;
@@ -568,8 +635,8 @@ private:
                 return;
             case blueprint::ControlNodeKind::kReturn: {
                 if (call_request_) return;
-                const auto materialized = activation_engine_.materialize_inputs(
-                    plan_, *node, context_, token.context, token.activation_id + ":return");
+                const auto materialized =
+                    materialize_inputs(*node, token.context, token.activation_id + ":return");
                 if (!materialized.ok()) {
                     fail(node, materialized);
                     return;
@@ -617,8 +684,7 @@ private:
             yield_language_call(*node, token);
             return;
         }
-        auto status =
-            activation_engine_.execute(plan_, *node, context_, token.context, token.activation_id);
+        auto status = execute_node(*node, token.context, token.activation_id);
         finish_activation(*node, token, status);
     }
 
@@ -652,12 +718,13 @@ private:
                     ? route->route_kind == compiler::OutcomeRouteKind::kExplicitSuccessor
                     : !failed_successors.empty();
             if (explicit_recovery) {
-                succeeded_nodes_.erase(node->node_id);
-                resumed_nodes_.erase(node->node_id);
-                handled_failed_nodes_.insert(node->node_id);
+                const auto runtime_id = runtime_node_id(node->node_id);
+                succeeded_nodes_.erase(runtime_id);
+                resumed_nodes_.erase(runtime_id);
+                handled_failed_nodes_.insert(runtime_id);
                 emit_node_event(ExecutionEvent::Type::kTaskFailed, *node, status.message());
                 context_.merge_node_provenance_attributes(
-                    node->node_id,
+                    runtime_id,
                     {
                         {"control.failure.handled", "true"},
                         {"control.failure.code", std::string(to_string(status.code()))},
@@ -669,15 +736,17 @@ private:
                 context_.diagnostic_sink().emit(diagnostics::Diagnostic::from_status(
                     Status::Error(status.code(),
                                   "Node failure was routed through its declared failure outlet",
-                                  "runtime/hybrid_token_executor", node->node_id, failure_pin, {},
+                                  "runtime/hybrid_token_executor",
+                                  runtime_node_id(node->node_id), failure_pin, {},
                                   "Inspect the original worker diagnostics and the failed branch"),
                     context_.run_id()));
                 emit_outcome_event(*node, route, true, failure_pin);
                 enqueue_successors(*node, token.context, std::nullopt, failure_pin);
                 return;
             }
+            const auto runtime_id = runtime_node_id(node->node_id);
             context_.merge_node_provenance_attributes(
-                node->node_id, {
+                runtime_id, {
                                    {"control.failure.handled", "false"},
                                    {"control.failure.code", std::string(to_string(status.code()))},
                                    {"control.failure.outcome", failure_pin},
@@ -701,8 +770,7 @@ private:
             return;
         }
         if (call_request_) return;
-        const auto materialized = activation_engine_.materialize_inputs(
-            plan_, node, context_, context, activation_id + ":inputs");
+        const auto materialized = materialize_inputs(node, context, activation_id + ":inputs");
         if (!materialized.ok()) {
             fail(&node, materialized);
             return;
@@ -716,7 +784,8 @@ private:
             fail(&node, runtime_error(&node, "Flow.Branch condition pin is missing"));
             return;
         }
-        const auto payload = resolve_data(context_, context, node.node_id, *condition_pin);
+        const auto payload =
+            resolve_data(context_, context, runtime_node_id(node.node_id), *condition_pin);
         if (!payload.has_value()) {
             fail(&node, runtime_error(&node, "Flow.Branch condition was not materialized"));
             return;
@@ -729,7 +798,8 @@ private:
         const std::string selected_pin = condition.value() ? "then" : "else";
         const auto branch_context =
             context.child(ContextSegmentKind::kBranch,
-                          context_component_identity("branch", {node.node_id, selected_pin}));
+                          context_component_identity(
+                              "branch", {runtime_node_id(node.node_id), selected_pin}));
         if (!branch_context.ok()) {
             fail(&node, branch_context.status());
             return;
@@ -763,7 +833,8 @@ private:
                 fail(&node, runtime_error(&node, "Flow.Phi source pin is missing"));
                 return;
             }
-            if (!context_.has_data(context, source->node_id, source_pin->pin_id,
+            const auto source_runtime_id = runtime_node_id(source->node_id);
+            if (!context_.has_data(context, source_runtime_id, source_pin->pin_id,
                                    source_pin->schema_id, source_pin->type_id)) {
                 continue;
             }
@@ -775,7 +846,7 @@ private:
             }
             selected_edge = &edge;
             selected_source_pin = &*source_pin;
-            selected_payload = context_.get_data(context, source->node_id, source_pin->pin_id,
+            selected_payload = context_.get_data(context, source_runtime_id, source_pin->pin_id,
                                                  source_pin->schema_id, source_pin->type_id);
         }
         if (selected_edge == nullptr || selected_source_pin == nullptr) {
@@ -803,7 +874,7 @@ private:
             merge_context = *parent;
         }
         ActivationContext transaction(context_, merge_context, next_activation_id(node),
-                                      node.node_id);
+                                      runtime_node_id(node.node_id));
         transaction.put_data(output->pin_id, output->schema_id, output->type_id,
                              std::move(selected_payload));
         const auto committed = transaction.commit();
@@ -812,7 +883,7 @@ private:
             return;
         }
         context_.merge_node_provenance_attributes(
-            node.node_id, {
+            runtime_node_id(node.node_id), {
                               {"control.phi.source_edge", selected_edge->edge_id},
                               {"control.phi.branch_context", context.canonical()},
                               {"control.phi.merge_context", merge_context.canonical()},
@@ -839,11 +910,14 @@ private:
                 return runtime_error(source, "Data edge source pin is missing");
             }
             if (!force_pure_sources &&
-                resolve_data(context_, context, source->node_id, *pin).has_value()) {
+                resolve_data(context_, context, runtime_node_id(source->node_id), *pin)
+                    .has_value()) {
                 continue;
             }
             if (source->activation_mode != blueprint::NodeActivationMode::kPureData) {
-                if (resolve_data(context_, context, source->node_id, *pin).has_value()) continue;
+                if (resolve_data(context_, context, runtime_node_id(source->node_id), *pin)
+                        .has_value())
+                    continue;
                 return runtime_error(
                     source, "Action data dependency has not been activated before it is consumed");
             }
@@ -866,8 +940,8 @@ private:
         if (language_call &&
             std::all_of(node.outputs.begin(), node.outputs.end(), [&](const auto& pin) {
                 return pin.kind != blueprint::PinKind::kData ||
-                       context_.has_data(context, node.node_id, pin.pin_id, pin.schema_id,
-                                         pin.type_id);
+                       context_.has_data(context, runtime_node_id(node.node_id), pin.pin_id,
+                                         pin.schema_id, pin.type_id);
             }))
             return Status::Ok();
         if (!visiting.insert(node.node_id).second) {
@@ -896,7 +970,7 @@ private:
             ExecutionToken token;
             token.activation_id = next_activation_id(node);
             token.context = context;
-            token.target_node_id = node.node_id;
+            token.target_node_id = runtime_node_id(node.node_id);
             token.sequence = next_sequence_++;
             if (current_token_) {
                 queue_.push(*current_token_);
@@ -907,11 +981,11 @@ private:
             return Status::Ok();
         }
         emit_node_event(ExecutionEvent::Type::kTaskStarted, node);
-        auto status =
-            activation_engine_.execute(plan_, node, context_, context, next_activation_id(node));
+        auto status = execute_node(node, context, next_activation_id(node));
         visiting.erase(node.node_id);
         if (status.ok()) {
-            const auto attributes = context_.node_provenance_attributes(node.node_id);
+            const auto attributes =
+                context_.node_provenance_attributes(runtime_node_id(node.node_id));
             const auto cache_hit = attributes.find("runtime.cache.hit");
             if (cache_hit != attributes.end() && cache_hit->second == "true") {
                 mark_cache_hit(node);
@@ -946,7 +1020,8 @@ private:
         }
         std::vector<std::string> owned_nodes;
         owned_nodes.reserve(plan_.nodes.size());
-        for (const auto& node : plan_.nodes) owned_nodes.push_back(node.node_id);
+        for (const auto& node : plan_.nodes)
+            owned_nodes.push_back(runtime_node_id(node.node_id));
         auto restored_data =
             context_.restore_node_checkpoint_data(owned_nodes, std::move(checkpoint.scoped_data));
         if (!restored_data.ok()) return restored_data;
@@ -986,7 +1061,7 @@ private:
             }
         }
         for (const auto& node_id : checkpoint.succeeded_nodes) {
-            const auto* node = find_node(plan_, node_id);
+            const auto* node = find_runtime_node(node_id);
             if (node == nullptr) {
                 return runtime_error(nullptr,
                                      "Hybrid checkpoint references an unknown succeeded node");
@@ -999,7 +1074,7 @@ private:
             }
         }
         for (const auto& node_id : checkpoint.handled_failure_nodes) {
-            const auto* node = find_node(plan_, node_id);
+            const auto* node = find_runtime_node(node_id);
             if (node == nullptr) {
                 return runtime_error(
                     nullptr, "Hybrid checkpoint references an unknown handled-failure node");
@@ -1019,8 +1094,9 @@ private:
                         failure_pin = pin.pin_id;
                 emit_node_event(ExecutionEvent::Type::kTaskFailed, *node,
                                 "restored handled failure from checkpoint");
-                emit_outcome_event(*node, outcome_route_for(plan_, node_id, failure_pin), true,
-                                   failure_pin);
+                emit_outcome_event(*node,
+                                   outcome_route_for(plan_, source_node_id(node_id), failure_pin),
+                                   true, failure_pin);
             }
         }
         return Status::Ok();
@@ -1065,7 +1141,8 @@ private:
         checkpoint.language_checkpoint_json = restored_language_checkpoint_;
         std::vector<std::string> owned_nodes;
         owned_nodes.reserve(plan_.nodes.size());
-        for (const auto& node : plan_.nodes) owned_nodes.push_back(node.node_id);
+        for (const auto& node : plan_.nodes)
+            owned_nodes.push_back(runtime_node_id(node.node_id));
         checkpoint.scoped_data = context_.checkpoint_node_data(owned_nodes);
         checkpoint.succeeded_nodes.assign(resumed_nodes_.begin(), resumed_nodes_.end());
         checkpoint.succeeded_nodes.insert(checkpoint.succeeded_nodes.end(),
@@ -1080,7 +1157,7 @@ private:
     }
 
     LoopAddress loop_key(const compiler::PlanNode& node, const ContextAddress& parent) const {
-        return loop_key_by_id(node.node_id, parent);
+        return loop_key_by_id(runtime_node_id(node.node_id), parent);
     }
 
     std::map<LoopAddress, LoopState>::iterator find_loop_state(const compiler::PlanNode& node,
@@ -1138,8 +1215,8 @@ private:
                     return;
                 }
                 if (call_request_) return;
-                const auto materialized = activation_engine_.materialize_inputs(
-                    plan_, node, context_, token.context, token.activation_id + ":inputs");
+                const auto materialized =
+                    materialize_inputs(node, token.context, token.activation_id + ":inputs");
                 if (!materialized.ok()) {
                     fail(&node, materialized);
                     return;
@@ -1150,7 +1227,7 @@ private:
                     return;
                 }
                 const auto payload =
-                    resolve_data(context_, token.context, node.node_id, *items_pin);
+                    resolve_data(context_, token.context, runtime_node_id(node.node_id), *items_pin);
                 if (!payload.has_value()) {
                     fail(&node, runtime_error(&node, "Flow.ForEach items were not materialized"));
                     return;
@@ -1206,7 +1283,8 @@ private:
         const auto iteration = state_it->second.parent.child(
             ContextSegmentKind::kLoopIteration,
             context_component_identity("iteration",
-                                       {node.node_id, std::to_string(state_it->second.index)}));
+                                       {runtime_node_id(node.node_id),
+                                        std::to_string(state_it->second.index)}));
         if (!iteration.ok()) {
             fail(&node, iteration.status());
             return;
@@ -1218,7 +1296,7 @@ private:
             return;
         }
         ActivationContext transaction(context_, iteration.value(), next_activation_id(node),
-                                      node.node_id);
+                                      runtime_node_id(node.node_id));
         const auto item = state_it->second.items[state_it->second.index].dump();
         const auto index = std::to_string(state_it->second.index);
         transaction.put_data(item_pin->pin_id, item_pin->schema_id, item_pin->type_id,
@@ -1239,7 +1317,8 @@ private:
         const auto iteration = state_it->second.parent.child(
             ContextSegmentKind::kLoopIteration,
             context_component_identity("iteration",
-                                       {node.node_id, std::to_string(state_it->second.index)}));
+                                       {runtime_node_id(node.node_id),
+                                        std::to_string(state_it->second.index)}));
         if (!iteration.ok()) {
             fail(&node, iteration.status());
             return;
@@ -1250,8 +1329,8 @@ private:
             return;
         }
         if (call_request_) return;
-        const auto materialized = activation_engine_.materialize_inputs(
-            plan_, node, context_, iteration.value(), next_activation_id(node) + ":inputs");
+        const auto materialized =
+            materialize_inputs(node, iteration.value(), next_activation_id(node) + ":inputs");
         if (!materialized.ok()) {
             fail(&node, materialized);
             return;
@@ -1262,7 +1341,7 @@ private:
             return;
         }
         const auto payload =
-            resolve_data(context_, iteration.value(), node.node_id, *condition_pin);
+            resolve_data(context_, iteration.value(), runtime_node_id(node.node_id), *condition_pin);
         if (!payload.has_value()) {
             fail(&node, runtime_error(&node, "Flow.While condition was not materialized"));
             return;
@@ -1311,11 +1390,11 @@ private:
             ExecutionToken token;
             token.activation_id = context_component_identity(
                 "activation", {context_.run_id(), std::to_string(next_activation_sequence_++),
-                               successor->target_node_id});
+                               runtime_node_id(successor->target_node_id)});
             token.context = context;
-            token.source_node_id = successor->source_node_id;
+            token.source_node_id = runtime_node_id(successor->source_node_id);
             token.source_exec_pin = successor->source_pin_id;
-            token.target_node_id = successor->target_node_id;
+            token.target_node_id = runtime_node_id(successor->target_node_id);
             token.target_exec_pin = successor->target_pin_id;
             token.sequence = next_sequence_++;
             queue_.push(std::move(token));
@@ -1325,37 +1404,44 @@ private:
     std::string next_activation_id(const compiler::PlanNode& node) {
         return context_component_identity(
             "activation",
-            {context_.run_id(), std::to_string(next_activation_sequence_++), node.node_id});
+            {context_.run_id(), std::to_string(next_activation_sequence_++),
+             runtime_node_id(node.node_id)});
     }
 
     void fail(const compiler::PlanNode* node, const Status& status) {
         fatal_error_ = true;
         if (node == nullptr) node = find_node(plan_, plan_.control_flow.entry_node_id);
         if (node != nullptr) {
-            succeeded_nodes_.erase(node->node_id);
-            resumed_nodes_.erase(node->node_id);
-            failed_nodes_.insert(node->node_id);
+            const auto runtime_id = runtime_node_id(node->node_id);
+            succeeded_nodes_.erase(runtime_id);
+            resumed_nodes_.erase(runtime_id);
+            failed_nodes_.insert(runtime_id);
             emit_node_event(ExecutionEvent::Type::kTaskFailed, *node, status.message());
+            const auto projected = project_node(*node);
+            emit_failure(context_, &projected, status);
+            return;
         }
-        emit_failure(context_, node, status);
+        emit_failure(context_, nullptr, status);
     }
 
     void mark_succeeded(const compiler::PlanNode& node) {
-        if (failed_nodes_.find(node.node_id) != failed_nodes_.end()) return;
-        cache_hit_nodes_.erase(node.node_id);
-        if (resumed_nodes_.find(node.node_id) == resumed_nodes_.end()) {
-            succeeded_nodes_.insert(node.node_id);
+        const auto runtime_id = runtime_node_id(node.node_id);
+        if (failed_nodes_.find(runtime_id) != failed_nodes_.end()) return;
+        cache_hit_nodes_.erase(runtime_id);
+        if (resumed_nodes_.find(runtime_id) == resumed_nodes_.end()) {
+            succeeded_nodes_.insert(runtime_id);
         }
         emit_node_event(ExecutionEvent::Type::kTaskCompleted, node);
     }
 
     void mark_cache_hit(const compiler::PlanNode& node) {
-        if (failed_nodes_.find(node.node_id) != failed_nodes_.end()) return;
-        succeeded_nodes_.erase(node.node_id);
-        if (resumed_nodes_.find(node.node_id) == resumed_nodes_.end()) {
-            cache_hit_nodes_.insert(node.node_id);
+        const auto runtime_id = runtime_node_id(node.node_id);
+        if (failed_nodes_.find(runtime_id) != failed_nodes_.end()) return;
+        succeeded_nodes_.erase(runtime_id);
+        if (resumed_nodes_.find(runtime_id) == resumed_nodes_.end()) {
+            cache_hit_nodes_.insert(runtime_id);
         }
-        const auto key = context_.cache_key_for_node(node.node_id);
+        const auto key = context_.cache_key_for_node(runtime_id);
         emit_node_event(ExecutionEvent::Type::kTaskSkippedByCache, node,
                         key.has_value() ? key->to_string() : std::string{});
     }
@@ -1371,11 +1457,12 @@ private:
         result_.cancelled = 0;
         result_.paused = 0;
         for (const auto& node : plan_.nodes) {
-            if (succeeded_nodes_.find(node.node_id) != succeeded_nodes_.end() ||
-                cache_hit_nodes_.find(node.node_id) != cache_hit_nodes_.end() ||
-                resumed_nodes_.find(node.node_id) != resumed_nodes_.end() ||
-                failed_nodes_.find(node.node_id) != failed_nodes_.end() ||
-                handled_failed_nodes_.find(node.node_id) != handled_failed_nodes_.end()) {
+            const auto runtime_id = runtime_node_id(node.node_id);
+            if (succeeded_nodes_.find(runtime_id) != succeeded_nodes_.end() ||
+                cache_hit_nodes_.find(runtime_id) != cache_hit_nodes_.end() ||
+                resumed_nodes_.find(runtime_id) != resumed_nodes_.end() ||
+                failed_nodes_.find(runtime_id) != failed_nodes_.end() ||
+                handled_failed_nodes_.find(runtime_id) != handled_failed_nodes_.end()) {
                 continue;
             }
             if (paused_run_) {
@@ -1413,7 +1500,7 @@ private:
         event.run_id = context_.run_id();
         event.graph_id = plan_.graph_id;
         event.plan_id = plan_.id;
-        event.node_id = node.node_id;
+        event.node_id = runtime_node_id(node.node_id);
         event.manifest_node_id = node.manifest_node_id;
         event.plugin_id = node.plugin_id;
         event.node_name = node.manifest_node_id;
@@ -1423,7 +1510,7 @@ private:
         event.route_kind = route == nullptr ? (handled ? "explicit_successor" : "graph_failed")
                                             : std::string(compiler::to_string(route->route_kind));
         if (route != nullptr) {
-            event.target_node_id = route->target_node_id;
+            event.target_node_id = runtime_node_id(route->target_node_id);
             event.target_pin_id = route->target_pin_id;
         }
         event.failure_handled = handled;
@@ -1439,7 +1526,7 @@ private:
         event.run_id = context_.run_id();
         event.graph_id = plan_.graph_id;
         event.plan_id = plan_.id;
-        event.node_id = node.node_id;
+        event.node_id = runtime_node_id(node.node_id);
         event.manifest_node_id = node.manifest_node_id;
         event.plugin_id = node.plugin_id;
         event.node_name = node.manifest_node_id;
@@ -1458,7 +1545,7 @@ private:
         event.run_id = context_.run_id();
         event.graph_id = plan_.graph_id;
         event.plan_id = plan_.id;
-        event.node_id = node.node_id;
+        event.node_id = runtime_node_id(node.node_id);
         event.manifest_node_id = node.manifest_node_id;
         event.plugin_id = node.plugin_id;
         event.adapter_id = node.adapter_id;
@@ -1488,6 +1575,7 @@ private:
     const HybridCallCompletion* completion_ = nullptr;
     bool yield_calls_ = false;
     bool run_events_ = true;
+    const HybridPlanProjection* projection_ = nullptr;
     std::optional<ExecutionToken> pending_call_;
     std::optional<ExecutionToken> current_token_;
     std::optional<HybridCallRequest> call_request_;
@@ -1517,9 +1605,10 @@ HybridExecutionStep HybridTokenExecutor::step(const compiler::ExecutionPlan& pla
                                               RunContext& context,
                                               const HybridExecutionCheckpoint* checkpoint,
                                               const HybridCallCompletion* completion,
-                                              bool nested_frame) const {
+                                              bool nested_frame,
+                                              const HybridPlanProjection* projection) const {
     HybridRuntime runtime(plan, context, node_executors_, adapter_executors_, language_runtime_,
-                          checkpoint, completion, true, !nested_frame);
+                          checkpoint, completion, true, !nested_frame, projection);
     HybridExecutionStep result;
     result.execution = runtime.run();
     result.checkpoint = runtime.checkpoint();

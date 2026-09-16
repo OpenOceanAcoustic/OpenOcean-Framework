@@ -31,6 +31,7 @@ namespace fs = std::filesystem;
 inline constexpr std::uintmax_t kMaxScenarioBytes = 32ULL * 1024ULL * 1024ULL;
 
 enum class CommandKind {
+    kPerformancePolicy, kPluginEditorDescription, kPluginCatalog, kFaults, kRetryRunFaults,
     kApplyBlueprintTransaction,
     kApplyGraphPatch,
     kAutosaveBlueprintAsset,
@@ -96,6 +97,7 @@ enum class CommandKind {
     kRunBlocking,
     kRunBlueprintAsset,
     kRunStatus,
+    kRunStatusLight,
     kSaveProjectCheckpoint,
     kSetBlueprintDocumentJson,
     kSetDebugBreakpoints,

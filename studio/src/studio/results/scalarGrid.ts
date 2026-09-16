@@ -5,6 +5,7 @@ export interface ScalarGrid {
   values: number[]; valid: boolean[];
   value: { label: string; unit: string; reference: string };
 }
+export const MAX_SCALAR_GRID_CELLS = 262144;
 const object = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 export function parseScalarGrid(value: unknown): ScalarGrid {
   if (!object(value) || value.format !== 'openocean.scalar-grid.v1') throw new Error('结果未声明标量网格展示格式');
@@ -21,10 +22,10 @@ export function parseScalarGrid(value: unknown): ScalarGrid {
   }
   const nx = (value.x as ScalarGrid['x']).values.length;
   const ny = (value.y as ScalarGrid['y']).values.length;
-  if (nx * ny > 65536 || !Array.isArray(value.values) || value.values.length !== nx * ny ||
+  if (nx * ny > MAX_SCALAR_GRID_CELLS || !Array.isArray(value.values) || value.values.length !== nx * ny ||
     !value.values.every(v => typeof v === 'number' && Number.isFinite(v)) ||
     !Array.isArray(value.valid) || value.valid.length !== nx * ny || !value.valid.every(v => typeof v === 'boolean'))
-    throw new Error('网格数据或有效性掩码与坐标不一致，最多支持 65,536 个数据点');
+    throw new Error('网格数据或有效性掩码与坐标不一致，最多支持 262,144 个数据点');
   if (!object(value.value) || !['label', 'unit', 'reference'].every(k => typeof (value.value as Record<string, unknown>)[k] === 'string'))
     throw new Error('缺少数值单位或参考说明');
   if (value.title !== undefined && typeof value.title !== 'string') throw new Error('展示标题无效');

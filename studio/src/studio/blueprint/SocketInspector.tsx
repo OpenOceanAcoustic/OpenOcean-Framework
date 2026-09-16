@@ -1,3 +1,4 @@
+import { ParameterInput } from '../../components/ParameterInput';
 import type { Node } from '@xyflow/react';
 
 import {
@@ -122,7 +123,7 @@ function FieldInput({
     return <input type="checkbox" checked={Boolean(value)} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />;
   }
   if (field.widget === 'json' || field.widget === 'array' || field.widget === 'object') {
-    return <textarea value={formatInputValue(value)} disabled={disabled} rows={3} onChange={(event) => onChange(event.target.value)} />;
+    return <ParameterInput field={field} current={value} disabled={disabled} commit={onChange} />;
   }
   const numeric = field.widget === 'number' || field.type === 'float64' || field.type === 'int64';
   return <input type={numeric ? 'number' : 'text'} value={formatInputValue(value)} disabled={disabled} onChange={(event) => onChange(event.target.value)} />;

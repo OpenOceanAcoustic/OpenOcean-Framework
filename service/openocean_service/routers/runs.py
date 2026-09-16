@@ -28,7 +28,7 @@ router = APIRouter(route_class=StructuredJsonRoute, tags=["runs"])
 
 def _run_response(record: RunRecord) -> dict:
     return {
-        "ok": record.lifecycle == "completed",
+        "ok": not record.needs_reconciliation and record.lifecycle in {"completed", "completed_with_recovery"},
         "run_id": record.run_id,
         "session_id": record.session_id,
         "lifecycle": record.lifecycle,
@@ -36,6 +36,14 @@ def _run_response(record: RunRecord) -> dict:
         "report_path": record.report_path,
         "result": record.result,
         "status": record.status,
+        "confirmed_lifecycle": record.confirmed_lifecycle,
+        "connection_state": record.connection_state,
+        "reconciliation_state": record.reconciliation_state,
+        "reconciliation_attempts": record.reconciliation_attempts,
+        "observation_error": record.observation_error,
+        "request_id": record.request_id,
+        "host_generation": record.host_generation,
+        "command_receipt": record.command_receipt,
     }
 
 
@@ -100,10 +108,11 @@ def resume_run(
 @router.get("/runs/{run_id}/events", response_model=EventsResponse, summary="Poll incremental run events")
 def events_since(
     run_id: str,
-    sequence: int = 0,
+    sequence: int = Query(default=0, ge=0),
+    limit: int = Query(default=500, ge=1, le=1000),
     service: EngineService = Depends(engine_service),
 ) -> dict:
-    return service.events_since(run_id, sequence)
+    return service.events_since(run_id, sequence, limit)
 
 
 @router.get(

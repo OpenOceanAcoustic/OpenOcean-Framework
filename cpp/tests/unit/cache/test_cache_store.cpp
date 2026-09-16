@@ -405,3 +405,49 @@ TEST_CASE("FileCacheStore TTL arithmetic handles maximum durations and future st
     REQUIRE(store.put(future, entry).ok());
     REQUIRE(store.get(future).ok());
 }
+
+TEST_CASE("Cache reads reject oversized sparse files before allocating payload", "[cache][performance]") {
+    TempCacheRoot root;
+    CachePolicy policy;
+    policy.max_entry_bytes = 1024;
+    FileCacheStore store(root.path.string(), policy);
+    auto key = make_key("huge", "1");
+    CacheEntry entry;
+    entry.data = {1};
+    REQUIRE(store.put(key, entry).ok());
+    for (const auto& file : std::filesystem::recursive_directory_iterator(root.path)) {
+        if (file.path().extension() == ".cache") std::filesystem::resize_file(file.path(), 16ULL * 1024ULL * 1024ULL * 1024ULL);
+    }
+    auto result = store.get(key);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status().code() == ErrorCode::kResourceExhausted);
+}
+
+TEST_CASE("Concurrent distinct cache writes retain complete entries within capacity", "[cache][performance]") {
+    TempCacheRoot temp;
+    CachePolicy policy;
+    policy.max_entries = 4;
+    policy.max_bytes = 1024 * 1024;
+    FileCacheStore store(temp.path.string(), policy);
+    std::atomic<bool> success{true};
+    std::vector<std::thread> writers;
+    for (int i = 0; i < 4; ++i) {
+        writers.emplace_back([&, i] {
+            CacheEntry entry;
+            entry.data.assign(32768, static_cast<std::uint8_t>(i));
+            const auto key = make_key("parallel" + std::to_string(i), "1.0");
+            if (!store.put(key, entry).ok()) success = false;
+            const auto read = store.get(key);
+            if (!read.ok() || read.value().data != entry.data) success = false;
+        });
+    }
+    for (auto& writer : writers) writer.join();
+    REQUIRE(success.load());
+    std::size_t count = 0;
+    std::uintmax_t bytes = 0;
+    for (const auto& file : std::filesystem::recursive_directory_iterator(temp.path)) {
+        if (file.path().extension() == ".cache") { ++count; bytes += file.file_size(); }
+    }
+    REQUIRE(count == 4);
+    REQUIRE(bytes <= policy.max_bytes);
+}

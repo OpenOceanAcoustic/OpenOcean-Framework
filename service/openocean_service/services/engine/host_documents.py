@@ -18,7 +18,7 @@ class HostDocumentsService:
     def _raw_command(self, payload: dict) -> dict:
         command = getattr(self.adapter, "command", None)
         if command is not None:
-            return object_copy(command(object_copy(payload)))
+            return command(payload)
         result = self.adapter.scenario([object_copy(payload)], name=payload.get("command", "command")).result
         return object_copy(result["commands"][0])
 
@@ -31,7 +31,7 @@ class HostDocumentsService:
                 if not required.issubset(set(probe.get("capabilities", []))):
                     raise ValueError("AppHost does not support structured document/path capabilities")
                 self._capabilities_checked = True
-        command = object_copy(payload)
+        command = dict(payload)
         command["required_capabilities"] = ["structured_documents.v1", "field_path_segments.v1"]
         return self._raw_command(command)
 
@@ -120,8 +120,7 @@ class HostDocumentsService:
         graph = document.get("graph")
         if not isinstance(graph, dict):
             raise ValueError("Blueprint document graph must be an object")
-        record.blueprint_document = object_copy(document)
-        record.graph = object_copy(graph)
+        record.blueprint_document = document
         record.graph_revision = int(document.get("revision", 0))
 
 

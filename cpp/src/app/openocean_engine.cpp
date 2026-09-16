@@ -30,11 +30,18 @@ struct OpenOceanEngine::Impl {
           editor(resources.config, gate, sessions, projects, preparation),
           execution(resources.config, gate, sessions, projects, preparation, resources),
           plugins(resources.config, gate, projects, execution),
-          observation(execution) {}
+          observation(execution, resources.config.performance.trace_cache_bytes) {}
 };
 OpenOceanEngine::OpenOceanEngine(EngineConfig config)
     : impl_(std::make_unique<Impl>(std::move(config))) {}
 OpenOceanEngine::~OpenOceanEngine() = default;
+nlohmann::json OpenOceanEngine::performance_policy() const { return impl_->resources.config.performance.to_json(); }
+Result<nlohmann::json> OpenOceanEngine::plugin_catalog(bool refresh) { return impl_->preparation.catalog_description(refresh); }
+nlohmann::json OpenOceanEngine::faults() const { return impl_->execution.read_faults(); }
+Status OpenOceanEngine::retry_run_faults(const std::string& run_id) { return impl_->execution.retry_faults(run_id); }
+Result<nlohmann::json> OpenOceanEngine::plugin_editor_description(std::string_view id, std::string_view version) const {
+    return impl_->preparation.editor_description(id, version);
+}
 Result<SessionSummary> OpenOceanEngine::create_session(std::string session_id,
                                                        blueprint::Graph initial_graph) {
     return impl_->sessions.create_session(std::move(session_id), std::move(initial_graph));
@@ -449,6 +456,7 @@ Result<simulation::SimulationStatus> OpenOceanEngine::simulation_status(
     const std::string& run_id) const {
     return impl_->observation.simulation_status(run_id);
 }
+Status OpenOceanEngine::request_shutdown() { return impl_->execution.request_shutdown(); }
 Result<EngineRunStatus> OpenOceanEngine::run_status(const std::string& run_id) const {
     return impl_->observation.run_status(run_id);
 }
@@ -456,8 +464,9 @@ EngineResourceStatus OpenOceanEngine::resource_status() const {
     return impl_->observation.resource_status();
 }
 Result<EngineEvents> OpenOceanEngine::events_since(const std::string& run_id,
-                                                   std::uint64_t sequence) const {
-    return impl_->observation.events_since(run_id, std::move(sequence));
+                                                   std::uint64_t sequence,
+                                                   std::size_t limit) const {
+    return impl_->observation.events_since(run_id, sequence, limit);
 }
 Result<trace::TraceSummary> OpenOceanEngine::trace_summary(const std::string& run_id) const {
     return impl_->observation.trace_summary(run_id);

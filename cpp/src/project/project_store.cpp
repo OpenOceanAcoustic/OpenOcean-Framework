@@ -286,6 +286,11 @@ Result<ProjectStore> ProjectStore::create(const ProjectCreateOptions& options) {
 }
 
 Result<ProjectStore> ProjectStore::open(const fs::path& root, ProjectOpenMode mode) {
+    return open_for_workspace(root, mode, true);
+}
+
+Result<ProjectStore> ProjectStore::open_for_workspace(const fs::path& root, ProjectOpenMode mode,
+                                                     bool validate_assets) {
     std::error_code ec;
     auto canonical_root = fs::weakly_canonical(root, ec);
     if (ec)
@@ -315,6 +320,7 @@ Result<ProjectStore> ProjectStore::open(const fs::path& root, ProjectOpenMode mo
         if (entry.deleted) continue;
         auto path = resolve_asset_path(impl->root, entry.relative_path);
         if (path.is_error()) return Result<ProjectStore>::Error(path.status());
+        if (!validate_assets) continue; // Workspace validates checkpoint or canonical assets once.
         auto asset = read_asset_file(path.value());
         if (asset.is_error()) return Result<ProjectStore>::Error(asset.status());
         const bool digest_matches =
@@ -332,6 +338,25 @@ Result<BlueprintAsset> ProjectStore::read_asset_file(const fs::path& path) {
     auto text = read_text(path);
     if (text.is_error()) return Result<BlueprintAsset>::Error(text.status());
     return BlueprintAsset::from_json(text.value());
+}
+
+Status ProjectStore::enable_checkpoint_storage() {
+    if (impl_->mode != ProjectOpenMode::kReadWrite)
+        return Status::Error(ErrorCode::kPermissionDenied, "storage upgrade requires project writer lock");
+    if (impl_->manifest.format_version == 2) return Status::Ok();
+    auto path = find_manifest(impl_->root);
+    if (!path.ok()) return path.status();
+    auto backup = path.value(); backup += ".v1.backup";
+    std::error_code ec;
+    if (!fs::exists(backup, ec)) {
+        auto status = atomic_write(backup, impl_->manifest.to_json());
+        if (!status.ok()) return status;
+    }
+    auto upgraded = impl_->manifest;
+    upgraded.format_version = 2;
+    auto status = atomic_write(path.value(), upgraded.to_json());
+    if (status.ok()) impl_->manifest = std::move(upgraded);
+    return status;
 }
 
 ProjectOpenMode ProjectStore::mode() const noexcept { return impl_->mode; }

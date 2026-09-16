@@ -91,7 +91,8 @@ def test_host_failure_is_persisted_without_replay(submission_service, kind):
     service = submission_service
     if kind == "resume":
         _prepare_resume(service)
-    failure = AppHostError("response lost")
+    failure = AppHostError("request rejected", status={"code": "InvalidArgument",
+        "field_path": "graph", "message": "request rejected"})
 
     def host(command):
         if command["command"] == "run_status":
@@ -104,8 +105,9 @@ def test_host_failure_is_persisted_without_replay(submission_service, kind):
     assert raised.value is failure
 
     failed = _assert_failed_submission(service, kind)
-    assert failed.status["reconciliation_required"] is True
-    assert failed.status["message"] == "response lost"
+    assert not failed.needs_reconciliation
+    assert not failed.status.get("reconciliation_required", False)
+    assert failed.status["message"] == "request rejected"
     commands = [call.args[0]["command"]
                 for call in service.host_documents._host_command.call_args_list]
     expected = {"start": "start_run", "debug": "start_debug_run", "resume": "resume_run"}[kind]
@@ -166,7 +168,7 @@ def test_failure_persistence_error_keeps_original_diagnostic(submission_service,
     service = submission_service
     failure = AppHostError("submission failed")
     service.host_documents._host_command.side_effect = failure
-    monkeypatch.setattr(service.store, "save_run", Mock(side_effect=OSError("disk full")))
+    monkeypatch.setattr(service.store, "save_run", Mock(side_effect=[None, OSError("disk full")]))
 
     with pytest.raises(AppHostError) as raised:
         _invoke(service, "start")
@@ -210,3 +212,69 @@ def test_post_acceptance_persistence_error_is_not_submission_failure(
     assert run.lifecycle == "running"
     assert run.status is None
     assert not service.transactions._locks
+
+
+def test_observation_does_not_block_cancel_or_publish_out_of_order(submission_service):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    service = submission_service
+    service.store.create_run("active", "session")
+    entered, release, cancelled = Event(), Event(), Event()
+
+    def host(command):
+        if command["command"] == "request_cancel":
+            cancelled.set()
+            return {}
+        entered.set()
+        assert release.wait(2), "test observer was not released"
+        return {"result": {"lifecycle": "cancelled"}}
+
+    service.host_documents._host_command.side_effect = host
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        poll = pool.submit(service.get_run, "active")
+        try:
+            assert entered.wait(1)
+            cancel = pool.submit(service.request_cancel, "active")
+            assert cancelled.wait(1), "slow status query held the session lane"
+            assert cancel.result(timeout=1).lifecycle == "running"
+            assert service.get_run("active").lifecycle == "running"
+        finally:
+            release.set()
+        assert poll.result(timeout=1).lifecycle == "cancelled"
+    assert not service._observations
+    assert not service.transactions._locks
+    assert sum(call.args[0]["command"] == "run_status"
+               for call in service.host_documents._host_command.call_args_list) == 1
+
+
+def test_submission_timeout_reserves_binding_for_reconciliation(submission_service):
+    service = submission_service
+    service.host_documents._host_command.side_effect = AppHostError(
+        "response timed out", status={"code": "DeadlineExceeded",
+        "field_path": "app_host.response", "request_id": "request-1"})
+    with pytest.raises(AppHostError):
+        _invoke(service, "start")
+    assert service.store.get_run("new").lifecycle == "reconciling"
+    assert service.store.get_run("new").status["request_id"] == "request-1"
+    assert service.store.get_session("session").active_run_id == "new"
+    with pytest.raises(ValueError, match="active run"):
+        service.start_run("session", "duplicate", "workflow", False)
+    service.host_documents._host_command.assert_called_once()
+
+
+def test_status_timeout_is_not_run_failure(submission_service):
+    service = submission_service
+    service.store.create_run("active", "session")
+    service.host_documents._host_command.side_effect = AppHostError(
+        "response timed out", status={"code": "DeadlineExceeded", "field_path": "app_host.response"})
+    assert service.get_run("active").lifecycle == "running"
+    assert service.store.get_run("active").status is None
+
+
+def test_submission_identity_must_persist_before_sending(submission_service, monkeypatch):
+    service = submission_service
+    monkeypatch.setattr(service.store, "save_run", Mock(side_effect=OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        _invoke(service, "start")
+    service.host_documents._host_command.assert_not_called()

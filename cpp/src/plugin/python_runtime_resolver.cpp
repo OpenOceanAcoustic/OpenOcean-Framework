@@ -117,7 +117,7 @@ Result<ResolvedPythonRuntime> resolve_python_worker_runtime(const RuntimeResolve
     auto entry =
         find_installed_plugin(options.plugin_store_root, options.plugin_id, options.plugin_version);
     if (!entry.ok()) return Result<ResolvedPythonRuntime>::Error(entry.status());
-    auto package = inspect_apkg_package(entry.value().install_root);
+    auto package = inspect_for_preparation(entry.value(), options.inspection);
     if (!package.ok()) return Result<ResolvedPythonRuntime>::Error(package.status());
     if (package.value().package_digest != entry.value().package_digest)
         return Result<ResolvedPythonRuntime>::Error(python_resolver_error(

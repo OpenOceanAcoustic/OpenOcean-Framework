@@ -1,0 +1,197 @@
+{
+  "format": "openocean.backend-performance-remediation.v2",
+  "state": "TargetedRemediationImplemented",
+  "complete": false,
+  "tests_executed": true,
+  "completion_scope": "P01-P10 from the 2026-09-16 source audit are implemented and focused-tested. The older F01-F16 program remains broader and is not production-closed.",
+  "targeted_findings": [
+    {
+      "id": "P01",
+      "scope": "volatile control receipts",
+      "status": "implemented_focused_verified",
+      "implementation": "Idempotent pause/cancel control delivery no longer waits for the ordinary durable receipt path; request identity, host generation and unknown-outcome reconciliation remain explicit. Host shutdown remains a durable mutation rather than a read-only command.",
+      "evidence": ["cpp/tools/openocean_app_host/command_receipts.cpp", "cpp/tools/openocean_app_host/run_interactive.cpp", "cpp/tests/unit/app/test_openocean_app_host.cpp"]
+    },
+    {
+      "id": "P02",
+      "scope": "immutable trace hot reads",
+      "status": "implemented_focused_verified",
+      "implementation": "Published trace data is decoded and verified once per immutable filesystem object identity (device/volume plus inode/file-id), size, modification time and expected digest; bounded cached entries serve hot pages with binary sequence lookup.",
+      "evidence": ["cpp/src/trace/trace_archive.cpp", "cpp/tests/unit/trace/test_trace_query.cpp"]
+    },
+    {
+      "id": "P03",
+      "scope": "bounded archived event pages",
+      "status": "implemented_focused_verified",
+      "implementation": "Public Engine, AppHost, Service and Studio event queries use bounded pages with limit, next_sequence and exhausted, while archive segment metadata selects the relevant sequence range.",
+      "evidence": ["cpp/src/app/engine/run_history.cpp", "cpp/src/app/engine/run_observation.cpp", "service/openocean_service/services/engine/observation.py", "studio/src/studio/scratch/useRunObservation.tsx"]
+    },
+    {
+      "id": "P04",
+      "scope": "shared immutable callables and light frames",
+      "status": "implemented_focused_verified",
+      "implementation": "PreparedLanguageProgram owns immutable callable runtime plans, node indexes, per-target incoming-edge indexes and pre-encoded fixed payloads; invocation frames project instance addresses without copying and rewriting the complete execution plan or scanning all edges per activation.",
+      "evidence": ["cpp/src/runtime/blueprint_language_runtime.cpp", "cpp/src/runtime/hybrid_token_executor.cpp", "cpp/tests/unit/runtime/test_blueprint_language_runtime.cpp"]
+    },
+    {
+      "id": "P05",
+      "scope": "dependency-closure compile catalogs",
+      "status": "implemented_focused_verified",
+      "implementation": "Preparation resolves the exact package dependency closure and reuses shared immutable compile catalogs keyed by closure identity, isolating unrelated package conflicts.",
+      "evidence": ["cpp/src/plugin/package_catalog.cpp", "cpp/src/app/engine/prepare_catalog.cpp", "cpp/tests/unit/plugin/test_sdk_package_boundary.cpp"]
+    },
+    {
+      "id": "P06",
+      "scope": "segmented project checkpoints",
+      "status": "implemented_focused_verified",
+      "implementation": "Checkpoint v3 is a small content-addressed anchor to immutable chained history segments; each checkpoint writes only the new transaction tail, and v2 remains readable and migrates on save.",
+      "evidence": ["cpp/src/project/project_workspace.cpp", "cpp/tests/unit/project/test_project_recovery.cpp"]
+    },
+    {
+      "id": "P07",
+      "scope": "run metadata listing",
+      "status": "implemented_focused_verified",
+      "implementation": "Service compatibility listing, cursor listing and reconciliation select explicit bounded metadata pages from the rebuildable history index instead of decoding every RunRecord JSON before filtering.",
+      "evidence": ["service/openocean_service/state/history_index.py", "service/openocean_service/state/memory_store.py", "service/tests/test_backend_performance_contracts.py"]
+    },
+    {
+      "id": "P08",
+      "scope": "lifecycle paging index",
+      "status": "implemented_focused_verified",
+      "implementation": "The rebuildable SQLite history index includes the lifecycle/id access path used by filtered ordered pages.",
+      "evidence": ["service/openocean_service/state/history_index.py", "service/tests/test_backend_performance_contracts.py"]
+    },
+    {
+      "id": "P09",
+      "scope": "Studio template indexing",
+      "status": "implemented_focused_verified",
+      "implementation": "A graph conversion builds one stable plugin-template index and reuses each resolved template, reducing the counted lookup work from repeated linear scans to index construction plus node lookups.",
+      "evidence": ["studio/src/blueprint/toReactFlow.ts", "studio/src/blueprint/toReactFlow.test.ts"]
+    },
+    {
+      "id": "P10",
+      "scope": "bounded asynchronous event journal",
+      "status": "implemented_focused_verified",
+      "implementation": "Each run owns a bounded ordered event writer; execution threads enqueue with observable backpressure, and terminal publication waits for accepted events to flush or preserves failure ownership.",
+      "evidence": ["cpp/src/app/engine/run_history.cpp", "cpp/src/app/engine/execution.cpp", "cpp/tests/unit/app/test_openocean_engine.cpp"]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F01",
+      "scope": "插件目录与闭包",
+      "implemented": "Plugin Package 目录快照；精确包身份的单次准备检查会话；模板缓存；目录冷构建与快照发布锁分离；按精确依赖闭包缓存共享不可变编译目录",
+      "remaining": "更大包库下的冷启动、缓存淘汰和锁竞争尚未做压力测量",
+      "closed": false
+    },
+    {
+      "id": "F02",
+      "scope": "控制通道",
+      "implemented": "单接收器按 id 分发；独立有界控制/普通队列；会话顺序、排队 deadline、故障 generation 隔离；状态观察不持会话锁等待 RPC；每运行非阻塞观察互斥；未知提交结果绑定 request_id 并保持 reconciling",
+      "remaining": "传输/编码计时、持久化修改请求对账 API、stdout 背压及控制延迟指标仍未完成",
+      "closed": false
+    },
+    {
+      "id": "F03",
+      "scope": "上传",
+      "implemented": "64 KiB 分块；数量/单文件/总量限制；AnyIO 后台安装与取消屏蔽清理；multipart 库解析回调在暂存前限制字节和头部；清理失败保留归属，不覆盖原异常或成功回执",
+      "remaining": "并发上传的聚合磁盘预算、真实断连和清理重试登记仍待完成",
+      "closed": false
+    },
+    {
+      "id": "F04",
+      "scope": "缓存读取",
+      "implemented": "分配前长度/头部验证；64 KiB 分块校验；读路径不持索引锁",
+      "remaining": "巨大稀疏文件、并发写入及容量小范围回归通过；跨平台与压力验证未执行",
+      "closed": false
+    },
+    {
+      "id": "F05",
+      "scope": "运行历史",
+      "implemented": "终态/事件/调试信息持久化；线程回收后释放活动记录；落盘失败保留准入及资源；Service 元数据分页及 lifecycle/id 索引；原生事件段序号范围和有界页；有界异步事件 writer；首次历史/事件/调试写入创建目录；debug_id 防跨运行及重启复用",
+      "remaining": "发布失败重试对账、显式历史删除接线、长期事件段压力和全部资源回收仍待完成",
+      "closed": false
+    },
+    {
+      "id": "F06",
+      "scope": "项目存储",
+      "implemented": "资产写时复制；before/after 按需读取；v3 小锚点和内容寻址不可变历史段；每次 checkpoint 仅写新增事务尾；v2 兼容读并在下次保存迁移；损坏最新锚点回退并重放尾日志；工作区按恢复入口打开避免先读取损坏工作文件",
+      "remaining": "迁移过程崩溃注入、非常长历史的打开/保存压力、回退诊断和扫描 deadline 仍待完成",
+      "closed": false
+    },
+    {
+      "id": "F07",
+      "scope": "缓存容量",
+      "implemented": "Engine 共享协调器；运行自定义目录也使用有界协调器；内存索引、增量容量和批量淘汰；有界临时写入预留、锁外写文件及批量淘汰，短索引登记",
+      "remaining": "持久化分片索引尚未实现；发布仍用独立互斥串行；并发上限待统一到策略配置",
+      "closed": false
+    },
+    {
+      "id": "F08",
+      "scope": "状态持久化",
+      "implemented": "轮询仅变化时写入；按记录锁；无关记录文件编码/fsync 不持全局登记锁；同一运行观察单飞；POSIX 原子替换后同步父目录",
+      "remaining": "跨操作 CAS/写序号、索引故障重建与 Windows 持久性仍需验证",
+      "closed": false
+    },
+    {
+      "id": "F09",
+      "scope": "文档所有权",
+      "implemented": "SessionRecord 单一 BlueprintDocument；兼容 graph 投影；v3 存储不重复 graph；边界快照所有权",
+      "remaining": "全链条复制计数及会话并发回归待完成",
+      "closed": false
+    },
+    {
+      "id": "F10",
+      "scope": "轻量编辑元数据",
+      "implemented": "editor 接口复用不可变描述；Studio 以精确目录身份缓存并等待目录就绪；图转换为精确插件模板建立索引并复用解析结果",
+      "remaining": "真实浏览器大图帧时间、目录替换和过期响应组合仍未执行",
+      "closed": false
+    },
+    {
+      "id": "F11",
+      "scope": "Trace 查询",
+      "implemented": "发布 Trace 按不可变文件身份和期望摘要完成一次读取/验证；有界已解码热缓存；热页查询按序号二分定位",
+      "remaining": "超缓存容量抖动、冷读磁盘偏移索引和压力下 RSS/延迟仍未验证；不宣称生产性能达标",
+      "closed": false
+    },
+    {
+      "id": "F12",
+      "scope": "payload/Marine",
+      "implemented": "不可变共享缓冲区及父子预算；直连共享；Marine 精确 float64 文件 Artifact 输出；预览与完整结果分离；取消在输出批提交时再次检查；失败/取消清理兼容节点输出；父子激活共享控制对象",
+      "remaining": "通用 Python 文件 Artifact 在外层帧提交前 release 的所有权缺口仍在；最后消费者释放及嵌入 Artifact 缓存身份待完成；Marine 增量暂停",
+      "closed": false
+    },
+    {
+      "id": "F13",
+      "scope": "Artifact 锁",
+      "implemented": "租约捕获/摘要/复核分离；按 allocation 串行；释放和关闭在登记锁外清理；租约/预算/字节验证及清理幂等四项聚焦回归通过；ResourceManager 目录清理移出登记锁",
+      "remaining": "完整并发修改与取消组合、跨平台行为和压力验证仍未完成",
+      "closed": false
+    },
+    {
+      "id": "F14",
+      "scope": "编译复杂度",
+      "implemented": "节点/端口索引；bitset 与工作列表；节点/边/分析预算、共享 deadline 和取消；端口计入分析预算；项目调用依赖闭包累计预算，复用定义只计一次",
+      "remaining": "跨外部复合包的聚合预算、所有长循环取消检查及完整顺序等价验证待完成",
+      "closed": false
+    },
+    {
+      "id": "F15",
+      "scope": "任务调度",
+      "implemented": "CPU/I/O 独立队列；产品默认 8 I/O worker；DAG 失败传播用迭代工作列表；任务异常路径归还活动计数并等待回调退出；缓存异常降为带诊断未命中；小范围长链与 CPU/I/O 回归通过",
+      "remaining": "混合负载公平性、规模吞吐和所有取消/清理组合未验证",
+      "closed": false
+    },
+    {
+      "id": "F16",
+      "scope": "嵌套调用帧",
+      "implemented": "查询单个输出不再复制整个 checkpoint；PreparedLanguageProgram 共享不可变 callable 计划、节点索引和预编码固定载荷；调用帧只投影实例地址及局部状态",
+      "remaining": "超深调用、并发复用、长时暂停恢复和内存峰值尚未做压力认证",
+      "closed": false
+    }
+  ],
+  "validation_scope": "Focused generic infrastructure regressions, affected builds, schema locks and static gates only; no full suites, browser product E2E, stress, soak, sanitizer, coverage, cross-platform certification or model execution.",
+  "marine_work": "Paused by user; this continuation does not modify Domain-Marine.",
+  "review_date": "2026-09-16",
+  "production_certified": false
+}

@@ -75,37 +75,6 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
     return read;
 }
 
-[[nodiscard]] Result<Json> read_registry_json(const fs::path& store_root) {
-    auto text =
-        read_file_limited(store_root / "registry.json", kMaxResolverJsonBytes, "registry.json");
-    if (text.is_error()) return Result<Json>::Error(text.status());
-
-    auto decoded_registry = io::parse_json(text.value(), {.max_bytes = kMaxResolverJsonBytes});
-    if (!decoded_registry.ok()) return Result<Json>::Error(decoded_registry.status());
-    Json registry = std::move(decoded_registry).value();
-    if (!registry.is_object() ||
-        registry.value("format", std::string{}) != "openocean.plugin_store.v1" ||
-        !registry.contains("packages") || !registry["packages"].is_array()) {
-        return Result<Json>::Error(resolver_status(
-            ErrorCode::kJsonSyntax, "plugin store registry is invalid", "registry.json",
-            "Install an .apkg with openocean_plugin_installer before resolving."));
-    }
-    return Result<Json>::Ok(registry);
-}
-
-[[nodiscard]] PluginStoreEntry entry_from_json(const fs::path& store_root, const Json& entry) {
-    PluginStoreEntry out;
-    out.plugin_id = entry.value("plugin_id", std::string{});
-    out.plugin_version = entry.value("plugin_version", std::string{});
-    out.abi_version = entry.value("abi_version", std::string{});
-    out.package_digest = entry.value("package_digest", std::string{});
-    out.install_root = io::path_from_utf8(entry.value("install_root", std::string{}));
-    if (out.install_root.is_relative()) out.install_root = store_root / out.install_root;
-    out.generation = entry.value("generation", std::uint64_t{1});
-    if (out.generation == 0) out.generation = 1;
-    return out;
-}
-
 [[nodiscard]] bool path_inside_root(const fs::path& candidate, const fs::path& root) {
     std::error_code ec;
     const auto abs_candidate = fs::weakly_canonical(candidate, ec).lexically_normal();
@@ -422,20 +391,6 @@ struct PackageRuntimeFacts {
 
 }  // namespace
 
-Result<std::vector<PluginStoreEntry>> list_installed_plugins(const fs::path& plugin_store_root) {
-    auto registry = read_registry_json(plugin_store_root);
-    if (registry.is_error()) {
-        return Result<std::vector<PluginStoreEntry>>::Error(registry.status());
-    }
-
-    std::vector<PluginStoreEntry> entries;
-    for (const auto& entry : registry.value()["packages"]) {
-        if (!entry.is_object()) continue;
-        entries.push_back(entry_from_json(plugin_store_root, entry));
-    }
-    return Result<std::vector<PluginStoreEntry>>::Ok(std::move(entries));
-}
-
 Result<PluginStoreEntry> find_installed_plugin(const fs::path& plugin_store_root,
                                                const std::string& plugin_id,
                                                const std::string& plugin_version) {
@@ -461,7 +416,7 @@ Result<ResolvedPluginRuntime> resolve_process_worker_runtime(const RuntimeResolv
         find_installed_plugin(options.plugin_store_root, options.plugin_id, options.plugin_version);
     if (entry.is_error()) return Result<ResolvedPluginRuntime>::Error(entry.status());
 
-    auto package = inspect_apkg_package(entry.value().install_root);
+    auto package = inspect_for_preparation(entry.value(), options.inspection);
     if (package.is_error()) return Result<ResolvedPluginRuntime>::Error(package.status());
 
     if (package.value().manifest.plugin_id != entry.value().plugin_id ||
@@ -492,7 +447,7 @@ Result<PackageExecutionKind> resolve_package_execution_kind(const RuntimeResolve
     auto entry =
         find_installed_plugin(options.plugin_store_root, options.plugin_id, options.plugin_version);
     if (entry.is_error()) return Result<PackageExecutionKind>::Error(entry.status());
-    auto package = inspect_apkg_package(entry.value().install_root);
+    auto package = inspect_for_preparation(entry.value(), options.inspection);
     if (package.is_error()) return Result<PackageExecutionKind>::Error(package.status());
     auto spec = package_spec_from_package(package.value());
     if (spec.is_error()) return Result<PackageExecutionKind>::Error(spec.status());
@@ -505,7 +460,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
     if (entry.is_error()) {
         return Result<ResolvedCompositePackage>::Error(entry.status());
     }
-    auto package = inspect_apkg_package(entry.value().install_root);
+    auto package = inspect_for_preparation(entry.value(), options.inspection);
     if (package.is_error()) {
         return Result<ResolvedCompositePackage>::Error(package.status());
     }
@@ -621,7 +576,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         if (dependency_entry.is_error()) {
             return Result<ResolvedCompositePackage>::Error(dependency_entry.status());
         }
-        auto dependency_package = inspect_apkg_package(dependency_entry.value().install_root);
+        auto dependency_package = inspect_for_preparation(dependency_entry.value(), options.inspection);
         if (dependency_package.is_error()) {
             return Result<ResolvedCompositePackage>::Error(dependency_package.status());
         }
@@ -641,6 +596,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
     }
 
     ResolvedCompositePackage resolved;
+    resolved.inspection = options.inspection;
     resolved.plugin_store_root = options.plugin_store_root;
     resolved.entry = std::move(entry).value();
     resolved.package = std::move(package).value();
@@ -651,18 +607,81 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
     return Result<ResolvedCompositePackage>::Ok(std::move(resolved));
 }
 
-[[nodiscard]] Result<compiler::LanguageProgram> compile_composite_program_impl(
-    const ResolvedCompositePackage& resolved, const types::TypeRegistry& type_registry,
-    const compiler::CompileOptions& options, std::set<contracts::PackageVersionKey> ancestry,
-    std::size_t dependency_depth) {
+struct CompositeCompilationSession::Impl {
+    using ProgramResult = Result<std::shared_ptr<const compiler::LanguageProgram>>;
+    using Key = std::tuple<std::string, std::string, std::string>;
+    struct Completed {
+        std::shared_ptr<const compiler::LanguageProgram> program;
+        std::size_t height;
+    };
+    types::TypeRegistry type_registry;
+    compiler::CompileOptions options;
+    std::set<contracts::PackageVersionKey> ancestry;
+    std::map<Key, Completed> completed;
+    std::size_t nodes = 0, edges = 0, analysis_bytes = 0;
+    Status failure = Status::Ok();
+    Impl(const types::TypeRegistry& registry, const compiler::CompileOptions& requested)
+        : type_registry(registry), options(requested) {
+        if (!options.analysis_deadline)
+            options.analysis_deadline = std::chrono::steady_clock::now() +
+                std::chrono::milliseconds(std::min<std::uint64_t>(options.timeout_ms, 86400000));
+    }
+    Status check() const {
+        if (!failure.ok()) return failure;
+        if (options.cancellation.is_cancelled())
+            return Status::Error(ErrorCode::kCancelled, "Composite preparation cancelled");
+        if (std::chrono::steady_clock::now() >= *options.analysis_deadline)
+            return Status::Error(ErrorCode::kTimeout, "Composite preparation exceeded its shared deadline");
+        return Status::Ok();
+    }
+    Status charge(const ResolvedCompositePackage& resolved) {
+        const auto add = [](std::size_t& used, std::size_t amount, std::size_t limit) {
+            if (used > limit || amount > limit - used) return false;
+            used += amount;
+            return true;
+        };
+        for (const auto& asset : resolved.assets) {
+            const auto& graph = asset.document.graph;
+            if (!add(nodes, graph.nodes.size(), options.max_nodes) ||
+                !add(edges, graph.edges.size(), options.max_edges))
+                return Status::Error(ErrorCode::kResourceExhausted, "Composite closure exceeds aggregate node/edge budget");
+            // Charge retained indexes plus the dense analysis upper bound. This
+            // ledger is cumulative across exact definitions, never per call site.
+            const auto words = graph.nodes.size() / 64 + 1;
+            for (const auto& node : graph.nodes) {
+                if (words > options.max_analysis_bytes / 16 ||
+                    !add(analysis_bytes, words * 16, options.max_analysis_bytes) ||
+                    !add(analysis_bytes, 512, options.max_analysis_bytes) ||
+                    !add(analysis_bytes, node.id.size(), options.max_analysis_bytes))
+                    return Status::Error(ErrorCode::kResourceExhausted, "Composite closure exceeds aggregate analysis budget");
+                for (const auto* pins : {&node.inputs, &node.outputs})
+                    for (const auto& pin : *pins)
+                        if (!add(analysis_bytes, 512, options.max_analysis_bytes) ||
+                            !add(analysis_bytes, pin.id.size(), options.max_analysis_bytes))
+                            return Status::Error(ErrorCode::kResourceExhausted, "Composite pin indexes exceed analysis budget");
+            }
+            for (const auto& edge : graph.edges)
+                if (!add(analysis_bytes, 512, options.max_analysis_bytes) ||
+                    !add(analysis_bytes, edge.id.size(), options.max_analysis_bytes))
+                    return Status::Error(ErrorCode::kResourceExhausted, "Composite edge indexes exceed analysis budget");
+        }
+        return check();
+    }
+    ProgramResult compile(const ResolvedCompositePackage& resolved, std::size_t depth);
+};
+
+Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSession::Impl::compile(
+    const ResolvedCompositePackage& resolved, std::size_t dependency_depth) {
+    const auto checked = check();
+    if (!checked.ok()) return ProgramResult::Error(checked);
     if (resolved.package_spec.execution.kind != PackageExecutionKind::kBlueprintProgram ||
         !resolved.package_spec.execution.composite.has_value()) {
-        return Result<compiler::LanguageProgram>::Error(resolver_status(
+        return ProgramResult::Error(resolver_status(
             ErrorCode::kInvalidArgument, "resolved package is not a composite blueprint program",
             "execution.kind", "Resolve a PackageSpec v2 blueprint_program package."));
     }
     if (dependency_depth >= 16U) {
-        return Result<compiler::LanguageProgram>::Error(resolver_status(
+        return ProgramResult::Error(resolver_status(
             ErrorCode::kResourceExhausted, "composite package dependency depth exceeds 16",
             "execution.composite.dependencies",
             "Flatten or split the recursive composite dependency graph."));
@@ -671,14 +690,32 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         contracts::PackageId(resolved.entry.plugin_id),
         contracts::PluginVersion(resolved.entry.plugin_version)};
     if (!ancestry.insert(package_key).second) {
-        return Result<compiler::LanguageProgram>::Error(resolver_status(
+        return ProgramResult::Error(resolver_status(
             ErrorCode::kSchemaViolation,
             "composite package dependency cycle reaches " + package_key.diagnostic(),
             "execution.composite.dependencies", "Remove recursive composite package references."));
     }
 
+    struct AncestorGuard {
+        std::set<contracts::PackageVersionKey>& ancestry;
+        contracts::PackageVersionKey key;
+        ~AncestorGuard() { ancestry.erase(key); }
+    } ancestor_guard{ancestry, package_key};
+    const Key key{resolved.entry.plugin_id, resolved.entry.plugin_version, resolved.entry.package_digest};
+    if (resolved.package.package_digest != resolved.entry.package_digest)
+        return ProgramResult::Error(ErrorCode::kPluginVersionMismatch, "Resolved package digest changed before compilation");
+    if (const auto found = completed.find(key); found != completed.end()) {
+        if (dependency_depth + found->second.height > 16)
+            return ProgramResult::Error(ErrorCode::kResourceExhausted, "Reused composite closure exceeds depth 16");
+        return ProgramResult::Ok(found->second.program);
+    }
+    if (completed.size() + ancestry.size() > 256)
+        return ProgramResult::Error(ErrorCode::kResourceExhausted, "Composite closure exceeds 256 definitions");
+    const auto charged = charge(resolved);
+    if (!charged.ok()) return ProgramResult::Error(charged);
+    std::size_t height = 1;
     struct NestedComposite {
-        compiler::LanguageProgram program;
+        std::shared_ptr<const compiler::LanguageProgram> program;
         compiler::CompositeCallSite call_site;
     };
     std::vector<NestedComposite> nested_composites;
@@ -689,8 +726,10 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         authored_asset_digests.emplace(asset.asset_id.value(), asset.document.content_digest);
     }
     for (auto& asset : working_assets) {
+        if (const auto status = check(); !status.ok()) return ProgramResult::Error(status);
         bool derived_for_compilation = false;
         for (auto& node : asset.document.graph.nodes) {
+            if (const auto status = check(); !status.ok()) return ProgramResult::Error(status);
             if (node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
                 node.plugin_id == "openocean.flow" || node.plugin_id == "openocean.language") {
                 continue;
@@ -703,31 +742,35 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
                              });
             if (dependency == resolved.dependencies.end()) continue;
 
-            auto dependency_package = inspect_apkg_package(dependency->install_root);
+            auto dependency_package = inspect_for_preparation(*dependency, resolved.inspection);
             if (dependency_package.is_error()) {
-                return Result<compiler::LanguageProgram>::Error(dependency_package.status());
+                return ProgramResult::Error(dependency_package.status());
             }
             auto dependency_spec = package_spec_from_package(dependency_package.value());
             if (dependency_spec.is_error()) {
-                return Result<compiler::LanguageProgram>::Error(dependency_spec.status());
+                return ProgramResult::Error(dependency_spec.status());
             }
             if (dependency_spec.value().execution.kind != PackageExecutionKind::kBlueprintProgram) {
                 continue;
             }
 
             RuntimeResolveOptions nested_options;
+            nested_options.inspection = resolved.inspection;
             nested_options.plugin_store_root = resolved.plugin_store_root;
             nested_options.plugin_id = dependency->plugin_id;
             nested_options.plugin_version = dependency->plugin_version;
             auto nested_package = resolve_composite_package(nested_options);
             if (nested_package.is_error()) {
-                return Result<compiler::LanguageProgram>::Error(nested_package.status());
+                return ProgramResult::Error(nested_package.status());
             }
-            auto nested_program = compile_composite_program_impl(
-                nested_package.value(), type_registry, options, ancestry, dependency_depth + 1U);
+            auto nested_program = compile(nested_package.value(), dependency_depth + 1U);
             if (nested_program.is_error()) {
-                return Result<compiler::LanguageProgram>::Error(nested_program.status());
+                return ProgramResult::Error(nested_program.status());
             }
+
+            const auto& nested_entry = nested_package.value().entry;
+            height = std::max(height, 1 + completed.at(Key{nested_entry.plugin_id,
+                nested_entry.plugin_version, nested_entry.package_digest}).height);
 
             node.language.kind = blueprint::LanguageNodeKind::kCall;
             node.language.target_asset_id = nested_package.value().root_asset.asset_id.value();
@@ -749,7 +792,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
             auto lock_digest =
                 identity::fingerprint_value("openocean.compiled_dependency_lock.v3", locked_values);
             if (!lock_digest.ok())
-                return Result<compiler::LanguageProgram>::Error(lock_digest.status());
+                return ProgramResult::Error(lock_digest.status());
             nested_composites.push_back(NestedComposite{
                 .program = std::move(nested_program).value(),
                 .call_site =
@@ -769,7 +812,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         if (derived_for_compilation) {
             const auto refreshed = asset.document.refresh_content_digest();
             if (!refreshed.ok()) {
-                return Result<compiler::LanguageProgram>::Error(refreshed);
+                return ProgramResult::Error(refreshed);
             }
         }
     }
@@ -778,7 +821,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         working_assets.begin(), working_assets.end(),
         [&](const auto& asset) { return asset.asset_id == resolved.root_asset.asset_id; });
     if (working_root == working_assets.end()) {
-        return Result<compiler::LanguageProgram>::Error(resolver_status(
+        return ProgramResult::Error(resolver_status(
             ErrorCode::kCacheCorrupt, "composite working asset closure lost its root asset",
             "execution.composite.root_asset_id",
             "Reject the package and rebuild its asset closure."));
@@ -803,7 +846,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         }
         auto inserted = registry.insert(std::move(registry_entry));
         if (!inserted.ok()) {
-            return Result<compiler::LanguageProgram>::Error(std::move(inserted));
+            return ProgramResult::Error(std::move(inserted));
         }
         packaged_assets.emplace(asset.asset_id, asset);
     }
@@ -822,9 +865,9 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
     };
     append_payload_schemas(resolved.package_spec);
     for (const auto& dependency : resolved.dependencies) {
-        auto dependency_package = inspect_apkg_package(dependency.install_root);
+        auto dependency_package = inspect_for_preparation(dependency, resolved.inspection);
         if (dependency_package.is_error()) {
-            return Result<compiler::LanguageProgram>::Error(dependency_package.status());
+            return ProgramResult::Error(dependency_package.status());
         }
         auto dependency_spec = package_spec_from_package(dependency_package.value());
         if (dependency_spec.ok()) append_payload_schemas(dependency_spec.value());
@@ -851,7 +894,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         const auto message = compiled.diagnostics.empty()
                                  ? std::string("composite Blueprint compilation failed")
                                  : compiled.diagnostics.front().message;
-        return Result<compiler::LanguageProgram>::Error(
+        return ProgramResult::Error(
             resolver_status(ErrorCode::kSchemaViolation, message, "blueprint_program",
                             "Fix the composite Blueprint before packaging it."));
     }
@@ -871,7 +914,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
     callable.max_call_depth = composite.max_call_depth;
     for (const auto& binding : composite.public_bindings) {
         if (binding.internal_asset_id != callable.asset_id) {
-            return Result<compiler::LanguageProgram>::Error(
+            return ProgramResult::Error(
                 resolver_status(ErrorCode::kMissingDependency,
                                 "public binding targets an asset not packaged with the composite",
                                 binding.public_pin_id,
@@ -882,7 +925,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
                                            return item.node_id == binding.internal_node_id;
                                        });
         if (node == callable.nodes.end()) {
-            return Result<compiler::LanguageProgram>::Error(resolver_status(
+            return ProgramResult::Error(resolver_status(
                 ErrorCode::kFieldMissing, "public binding targets a missing internal node",
                 binding.public_pin_id,
                 "Re-export public bindings from the current Blueprint graph."));
@@ -904,7 +947,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         if (pin == pins.end() || pin->kind != expected_kind ||
             (expected_kind == blueprint::PinKind::kData &&
              (pin->schema_id != binding.schema_id || pin->type_id != binding.type_id))) {
-            return Result<compiler::LanguageProgram>::Error(resolver_status(
+            return ProgramResult::Error(resolver_status(
                 ErrorCode::kTypeMismatch, "public binding does not match the internal pin contract",
                 binding.public_pin_id, "Regenerate public ports from the compiled internal pin."));
         }
@@ -937,7 +980,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
     }
     program.callables.push_back(std::move(callable));
     for (auto& nested : nested_composites) {
-        for (auto& nested_callable : nested.program.callables) {
+        for (auto& nested_callable : nested.program->callables) {
             const auto duplicate = std::find_if(
                 program.callables.begin(), program.callables.end(), [&](const auto& existing) {
                     return existing.asset_id == nested_callable.asset_id;
@@ -945,7 +988,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
             if (duplicate != program.callables.end()) {
                 if (duplicate->asset_digest != nested_callable.asset_digest ||
                     duplicate->public_bindings != nested_callable.public_bindings) {
-                    return Result<compiler::LanguageProgram>::Error(resolver_status(
+                    return ProgramResult::Error(resolver_status(
                         ErrorCode::kPluginVersionMismatch,
                         "recursive composite AssetId resolves to conflicting facts",
                         nested_callable.asset_id,
@@ -956,14 +999,14 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
             }
         }
         program.call_sites.insert(program.call_sites.end(),
-                                  std::make_move_iterator(nested.program.call_sites.begin()),
-                                  std::make_move_iterator(nested.program.call_sites.end()));
+                                  std::make_move_iterator(nested.program->call_sites.begin()),
+                                  std::make_move_iterator(nested.program->call_sites.end()));
         program.composite_call_sites.insert(
             program.composite_call_sites.end(),
-            std::make_move_iterator(nested.program.composite_call_sites.begin()),
-            std::make_move_iterator(nested.program.composite_call_sites.end()));
+            std::make_move_iterator(nested.program->composite_call_sites.begin()),
+            std::make_move_iterator(nested.program->composite_call_sites.end()));
         program.composite_call_sites.push_back(std::move(nested.call_site));
-        for (auto& binding : nested.program.interface_bindings) {
+        for (auto& binding : nested.program->interface_bindings) {
             if (std::find(program.interface_bindings.begin(), program.interface_bindings.end(),
                           binding) == program.interface_bindings.end()) {
                 program.interface_bindings.push_back(std::move(binding));
@@ -976,15 +1019,31 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
               [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
     auto program_digest = identity::fingerprint_language_program(program);
     if (!program_digest.ok())
-        return Result<compiler::LanguageProgram>::Error(program_digest.status());
+        return ProgramResult::Error(program_digest.status());
     program.digest = program_digest.value().to_hex();
-    return Result<compiler::LanguageProgram>::Ok(std::move(program));
+    if (const auto status = check(); !status.ok()) return ProgramResult::Error(status);
+    auto immutable = std::make_shared<const compiler::LanguageProgram>(std::move(program));
+    completed.emplace(key, Completed{immutable, height});
+    return ProgramResult::Ok(std::move(immutable));
 }
 
+CompositeCompilationSession::CompositeCompilationSession(
+    const types::TypeRegistry& registry, const compiler::CompileOptions& options)
+    : impl_(std::make_unique<Impl>(registry, options)) {}
+CompositeCompilationSession::~CompositeCompilationSession() = default;
+Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSession::compile(
+    const ResolvedCompositePackage& resolved) {
+    auto result = impl_->compile(resolved, 0);
+    if (!result.ok()) impl_->failure = result.status();
+    return result;
+}
 Result<compiler::LanguageProgram> compile_composite_program(
     const ResolvedCompositePackage& resolved, const types::TypeRegistry& type_registry,
     const compiler::CompileOptions& options) {
-    return compile_composite_program_impl(resolved, type_registry, options, {}, 0U);
+    CompositeCompilationSession session(type_registry, options);
+    auto result = session.compile(resolved);
+    if (!result.ok()) return Result<compiler::LanguageProgram>::Error(result.status());
+    return Result<compiler::LanguageProgram>::Ok(*result.value());
 }
 
 Result<compiler::CompiledCallable> compile_composite_callable(
@@ -1012,7 +1071,7 @@ Result<ResolvedCommandRuntime> resolve_command_runtime(const RuntimeResolveOptio
     auto entry =
         find_installed_plugin(options.plugin_store_root, options.plugin_id, options.plugin_version);
     if (entry.is_error()) return Result<ResolvedCommandRuntime>::Error(entry.status());
-    auto package = inspect_apkg_package(entry.value().install_root);
+    auto package = inspect_for_preparation(entry.value(), options.inspection);
     if (package.is_error()) return Result<ResolvedCommandRuntime>::Error(package.status());
     auto package_spec = package_spec_from_package(package.value());
     if (package_spec.is_error())

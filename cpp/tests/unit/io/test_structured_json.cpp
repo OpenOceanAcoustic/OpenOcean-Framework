@@ -3,6 +3,7 @@
 #include <limits>
 
 #include "openocean/io/json.hpp"
+#include "openocean/resource/scoped_temp_dir.hpp"
 #include "openocean/io/read_text_file.hpp"
 #include "openocean/io/yaml.hpp"
 using namespace openocean;
@@ -72,8 +73,8 @@ TEST_CASE("YAML quotes tags aliases duplicates and expansion are explicit",
 }
 
 TEST_CASE("Bounded text reader rejects the byte after its exact limit", "[foundation][io]") {
-    const auto path =
-        std::filesystem::temp_directory_path() / "openocean-bounded-reader-regression.json";
+    resource::ScopedTempDir root("bounded-reader-");
+    const auto path = std::filesystem::path(root.path()) / "input.json";
     {
         std::ofstream out(path, std::ios::binary);
         out << "12345";
@@ -83,4 +84,14 @@ TEST_CASE("Bounded text reader rejects the byte after its exact limit", "[founda
     REQUIRE(openocean::io::read_text_file_bounded(path, 5).value() == "12345");
     REQUIRE(openocean::io::read_text_file_bounded(path, 6).value() == "12345");
     std::filesystem::remove(path);
+}
+
+TEST_CASE("Bounded reader distinguishes an absent file from an IO failure", "[foundation][performance]") {
+    resource::ScopedTempDir root("bounded-reader-");
+    const auto missing = io::read_text_file_bounded(std::filesystem::path(root.path()) / "absent.json");
+    REQUIRE_FALSE(missing.ok());
+    REQUIRE(missing.status().code() == ErrorCode::kFileNotFound);
+    const auto directory = io::read_text_file_bounded(root.path());
+    REQUIRE_FALSE(directory.ok());
+    REQUIRE(directory.status().code() == ErrorCode::kIoError);
 }

@@ -257,3 +257,25 @@ TEST_CASE("NodeActivationEngine reports hybrid node boundaries to the debugger",
     REQUIRE(execution_status.ok());
     CHECK(executed.load());
 }
+
+TEST_CASE("Parent cancellation reaches active child and prevents output commit", "[runtime][performance][activation]") {
+    const auto plan = plan_with_action();
+    RunContext run("cancel-parent", "generic");
+    RunContext other("unrelated", "generic");
+    run.put_data("source", "out", "test.schema.v1", "json", payload("input"));
+    bool child_observed = false;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("Action", [&](const PlanNode& node, RunContext& child) {
+        run.request_cancel();
+        child_observed = child.cancellation_token().is_cancelled();
+        child.put_data(node.node_id, "out", "test.schema.v1", "json", payload("uncommitted"));
+    }));
+    NodeActivationEngine engine(&registry, nullptr);
+    const auto status = engine.execute(plan, plan.nodes[1], run, ContextAddress::root(), "cancel-activation");
+    REQUIRE(child_observed);
+    REQUIRE_FALSE(status.ok());
+    REQUIRE(status.code() == ErrorCode::kCancelled);
+    REQUIRE_FALSE(run.has_data("action", "out", "test.schema.v1", "json"));
+    REQUIRE(run.has_data("source", "out", "test.schema.v1", "json"));
+    REQUIRE_FALSE(other.cancellation_token().is_cancelled());
+}

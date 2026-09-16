@@ -41,7 +41,8 @@ namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 [[nodiscard]] Status RunPreparation::resolve_composite_nodes(
-    blueprint::Graph& graph, std::vector<PreparedComposite>& composites) const {
+    blueprint::Graph& graph, std::vector<PreparedComposite>& composites,
+    const std::shared_ptr<plugin::PackageInspectionSession>& inspection) const {
     std::shared_lock store_read(*store_gate);
     for (auto& node : graph.nodes) {
         if (node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
@@ -49,6 +50,7 @@ using Json = nlohmann::ordered_json;
             continue;
         }
         plugin::RuntimeResolveOptions options;
+        options.inspection = inspection;
         options.plugin_store_root = config.plugin_store_root;
         options.plugin_id = node.plugin_id;
         options.plugin_version = node.plugin_version;
@@ -88,11 +90,11 @@ using Json = nlohmann::ordered_json;
     if (plan.language.root_asset_id.empty()) {
         plan.language.root_asset_id = plan.graph_id;
     }
+    plugin::CompositeCompilationSession compilation(type_registry, compile_options);
     for (const auto& prepared : composites) {
-        auto composite_program =
-            plugin::compile_composite_program(prepared.package, type_registry, compile_options);
+        auto composite_program = compilation.compile(prepared.package);
         if (composite_program.is_error()) return composite_program.status();
-        for (const auto& callable : composite_program.value().callables) {
+        for (const auto& callable : composite_program.value()->callables) {
             const auto duplicate =
                 std::find_if(plan.language.callables.begin(), plan.language.callables.end(),
                              [&](const compiler::CompiledCallable& existing) {
@@ -113,7 +115,7 @@ using Json = nlohmann::ordered_json;
         }
         // Definitions retain their owning asset scope when copied into the root program.
         // A child reused at two call sites is one definition with independent runtime frames.
-        for (const auto& callable : composite_program.value().callables) {
+        for (const auto& callable : composite_program.value()->callables) {
             for (const auto& node : callable.nodes) {
                 if (node.language.kind != blueprint::LanguageNodeKind::kCall &&
                     node.language.kind != blueprint::LanguageNodeKind::kInterfaceCall)
@@ -135,7 +137,7 @@ using Json = nlohmann::ordered_json;
                     plan.language.call_sites.push_back(site);
             }
         }
-        for (const auto& site : composite_program.value().composite_call_sites) {
+        for (const auto& site : composite_program.value()->composite_call_sites) {
             const auto existing = std::find_if(
                 plan.language.composite_call_sites.begin(),
                 plan.language.composite_call_sites.end(), [&](const auto& value) {
@@ -149,7 +151,7 @@ using Json = nlohmann::ordered_json;
             if (existing == plan.language.composite_call_sites.end())
                 plan.language.composite_call_sites.push_back(site);
         }
-        for (const auto& binding : composite_program.value().interface_bindings) {
+        for (const auto& binding : composite_program.value()->interface_bindings) {
             const auto duplicate = std::find(plan.language.interface_bindings.begin(),
                                              plan.language.interface_bindings.end(), binding);
             if (duplicate == plan.language.interface_bindings.end()) {

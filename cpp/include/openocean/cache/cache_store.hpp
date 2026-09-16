@@ -85,8 +85,14 @@ private:
     /// @brief 将 CacheKey 映射为文件路径。
     [[nodiscard]] std::string key_to_path(const CacheKey& key) const;
 
+    struct Index;
+    std::shared_ptr<Index> index_;
+    Status reserve_capacity(const std::string& path, std::uintmax_t bytes);
+    void remember_locked(const std::string& path, std::uintmax_t bytes);
     std::string root_dir_;
     CachePolicy policy_;
+    // Publication serializes capacity changes, never reader index access.
+    mutable std::mutex publication_mutex_;
     mutable std::mutex mutex_;
 };
 

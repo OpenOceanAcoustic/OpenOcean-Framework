@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "control_data_validation.hpp"
+#include "graph_index.hpp"
 #include "openocean/contracts/endpoint.hpp"
 
 namespace openocean {
@@ -20,7 +21,7 @@ namespace {
 using blueprint::ControlNodeKind;
 using blueprint::Edge;
 using blueprint::EdgeKind;
-using blueprint::Graph;
+using Graph = detail::IndexedGraph;
 using blueprint::Node;
 using blueprint::Pin;
 using blueprint::PinKind;
@@ -220,26 +221,29 @@ void validate_control_data_availability(const Graph& graph, const std::string& e
         if (!reachable.insert(current).second) continue;
         for (const auto& next : successors[current]) pending.push_back(next);
     }
-    std::unordered_map<std::string, NodeSet> dominators;
-    for (const auto& node : reachable)
-        dominators[node] = node == entry ? NodeSet{entry} : reachable;
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (const auto& node : reachable) {
-            if (node == entry) continue;
-            NodeSet next = reachable;
-            for (const auto& predecessor : predecessors[node]) {
-                if (!reachable.contains(predecessor)) continue;
-                std::erase_if(next, [&](const auto& value) {
-                    return !dominators[predecessor].contains(value);
-                });
-            }
-            next.insert(node);
-            if (next != dominators[node]) {
-                dominators[node] = std::move(next);
-                changed = true;
-            }
+    std::map<std::string, std::size_t> indices;
+    for (const auto& node : reachable) indices.emplace(node, indices.size());
+    const detail::NodeBits all(indices, true);
+    std::unordered_map<std::string, detail::NodeBits> dominators;
+    for (const auto& node : reachable) {
+        auto bits = node == entry ? detail::NodeBits(indices) : all;
+        if (node == entry) bits.insert(entry);
+        dominators.emplace(node, std::move(bits));
+    }
+    std::deque<std::string> work(reachable.begin(), reachable.end());
+    NodeSet queued = reachable;
+    while (!work.empty()) {
+        graph.check();
+        auto node = work.front(); work.pop_front(); queued.erase(node);
+        if (node == entry) continue;
+        auto next = all;
+        for (const auto& predecessor : predecessors[node])
+            if (reachable.contains(predecessor)) next.intersect(dominators.at(predecessor));
+        next.insert(node);
+        if (next != dominators.at(node)) {
+            dominators.at(node) = std::move(next);
+            for (const auto& successor : successors[node])
+                if (queued.insert(successor).second) work.push_back(successor);
         }
     }
     // Dominance describes control reachability, but not successful production:
@@ -277,9 +281,9 @@ void validate_control_data_availability(const Graph& graph, const std::string& e
                    std::tie(rhs->from_pin_id, rhs->id, rhs->to_node_id);
         });
     }
-    std::unordered_map<std::string, NodeSet> available_before;
+    std::unordered_map<std::string, detail::NodeBits> available_before;
     for (const auto& node : reachable)
-        available_before[node] = node == entry ? NodeSet{} : reachable;
+        available_before.emplace(node, node == entry ? detail::NodeBits(indices) : all);
     const auto available_on_edge = [&](const Edge& edge) {
         auto available = available_before[edge.from_node_id];
         if (failure_edge(edge))
@@ -306,21 +310,19 @@ void validate_control_data_availability(const Graph& graph, const std::string& e
         }
         return available;
     };
-    changed = true;
-    while (changed) {
-        changed = false;
-        for (const auto& node : reachable) {
-            if (node == entry) continue;
-            NodeSet next = reachable;
-            for (const auto* edge : incoming_edges[node]) {
-                if (!reachable.contains(edge->from_node_id)) continue;
-                const auto incoming = available_on_edge(*edge);
-                std::erase_if(next, [&](const auto& value) { return !incoming.contains(value); });
-            }
-            if (next != available_before[node]) {
-                available_before[node] = std::move(next);
-                changed = true;
-            }
+    work.assign(reachable.begin(), reachable.end());
+    queued = reachable;
+    while (!work.empty()) {
+        graph.check();
+        auto node = work.front(); work.pop_front(); queued.erase(node);
+        if (node == entry) continue;
+        auto next = all;
+        for (const auto* edge : incoming_edges[node])
+            if (reachable.contains(edge->from_node_id)) next.intersect(available_on_edge(*edge));
+        if (next != available_before.at(node)) {
+            available_before.at(node) = std::move(next);
+            for (const auto& successor : successors[node])
+                if (queued.insert(successor).second) work.push_back(successor);
         }
     }
     const auto in_loop_body = [&](const Node& loop, const std::string& target) {
@@ -1272,7 +1274,8 @@ void GraphCompiler::set_type_registry(types::TypeRegistry registry) {
 }
 
 std::vector<diagnostics::Diagnostic> GraphCompiler::validate_edit(
-    const blueprint::Graph& graph, const CompileOptions& options) const {
+    const blueprint::Graph& input, const CompileOptions& options) const try {
+    Graph graph(input, options);
     CompileResult result;
     auto structural = graph.validate();
     if (!structural.ok()) return std::move(structural.diagnostics);
@@ -1282,6 +1285,8 @@ std::vector<diagnostics::Diagnostic> GraphCompiler::validate_edit(
     if (options.enforce_payload_contracts)
         (void)validate_payload_connections(graph, options, nullptr, result, false);
     return std::move(result.diagnostics);
+} catch (const detail::AnalysisLimit& error) {
+    return {diagnostics::Diagnostic::error("OO-COMPILER-BUDGET", error.what())};
 }
 
 CompileResult GraphCompiler::compile(const blueprint::Graph& graph,
@@ -1290,8 +1295,9 @@ CompileResult GraphCompiler::compile(const blueprint::Graph& graph,
 }
 
 CompileResult GraphCompiler::compile_graph(
-    const blueprint::Graph& graph, const CompileOptions& options,
-    const std::map<std::string, nlohmann::json>* node_payloads) const {
+    const blueprint::Graph& input, const CompileOptions& options,
+    const std::map<std::string, nlohmann::json>* node_payloads) const try {
+    Graph graph(input, options);
     CompileResult result;
 
     auto graph_validation = graph.validate();
@@ -1328,11 +1334,17 @@ CompileResult GraphCompiler::compile_graph(
         result.add_error("OO-COMPILER-MAPPING-PATH", error.what(), {}, {}, "field_bindings",
                          "Use explicit segments or a valid legacy field path.");
     }
+    graph.check();
+    return result;
+} catch (const detail::AnalysisLimit& error) {
+    CompileResult result;
+    result.add_error("OO-COMPILER-BUDGET", error.what(), {}, {}, "performance_policy", "Adjust declared compile policy or simplify the graph; no nodes were executed.");
     return result;
 }
 
 CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& document,
-                                     const CompileOptions& options) const {
+                                     const CompileOptions& options) const try {
+    Graph indexed(document.graph, options);
     auto document_status = document.validate();
     if (!document_status.ok()) {
         CompileResult result;
@@ -1396,8 +1408,8 @@ CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& documen
         }
     }
     for (const auto& edge : document.graph.edges) {
-        const auto* source = document.graph.find_node(edge.from_node_id);
-        const auto* target = document.graph.find_node(edge.to_node_id);
+        const auto* source = indexed.find_node(edge.from_node_id);
+        const auto* target = indexed.find_node(edge.to_node_id);
         if (source != nullptr && target != nullptr &&
             source->execution.mode != simulation::NodeExecutionMode::kBatch &&
             target->execution.mode == simulation::NodeExecutionMode::kBatch) {
@@ -1448,14 +1460,21 @@ CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& documen
         }
         node.configuration_digest = std::move(digest).value();
     }
+    indexed.check();
+    return result;
+} catch (const detail::AnalysisLimit& error) {
+    CompileResult result;
+    result.add_error("OO-COMPILER-BUDGET", error.what());
     return result;
 }
 
 std::vector<diagnostics::Diagnostic> detail::validate_control_data(const blueprint::Graph& graph,
-                                                                   const std::string& entry) {
+                                                                   const std::string& entry) try {
     CompileResult result;
     validate_control_data_availability(graph, entry, result);
     return std::move(result.diagnostics);
+} catch (const detail::AnalysisLimit& error) {
+    return {diagnostics::Diagnostic::error("OO-COMPILER-BUDGET", error.what())};
 }
 
 }  // namespace compiler

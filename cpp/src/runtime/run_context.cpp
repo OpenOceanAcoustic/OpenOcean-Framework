@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <set>
 #include <unordered_set>
 #include <utility>
 
@@ -234,20 +235,59 @@ Status RunContext::last_trace_status() const {
     return last_trace_status_;
 }
 
-Status RunContext::publish_data_batch(std::map<DataAddress, DataPayload> entries) {
+void RunContext::inherit_inline_budget(const RunContext& parent) {
+    set_inline_budget(parent.inline_budget_);
+}
+Status RunContext::import_data(const RunContext& source, const DataAddress& from, const DataAddress& to) {
+    if (!from.valid() || !to.valid() || source.inline_budget_ != inline_budget_)
+        return Status::Error(ErrorCode::kInvalidArgument, "payload import requires valid addresses and the same run budget");
+    auto view = source.get_data_view(from);
+    if (!view) return Status::Error(ErrorCode::kMissingDependency, "source payload was not produced");
+    std::lock_guard lock(data_mutex_);
+    data_store_[to] = std::move(view);
+    return Status::Ok();
+}
+void RunContext::set_inline_budget(std::shared_ptr<memory::BufferBudget> budget) {
+    std::lock_guard lock(data_mutex_);
+    if (!budget || !data_store_.empty()) throw std::invalid_argument("set inline budget before publishing payloads");
+    inline_budget_ = std::move(budget);
+}
+RunContext::DataView RunContext::get_data_view(const DataAddress& address) const {
+    std::lock_guard lock(data_mutex_);
+    const auto it = data_store_.find(address);
+    return it == data_store_.end() ? DataView{} : it->second;
+}
+Status RunContext::share_data(const DataAddress& source, const DataAddress& target) {
+    if (!source.valid() || !target.valid()) return Status::Error(ErrorCode::kInvalidArgument, "invalid payload address");
+    std::lock_guard lock(data_mutex_);
+    const auto it = data_store_.find(source);
+    if (it == data_store_.end()) return Status::Error(ErrorCode::kMissingDependency, "source payload was not produced");
+    data_store_[target] = it->second;
+    return Status::Ok();
+}
+
+Status RunContext::publish_data_batch(std::map<DataAddress, DataPayload> entries, bool reject_cancelled) {
     for (const auto& [address, payload] : entries) {
         (void)payload;
         if (!address.valid())
             return Status::Error(ErrorCode::kInvalidArgument, "Invalid activation output address");
     }
+    std::map<DataAddress, DataView> prepared;
+    for (auto& [address, payload] : entries) {
+        auto buffer = inline_budget_->own(std::move(payload));
+        if (!buffer.ok()) return buffer.status();
+        prepared.emplace(address, std::move(buffer).value());
+    }
     std::lock_guard<std::mutex> lock(data_mutex_);
+    if (reject_cancelled && cancellation_token().is_cancelled())
+        return Status::Error(ErrorCode::kCancelled, "activation cancelled before output commit");
     // All nodes/payloads were allocated before acquiring the registry lock.
     // Existing payload swap and map node transfer cannot allocate or call plugins.
-    for (auto& [address, payload] : entries) {
+    for (auto& [address, payload] : prepared) {
         const auto found = data_store_.find(address);
         if (found != data_store_.end()) found->second.swap(payload);
     }
-    data_store_.merge(entries);
+    data_store_.merge(prepared);
     return Status::Ok();
 }
 
@@ -260,8 +300,10 @@ void RunContext::put_data(const std::string& node_id, const std::string& pin_id,
 void RunContext::put_data(const ContextAddress& context, const std::string& node_id,
                           const std::string& pin_id, const std::string& schema_id,
                           const std::string& type_id, DataPayload payload) {
-    std::lock_guard<std::mutex> lock(data_mutex_);
-    data_store_[data_key(context, node_id, pin_id, schema_id, type_id)] = std::move(payload);
+    std::map<DataAddress, DataPayload> entries;
+    entries.emplace(data_key(context, node_id, pin_id, schema_id, type_id), std::move(payload));
+    auto status = publish_data_batch(std::move(entries));
+    if (!status.ok()) throw std::runtime_error(status.message());
 }
 
 bool RunContext::has_data(const std::string& node_id, const std::string& pin_id,
@@ -287,10 +329,9 @@ RunContext::DataPayload RunContext::get_data(const ContextAddress& context,
                                              const std::string& node_id, const std::string& pin_id,
                                              const std::string& schema_id,
                                              const std::string& type_id) const {
-    std::lock_guard<std::mutex> lock(data_mutex_);
-    const auto it = data_store_.find(data_key(context, node_id, pin_id, schema_id, type_id));
-    if (it == data_store_.end()) return {};
-    return it->second;
+    auto view = get_data_view(data_key(context, node_id, pin_id, schema_id, type_id));
+    // Compatibility copy is made after releasing the registry lock.
+    return view ? *view : DataPayload{};
 }
 
 void RunContext::erase_node_data(const std::vector<std::string>& node_ids) {
@@ -302,9 +343,39 @@ void RunContext::erase_node_data(const std::vector<std::string>& node_ids) {
     });
 }
 
+void RunContext::erase_endpoint_data(const std::vector<Endpoint>& endpoints) {
+    const std::set<Endpoint> owned(endpoints.begin(), endpoints.end());
+    std::vector<DataView> retired;
+    {
+        std::lock_guard lock(data_mutex_);
+        for (auto it = data_store_.begin(); it != data_store_.end();) {
+            if (owned.contains(it->first.endpoint)) {
+                retired.push_back(std::move(it->second));
+                it = data_store_.erase(it);
+            } else ++it;
+        }
+    }
+    // Return buffer credits outside the data registry lock.
+}
+
+Result<RunContext::DataPayload> RunContext::find_endpoint_data(const Endpoint& endpoint,
+    std::string_view schema_id, std::string_view type_id) const {
+    std::lock_guard lock(data_mutex_);
+    const DataPayload* found = nullptr;
+    for (const auto& [address, payload] : data_store_) {
+        if (address.endpoint != endpoint || address.schema_id.value() != schema_id || address.type_id.value() != type_id) continue;
+        if (found) return Result<DataPayload>::Error(ErrorCode::kSchemaViolation, "output resolves to multiple execution contexts");
+        found = payload.get();
+    }
+    if (!found) return Result<DataPayload>::Error(ErrorCode::kFieldMissing, "output was not produced");
+    return Result<DataPayload>::Ok(*found);
+}
+
 std::map<DataAddress, RunContext::DataPayload> RunContext::checkpoint_data() const {
     std::lock_guard<std::mutex> lock(data_mutex_);
-    return {data_store_.begin(), data_store_.end()};
+    std::map<DataAddress, DataPayload> result;
+    for (const auto& [key, value] : data_store_) result.emplace(key, *value);
+    return result;
 }
 
 std::map<DataAddress, RunContext::DataPayload> RunContext::checkpoint_node_data(
@@ -313,7 +384,7 @@ std::map<DataAddress, RunContext::DataPayload> RunContext::checkpoint_node_data(
     std::map<DataAddress, DataPayload> result;
     std::lock_guard<std::mutex> lock(data_mutex_);
     for (const auto& [key, payload] : data_store_) {
-        if (owned.contains(key.endpoint.node_id.value())) result.emplace(key, payload);
+        if (owned.contains(key.endpoint.node_id.value())) result.emplace(key, *payload);
     }
     return result;
 }
@@ -338,11 +409,21 @@ Status RunContext::restore_node_checkpoint_data(
                                  "runtime.run_context.checkpoint_data");
         total_bytes += payload.size();
     }
+    std::map<DataAddress, DataView> prepared;
+    try {
+        for (auto& [key, payload] : entries) {
+            auto buffer = inline_budget_->own(std::move(payload));
+            if (!buffer.ok()) return buffer.status();
+            prepared.emplace(key, std::move(buffer).value());
+        }
+    } catch (const std::exception& error) {
+        return Status::Error(ErrorCode::kResourceExhausted, error.what());
+    }
     std::lock_guard<std::mutex> lock(data_mutex_);
     std::erase_if(data_store_, [&](const auto& entry) {
         return owned.contains(entry.first.endpoint.node_id.value());
     });
-    data_store_.insert(entries.begin(), entries.end());
+    data_store_.merge(prepared);
     return Status::Ok();
 }
 
@@ -367,9 +448,19 @@ Status RunContext::restore_checkpoint_data(std::map<DataAddress, DataPayload> en
         }
         total_bytes += payload.size();
     }
+    std::map<DataAddress, DataView> prepared;
+    try {
+        for (auto& [key, payload] : entries) {
+            auto buffer = inline_budget_->own(std::move(payload));
+            if (!buffer.ok()) return buffer.status();
+            prepared.emplace(key, std::move(buffer).value());
+        }
+    } catch (const std::exception& error) {
+        return Status::Error(ErrorCode::kResourceExhausted, error.what());
+    }
     std::lock_guard<std::mutex> lock(data_mutex_);
     data_store_.clear();
-    data_store_.insert(entries.begin(), entries.end());
+    data_store_.merge(prepared);
     return Status::Ok();
 }
 
@@ -455,66 +546,31 @@ void RunContext::set_external_control(std::shared_ptr<RunControl> control) noexc
 }
 
 void RunContext::request_cancel() noexcept {
-    if (external_control_) {
-        external_control_->request_cancel();
-        lifecycle_state_.store(RunLifecycleState::kCancelling, std::memory_order_release);
-        return;
-    }
-    cancel_source_.cancel();
-    pause_source_.request_resume();
+    shared_control()->request_cancel();
     lifecycle_state_.store(RunLifecycleState::kCancelling, std::memory_order_release);
 }
 
 void RunContext::request_pause(std::string reason) {
-    if (external_control_) {
-        if (external_control_->cancel_requested()) return;
-        external_control_->request_pause(std::move(reason));
-        lifecycle_state_.store(RunLifecycleState::kPausing, std::memory_order_release);
-        return;
-    }
-    if (cancel_source_.is_cancelled()) return;
-    pause_source_.request_pause(std::move(reason));
+    const auto control = shared_control();
+    if (control->cancel_requested()) return;
+    control->request_pause(std::move(reason));
     lifecycle_state_.store(RunLifecycleState::kPausing, std::memory_order_release);
 }
 
 void RunContext::request_resume() noexcept {
-    if (external_control_) {
-        external_control_->request_resume();
-        lifecycle_state_.store(RunLifecycleState::kResuming, std::memory_order_release);
-        return;
-    }
-    pause_source_.request_resume();
+    shared_control()->request_resume();
     lifecycle_state_.store(RunLifecycleState::kResuming, std::memory_order_release);
 }
 
-bool RunContext::pause_requested() const noexcept {
-    if (external_control_) return external_control_->pause_requested();
-    return !cancel_source_.is_cancelled() && pause_source_.is_pause_requested();
-}
-
-std::string RunContext::pause_reason() const {
-    if (external_control_) return external_control_->pause_reason();
-    return pause_source_.reason();
-}
+bool RunContext::pause_requested() const noexcept { return shared_control()->pause_requested(); }
+std::string RunContext::pause_reason() const { return shared_control()->pause_reason(); }
 
 void RunContext::mark_paused(std::string checkpoint_id) {
-    if (external_control_) {
-        if (!checkpoint_id.empty()) {
-            external_control_->set_checkpoint_id(std::move(checkpoint_id));
-        }
-        lifecycle_state_.store(RunLifecycleState::kPaused, std::memory_order_release);
-        return;
-    }
-    if (!checkpoint_id.empty()) {
-        pause_source_.set_checkpoint_id(std::move(checkpoint_id));
-    }
+    if (!checkpoint_id.empty()) shared_control()->set_checkpoint_id(std::move(checkpoint_id));
     lifecycle_state_.store(RunLifecycleState::kPaused, std::memory_order_release);
 }
 
-std::string RunContext::pause_checkpoint_id() const {
-    if (external_control_) return external_control_->checkpoint_id();
-    return pause_source_.checkpoint_id();
-}
+std::string RunContext::pause_checkpoint_id() const { return shared_control()->checkpoint_id(); }
 
 void RunContext::set_resume_checkpoint(ResumeCheckpoint checkpoint) {
     normalize_node_ids(checkpoint.completed_nodes);

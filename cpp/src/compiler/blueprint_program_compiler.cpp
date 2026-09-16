@@ -47,14 +47,67 @@ bool ProgramCompileResult::ok() const noexcept { return plan.has_value() && !has
 
 ProgramCompileResult BlueprintProgramCompiler::compile(
     const project::BlueprintAsset& root, const project::AssetRegistry& registry,
-    const ProjectAssetResolver& resolver, const CompileOptions& options,
+    const ProjectAssetResolver& resolver, const CompileOptions& requested_options,
     const std::set<std::string>& external_call_targets) const {
+    auto options = requested_options;
+    if (!options.analysis_deadline)
+        options.analysis_deadline = std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(std::min<std::uint64_t>(options.timeout_ms, 86400000));
     ProgramCompileResult result;
     const auto finalized = [&]() {
         for (auto& diagnostic : result.diagnostics)
             if (diagnostic.asset_id.empty()) diagnostic.asset_id = root.asset_id.value();
         return std::move(result);
     };
+    std::size_t closure_nodes = 0, closure_edges = 0, closure_bytes = 0;
+    std::set<std::string> charged_assets;
+    const auto check_budget = [&]() {
+        if (options.cancellation.is_cancelled() || std::chrono::steady_clock::now() >= *options.analysis_deadline) {
+            add_error(result, "OO-LANGUAGE-BUDGET", "Callable closure compilation cancelled or exceeded its preparation deadline");
+            return false;
+        }
+        return true;
+    };
+    const auto charge_asset = [&](const project::BlueprintAsset& value) {
+        if (!check_budget()) return false;
+        if (charged_assets.contains(value.asset_id.value())) return true;
+        const auto& graph = value.document.graph;
+        auto charge = [](std::size_t& used, std::size_t incoming, std::size_t limit) {
+            if (used > limit || incoming > limit - used) return false;
+            used += incoming;
+            return true;
+        };
+        bool fits = charge(closure_nodes, graph.nodes.size(), options.max_nodes) &&
+                    charge(closure_edges, graph.edges.size(), options.max_edges);
+        for (const auto& node : graph.nodes) {
+            if (!fits) break;
+            fits = charge(closure_bytes, 512, options.max_analysis_bytes) &&
+                   charge(closure_bytes, node.id.size(), options.max_analysis_bytes);
+            for (const auto& pin : node.inputs) {
+                if (!fits) break;
+                fits = charge(closure_bytes, 512, options.max_analysis_bytes) &&
+                       charge(closure_bytes, pin.id.size(), options.max_analysis_bytes);
+            }
+            for (const auto& pin : node.outputs) {
+                if (!fits) break;
+                fits = charge(closure_bytes, 512, options.max_analysis_bytes) &&
+                       charge(closure_bytes, pin.id.size(), options.max_analysis_bytes);
+            }
+        }
+        for (const auto& edge : graph.edges) {
+            if (!fits) break;
+            fits = charge(closure_bytes, 512, options.max_analysis_bytes) &&
+                   charge(closure_bytes, edge.id.size(), options.max_analysis_bytes);
+        }
+        if (!fits) {
+            add_error(result, "OO-LANGUAGE-BUDGET", "Callable closure exceeds aggregate node, edge or retained-index budget");
+            result.diagnostics.back().asset_id = value.asset_id.value();
+            return false;
+        }
+        charged_assets.insert(value.asset_id.value());
+        return true;
+    };
+    if (!charge_asset(root)) return finalized();
     if (!resolver) {
         add_error(result, "OO-LANGUAGE-RESOLVER-001", "Project asset resolver is missing");
         return finalized();
@@ -125,6 +178,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
             return false;
         }
         for (const auto& node : owner.document.graph.nodes) {
+            if (!check_budget()) return false;
             if (node.language.kind != blueprint::LanguageNodeKind::kCall &&
                 node.language.kind != blueprint::LanguageNodeKind::kInterfaceCall)
                 continue;
@@ -174,6 +228,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                     visiting.erase(owner_id);
                     return false;
                 }
+                if (!charge_asset(interface_asset.value())) return false;
                 loaded.emplace(interface_asset.value().asset_id.value(), interface_asset.value());
             }
             auto parsed = project::AssetId::parse(target);
@@ -215,6 +270,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                 return false;
             }
             auto target_asset = std::move(resolved).value();
+            if (!charge_asset(target_asset)) return false;
             if (target_asset.asset_id != parsed.value() || !target_asset.validate().ok() ||
                 target_asset.asset_type != "function_blueprint" ||
                 target_asset.document.content_digest != entry->document_digest) {
@@ -275,6 +331,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
 
     if (!visit(root)) return finalized();
     for (const auto& [asset_id, callable_asset] : loaded) {
+        if (!check_budget()) return finalized();
         const AssetDiagnosticScope callable_diagnostics{result, asset_id,
                                                         result.diagnostics.size()};
         if (callable_asset.asset_type == "blueprint_interface") continue;

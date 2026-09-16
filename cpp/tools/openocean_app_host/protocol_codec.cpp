@@ -88,10 +88,10 @@ Result<CommandRequest> CommandRequest::decode(const Json& wire, CommandKind comm
                                                    "package_path",
                                                    "graph_path",
                                                    "document_path"};
-    static const std::set<std::string> boolean_fields{"bundle_dependencies", "include_deleted",
+    static const std::set<std::string> boolean_fields{"refresh", "bundle_dependencies", "include_deleted",
                                                       "write_report", "write_trace"};
     static const std::set<std::string> unsigned_fields{"expected_revision", "expected_sequence",
-                                                       "sequence", "after_sequence", "limit"};
+                                                       "sequence", "after_sequence", "limit", "deadline_unix_ms", "host_generation"};
     static const std::set<std::string> signed_fields{"time_ns", "priority", "pause_timeout_ms"};
     static const std::set<std::string> number_fields{"position_x", "position_y"};
     static const std::set<std::string> array_fields{

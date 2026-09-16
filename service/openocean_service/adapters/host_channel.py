@@ -83,6 +83,16 @@ class HostChannel:
         self._threads.append(writer)
         writer.start()
 
+    def _accept_line(self, line: bytes) -> bool:
+        with self._condition:
+            if not self._awaiting_response or self._response is not None:
+                self.fail("ResourceExhausted", "unsolicited app_host response overflow")
+                return False
+            self._awaiting_response = False
+            self._response = line
+            self._condition.notify_all()
+        return True
+
     def _read_stdout(self) -> None:
         pending = bytearray()
         try:
@@ -93,13 +103,8 @@ class HostChannel:
                     if index:
                         line = bytes(pending).rstrip(b"\r")
                         pending.clear()
-                        with self._condition:
-                            if not self._awaiting_response or self._response is not None:
-                                self.fail("ResourceExhausted", "unsolicited app_host response overflow")
-                                return
-                            self._awaiting_response = False
-                            self._response = line
-                            self._condition.notify_all()
+                        if not self._accept_line(line):
+                            return
                     if len(pending) + len(part) > self.stdout_limit:
                         self.fail("ResourceExhausted", "host response exceeded max_stdout_bytes before newline")
                         return

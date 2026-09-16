@@ -379,3 +379,24 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 ## 2026-09-14：全局结构化接口审计
 
 全仓对象 codec、路径/身份/请求类型化及兼容 DTO 已合入开发分支。新增候选审计账本与静态门禁；领域桥接同批升级。见[结构化集成证据](后M20开发日志/2026-09-14_STRUCTURED_INTEGRATION.md)。本轮只做编译、类型、静态及包构建；所有运行测试暂缓，不标记 Verified 或 Production Closed。
+
+
+# 2026-09-15 - 后端性能与冗余设计静态审计
+
+- 全后端范围候选扫描、关键路径人工核验：16 项问题/成本，区分 6 项 P1、10 项 P2 与待确认取舍。
+- 模块门禁：12 modules，0 ownership/dependency violations。无实现改动；测试/压力/新增基准未运行。
+- 复用前轮浏览器耗时并保存文件哈希；不把历史演示当作全后端性能证明。
+- 未提交、未修复、不标记 Verified / Production Closed。
+- 证据：[审计记录](后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_AUDIT.md)。
+
+# 2026-09-16 - P01—P10 性能缺陷修复
+
+- 状态：Implemented and focused-verified；不是 Production Closed。
+- 修复 volatile 控制回执、Trace 不可变热页、有界事件页/段索引/异步 writer、依赖闭包编译目录、
+  共享不可变 callable 和轻量帧、Project checkpoint v3 历史段、Service 元数据/lifecycle 索引以及
+  Studio 模板索引。
+- 受影响 GCC Debug C++ 目标、聚焦 C++/Service/Studio 回归、Studio 生产构建、OpenAPI lock、
+  12 模块门禁和结构化接口门禁通过。已知广泛回归失败与未执行的全量/压力/浏览器/
+  模型/跨平台门禁均在记录中单独列出。
+- 证据：[实施记录](后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_IMPLEMENTATION.md)、
+  [修复计划](后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_PLAN.md)。

@@ -23,7 +23,8 @@
     "cpp/src/plugin/sdk_package_spec.cpp",
     "cpp/src/plugin/sdk_validation.cpp",
     "cpp/src/plugin/sdk_store_write_lock.cpp",
-    "cpp/src/plugin/contract_package.cpp"
+    "cpp/src/plugin/contract_package.cpp",
+    "cpp/src/plugin/package_catalog.cpp"
   ],
   "headers": [
     "cpp/include/openocean/plugin/hot_reload.hpp",
@@ -38,7 +39,8 @@
     "cpp/src/plugin/sdk_validation.hpp",
     "cpp/src/plugin/sdk_store_write_lock.hpp",
     "cpp/include/openocean/plugin/contract_package.hpp",
-    "cpp/src/plugin/contract_version.hpp"
+    "cpp/src/plugin/contract_version.hpp",
+    "cpp/include/openocean/plugin/package_catalog.hpp"
   ],
   "tests": [
     "test_hot_reload",

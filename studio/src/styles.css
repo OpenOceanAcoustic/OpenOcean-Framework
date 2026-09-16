@@ -1924,3 +1924,33 @@ button {
 .plugin-reference-panel { min-width: 0; margin: 10px; padding: 10px; border: 1px solid #d2dbe3; border-radius: 4px; background: #f8fafb; overflow-wrap: anywhere; }
 .plugin-reference-panel select { max-width: 100%; }
 .plugin-reference-panel button { margin-top: 8px; }
+
+/* Structured parameters stay inside their owning card; lists expand on demand. */
+.field-row > .parameter-form { grid-column: 1 / -1; }
+.parameter-form { min-width: 0; width: 100%; font-size: 11px; }
+.parameter-form summary { text-transform: none; }
+.parameter-form > summary { cursor: pointer; padding: 5px 0; color: #0f766e; }
+.parameter-form-body { max-height: 460px; overflow: auto; padding: 6px; background: #f8fafc; }
+.parameter-object, .parameter-array { display: grid; gap: 8px; min-width: 0; }
+.parameter-object > details { border-left: 2px solid #dbe3ea; padding-left: 8px; }
+.parameter-object summary { cursor: pointer; padding: 5px 0; }
+.parameter-form-row { display: grid; gap: 4px; }
+.parameter-scalar, .parameter-form-actions { display: flex; gap: 4px; min-width: 0; }
+.parameter-array-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px; align-items: start; }
+.parameter-form input, .parameter-form select { width: 100%; min-width: 0; height: 28px; font-size: 11px; }
+.parameter-form button { font-size: 11px; padding: 4px 6px; }
+.parameter-form-actions { position: sticky; bottom: 0; background: #f8fafc; padding-top: 8px; }
+.parameter-form [role="alert"] { display: block; color: #b91c1c; }
+
+/* Every complete-object socket belongs to its own label, not the node midpoint. */
+.port-label { position: relative; }
+.contract-port-handle.react-flow__handle { width: 12px; height: 12px; border: 2px solid white; }
+.port-column.input .contract-port-handle { left: -17px; background: #0f766e; }
+.port-column.output .contract-port-handle { right: -17px; background: #7c3aed; }
+.contract-port-fields > summary, .node-parameters > summary { cursor: pointer; color: #475569; font-size: 11px; padding: 5px 0; }
+.node-parameters { padding: 8px 12px; border-top: 1px solid #e2e8f0; }
+
+/* Common controls edit declared parameters; existing card appearance is retained. */
+.node-common-parameters { display: grid; gap: 6px; }
+.node-common-setting { display: grid; grid-template-columns: minmax(0, 1fr) 100px; align-items: center; gap: 8px; margin: 4px 0; font-size: 11px; }
+.node-common-setting input { width: 100%; min-width: 0; }

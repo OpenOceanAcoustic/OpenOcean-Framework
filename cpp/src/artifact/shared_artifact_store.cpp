@@ -186,6 +186,7 @@ private:
 #endif
 
 struct AllocationRecord {
+    std::shared_ptr<std::mutex> operation_mutex = std::make_shared<std::mutex>();
     SharedArtifactAllocation allocation;
     std::shared_ptr<SharedHandle> handle;
     std::size_t bytes = 0;
@@ -672,7 +673,7 @@ Result<SharedArtifactMapping> SharedArtifactStore::map_for_read(
             ErrorCode::kFieldMissing, "shared artifact descriptor is missing name",
             "transport.attributes.name", "Use descriptors returned by SharedArtifactStore."));
     }
-    std::lock_guard<std::mutex> lock(state->mutex);
+    std::unique_lock<std::mutex> lock(state->mutex);
     const auto lease_it = state->lease_by_name.find(name_it->second);
     if (lease_it == state->lease_by_name.end()) {
         return Result<SharedArtifactMapping>::Error(
@@ -687,7 +688,9 @@ Result<SharedArtifactMapping> SharedArtifactStore::map_for_read(
                          "transport.attributes.name",
                          "Commit the artifact before exposing it to downstream nodes."));
     }
-    const auto& record = record_it->second;
+    const auto record = record_it->second;
+    const auto lease = lease_it->second;
+    const auto generation = state->generation;
     if (record.allocation.expires_at <= std::chrono::steady_clock::now()) {
         return Result<SharedArtifactMapping>::Error(
             shared_error(ErrorCode::kInvalidArgument, "shared artifact lease expired", "lease_id",
@@ -699,7 +702,9 @@ Result<SharedArtifactMapping> SharedArtifactStore::map_for_read(
             "shared artifact descriptor does not match committed identity", "descriptor",
             "Use the exact committed descriptor, including generation, size and digest."));
     }
-    auto mapping = map_handle(record.handle, record.bytes, MappingAccess::kRead, state->generation);
+    lock.unlock();
+    std::lock_guard operation(*record.operation_mutex);
+    auto mapping = map_handle(record.handle, record.bytes, MappingAccess::kRead, generation);
     if (mapping.is_error()) return mapping;
     hashing::HashBuilder hash;
     hash.update(mapping.value().data(), mapping.value().size());
@@ -708,6 +713,12 @@ Result<SharedArtifactMapping> SharedArtifactStore::map_for_read(
             ErrorCode::kInvalidArgument, "shared artifact content changed after commit", "digest",
             "Release the corrupted artifact and rerun its producer."));
     }
+    lock.lock();
+    const auto current = state->by_lease.find(lease);
+    if (state->closed || state->generation != generation || current == state->by_lease.end() ||
+        current->second.handle != record.handle || !current->second.committed ||
+        current->second.allocation.expires_at <= std::chrono::steady_clock::now() || current->second.allocation.descriptor != descriptor)
+        return Result<SharedArtifactMapping>::Error(ErrorCode::kInvalidArgument, "artifact lease changed during read verification");
     return mapping;
 }
 
@@ -726,7 +737,7 @@ Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
         return shared_error(ErrorCode::kRuntimeError, "shared artifact store is shut down", "store",
                             "Create a new SharedArtifactStore for the run.");
     }
-    std::lock_guard<std::mutex> lock(state->mutex);
+    std::unique_lock<std::mutex> lock(state->mutex);
     const auto it = state->by_lease.find(request.lease_id);
     if (it == state->by_lease.end()) {
         return shared_error(ErrorCode::kFileNotFound, "shared artifact lease is unknown",
@@ -745,8 +756,11 @@ Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
                             "shared artifact commit size does not match allocation",
                             "bytes_written", "Commit exactly the allocated byte count for v1.");
     }
-    auto mapping =
-        map_handle(it->second.handle, it->second.bytes, MappingAccess::kRead, state->generation);
+    const auto record = it->second;
+    const auto generation = state->generation;
+    lock.unlock();
+    std::lock_guard operation(*record.operation_mutex);
+    auto mapping = map_handle(record.handle, record.bytes, MappingAccess::kRead, generation);
     if (mapping.is_error()) return mapping.status();
     hashing::HashBuilder hash;
     hash.update(mapping.value().data(), mapping.value().size());
@@ -758,15 +772,21 @@ Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
                             "shared artifact digest does not match mapped bytes", "digest",
                             "Recompute openocean-hash256 after writing the complete artifact.");
     }
+    lock.lock();
+    const auto current = state->by_lease.find(request.lease_id);
+    if (state->closed || state->generation != generation || current == state->by_lease.end() ||
+        current->second.handle != record.handle || current->second.committed ||
+        current->second.allocation.expires_at <= std::chrono::steady_clock::now())
+        return Status::Error(ErrorCode::kInvalidArgument, "artifact lease changed during commit verification");
     // Retain opaque legacy producer labels, but always capture the bytes' actual
     // identity so later reads detect corruption even with an unverified label.
-    it->second.content_hash = actual_hash;
-    it->second.allocation.descriptor.transport.attributes["verified_content_digest"] =
+    current->second.content_hash = actual_hash;
+    current->second.allocation.descriptor.transport.attributes["verified_content_digest"] =
         std::string(kVerifiedDigestPrefix) + actual_hash;
-    it->second.allocation.descriptor.transport.attributes["producer_digest_verified"] =
+    current->second.allocation.descriptor.transport.attributes["producer_digest_verified"] =
         request.digest.starts_with(kVerifiedDigestPrefix) ? "true" : "false";
-    it->second.committed = true;
-    it->second.allocation.descriptor.artifact.digest = request.digest;
+    current->second.committed = true;
+    current->second.allocation.descriptor.artifact.digest = request.digest;
     return Status::Ok();
 }
 
@@ -801,15 +821,19 @@ Result<ArtifactDescriptor> SharedArtifactStore::descriptor_for_lease(
 Status SharedArtifactStore::release(std::string_view lease_id) {
     auto state = state_from(state_);
     if (state == nullptr) return Status::Ok();
-    std::lock_guard<std::mutex> lock(state->mutex);
-    const auto it = state->by_lease.find(std::string(lease_id));
-    if (it == state->by_lease.end()) return Status::Ok();
-    secure_zero_mapping(it->second.handle, it->second.bytes);
-    it->second.handle->unlink();
-    state->lease_by_name.erase(it->second.allocation.shared_name);
-    state->total_bytes -= std::min(state->total_bytes, it->second.bytes);
-    state->reserved_bytes -= std::min(state->reserved_bytes, it->second.reserved_bytes);
-    state->by_lease.erase(it);
+    decltype(state->by_lease)::node_type allocation;
+    {
+        std::lock_guard lock(state->mutex);
+        const auto it = state->by_lease.find(std::string(lease_id));
+        if (it == state->by_lease.end()) return Status::Ok();
+        state->lease_by_name.erase(it->second.allocation.shared_name);
+        state->total_bytes -= std::min(state->total_bytes, it->second.bytes);
+        state->reserved_bytes -= std::min(state->reserved_bytes, it->second.reserved_bytes);
+        allocation = state->by_lease.extract(it);
+    }
+    std::lock_guard operation(*allocation.mapped().operation_mutex);
+    secure_zero_mapping(allocation.mapped().handle, allocation.mapped().bytes);
+    allocation.mapped().handle->unlink();
     return Status::Ok();
 }
 
@@ -865,6 +889,7 @@ void SharedArtifactStore::shutdown() {
             state->reserved_bytes -= std::min(state->reserved_bytes, entry->second.reserved_bytes);
             allocation = state->by_lease.extract(entry);
         }
+        std::lock_guard operation(*allocation.mapped().operation_mutex);
         secure_zero_mapping(allocation.mapped().handle, allocation.mapped().bytes);
         allocation.mapped().handle->unlink();
     }

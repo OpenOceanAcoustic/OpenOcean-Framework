@@ -101,6 +101,9 @@ public:
     ProjectWorkspace& operator=(const ProjectWorkspace&) = delete;
 
     [[nodiscard]] static Result<ProjectWorkspace> open(ProjectStore store);
+    // Recover and validate the authoritative snapshot before exposing the workspace.
+    [[nodiscard]] static Result<ProjectWorkspace> open(const std::filesystem::path& root,
+                                                       ProjectOpenMode mode);
 
     // Application injects the same semantic edit validator used by the compiler.
     // It runs before any journal write, including undo/redo/recovery commits.

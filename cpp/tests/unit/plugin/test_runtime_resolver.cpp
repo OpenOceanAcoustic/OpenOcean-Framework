@@ -487,6 +487,51 @@ TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint as
     REQUIRE(program.value().callables.size() == 2);
     REQUIRE(program.value().call_sites.size() == 1);
     CHECK(program.value().call_sites.front().target_asset_id == helper.asset_id.value());
+
+    SECTION("one preparation reuses an immutable definition without charging twice") {
+        auto options = relaxed_runtime_compile_options("asset-closure");
+        options.max_nodes = root.document.graph.nodes.size() + helper.document.graph.nodes.size();
+        CompositeCompilationSession session({}, options);
+        auto first = session.compile(resolved.value());
+        REQUIRE(first.ok());
+        auto second = session.compile(resolved.value());
+        REQUIRE(second.ok());
+        CHECK(first.value().get() == second.value().get());
+        CHECK(first.value()->digest == program.value().digest);
+    }
+    SECTION("closure budget is shared across calls in one preparation") {
+        auto options = relaxed_runtime_compile_options("asset-closure");
+        options.max_nodes = root.document.graph.nodes.size() + helper.document.graph.nodes.size();
+        CompositeCompilationSession session({}, options);
+        REQUIRE(session.compile(resolved.value()).ok());
+        auto another = resolved.value();
+        // A second exact package identity consumes a separate definition budget,
+        // even when its individual asset set would fit a per-package limit.
+        another.entry.plugin_id = "other.exact.package";
+        auto rejected = session.compile(another);
+        REQUIRE_FALSE(rejected.ok());
+        CHECK(rejected.status().code() == ErrorCode::kResourceExhausted);
+        CHECK_FALSE(session.compile(resolved.value()).ok());
+    }
+    SECTION("cached definitions still honor cancellation") {
+        auto options = relaxed_runtime_compile_options("asset-closure");
+        concurrency::CancellationTokenSource cancellation;
+        options.cancellation = cancellation.token();
+        CompositeCompilationSession session({}, options);
+        REQUIRE(session.compile(resolved.value()).ok());
+        cancellation.cancel();
+        auto rejected = session.compile(resolved.value());
+        REQUIRE_FALSE(rejected.ok());
+        CHECK(rejected.status().code() == ErrorCode::kCancelled);
+    }
+    SECTION("an expired shared deadline rejects compilation before graph work") {
+        auto options = relaxed_runtime_compile_options("asset-closure");
+        options.analysis_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+        CompositeCompilationSession session({}, options);
+        auto rejected = session.compile(resolved.value());
+        REQUIRE_FALSE(rejected.ok());
+        CHECK(rejected.status().code() == ErrorCode::kTimeout);
+    }
 }
 
 TEST_CASE("Packaged Python runtime patches one exact node without rewriting object pins",

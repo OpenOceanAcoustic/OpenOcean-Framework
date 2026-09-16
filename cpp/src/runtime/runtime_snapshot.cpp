@@ -182,7 +182,8 @@ Status append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunCo
         }
 
         for (const auto& output : node.outputs) {
-            if (!ctx.has_data(node.node_id, output.pin_id, output.schema_id, output.type_id)) {
+            if (output.kind != blueprint::PinKind::kData ||
+                !ctx.has_data(node.node_id, output.pin_id, output.schema_id, output.type_id)) {
                 continue;
             }
             const auto payload =

@@ -532,9 +532,9 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
         return result;
     }
 
-    std::unique_ptr<cache::FileCacheStore> cache_store;
-    if (!request.cache_root.empty()) {
-        cache_store = std::make_unique<cache::FileCacheStore>(request.cache_root.string());
+    std::shared_ptr<cache::CacheStore> cache_store = request.cache_store;
+    if (!cache_store && !request.cache_root.empty()) {
+        cache_store = std::make_shared<cache::FileCacheStore>(request.cache_root.string());
     }
 
     runtime::DAGExecutor executor;
@@ -553,6 +553,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     }
 
     runtime::RunContext context(request.run_id, request.workflow_name);
+    if (request.inline_budget) context.set_inline_budget(request.inline_budget);
     if (request.thread_pool != nullptr) context.set_thread_pool(request.thread_pool);
     if (request.resource_manager != nullptr) {
         context.set_resource_manager(request.resource_manager);

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import uuid
 from pathlib import Path
@@ -18,6 +19,10 @@ class PluginsService:
         self.adapter = adapter
         self.config = config
         self.host_documents = host_documents
+
+    def catalog(self, *, refresh: bool = False) -> dict:
+        value = self.host_documents._host_command({"command": "plugin_catalog", "refresh": refresh})
+        return {"ok": True, **value}
 
     def list_plugins(self) -> dict:
         result = self.adapter.probe()
@@ -64,11 +69,24 @@ class PluginsService:
         apkg = validate_apkg_path(uploaded_root)
         self.config.uploads_root.mkdir(parents=True, exist_ok=True)
         staged = self.config.uploads_root / f"staged-{uuid.uuid4().hex}.apkg"
-        if apkg.is_file():
-            shutil.copy2(apkg, staged)
-        else:
-            shutil.copytree(apkg, staged)
-        return self.install_plugin(str(staged))
+        result, failure = None, None
+        try:
+            if apkg.is_file():
+                shutil.copy2(apkg, staged)
+            else:
+                shutil.copytree(apkg, staged)
+            result = self.install_plugin(str(staged))
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            issue = self.cleanup_upload_root(staged)
+            if issue:
+                if failure is not None:
+                    failure.add_note(f"Upload cleanup requires reconciliation: {issue}")
+                elif result is not None:
+                    result.setdefault("cleanup_warnings", []).append(issue)
+        return result
 
 
     def prepare_upload_root(self) -> Path:
@@ -76,14 +94,27 @@ class PluginsService:
         return self.config.uploads_root / f"upload-{uuid.uuid4().hex}"
 
 
-    def cleanup_upload_root(self, upload_root: Path) -> None:
+    def cleanup_upload_root(self, upload_root: Path) -> dict[str, str] | None:
         try:
             resolved = upload_root.resolve()
-            resolved.relative_to(self.config.uploads_root.resolve())
-        except ValueError:
-            return
-        shutil.rmtree(resolved, ignore_errors=True)
+            relative = resolved.relative_to(self.config.uploads_root.resolve())
+            if len(relative.parts) != 1 or not relative.name.startswith(("upload-", "staged-")):
+                raise ValueError("cleanup path is not an owned upload allocation")
+            if resolved.is_dir():
+                shutil.rmtree(resolved)
+            else:
+                resolved.unlink(missing_ok=True)
+            return None
+        except (OSError, ValueError) as exc:
+            issue = {"code": "UploadCleanupFailed", "path": str(upload_root), "message": str(exc)}
+            # A cleanup failure must not conceal the accepted install receipt or
+            # replace the original failure. The owned path remains for ops cleanup.
+            logging.getLogger("openocean_service").error("Upload cleanup pending: %s", issue)
+            return issue
 
+
+    def editor_description(self, plugin_id: str, plugin_version: str) -> dict:
+        return self.host_documents._host_command({"command": "plugin_editor_description", "plugin_id": plugin_id, "plugin_version": plugin_version})
 
     def inspect_plugin(self, plugin_id: str, plugin_version: str) -> dict:
         registry = _read_json_file(self.config.plugin_store_root / "registry.json", "plugin store registry")

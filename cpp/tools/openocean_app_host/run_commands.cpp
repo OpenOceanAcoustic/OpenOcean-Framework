@@ -219,12 +219,14 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         const auto sequence = command.value("sequence", std::uint64_t{0});
-        auto events = engine.events_since(run_id, sequence);
+        const auto limit = command.value("limit", std::size_t{500});
+        auto events = engine.events_since(run_id, sequence, limit);
         if (events.is_error()) return command_failure(name, events.status());
         auto out = command_success(name);
         out["event_count"] = events.value().events.size();
         out["dropped_count"] = events.value().dropped_count;
         out["next_sequence"] = events.value().next_sequence;
+        out["exhausted"] = events.value().exhausted;
         out["events"] = Json::array();
         for (const auto& event : events.value().events) {
             out["events"].push_back(event_json(event));
@@ -286,13 +288,34 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (kind == CommandKind::kRunStatus) {
+    if (kind == CommandKind::kRunStatus || kind == CommandKind::kRunStatusLight) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         auto status = engine.run_status(run_id);
         if (status.is_error()) return command_failure(name, status.status());
         auto out = command_success(name);
-        out["result"] = run_status_json(status.value());
+        if (kind == CommandKind::kRunStatusLight) {
+            const auto& value = status.value();
+            out["result"] = Json{{"session_id", value.session_id}, {"run_id", value.run_id},
+                {"lifecycle", std::string(openocean::app::to_string(value.lifecycle))},
+                {"stage", std::string(openocean::api::to_string(value.stage))},
+                {"status", std::string(openocean::api::to_string(value.status))},
+                {"snapshot_path", value.snapshot_path.string()}, {"report_path", value.report_path.string()},
+                {"trace_path", value.trace_path.string()}, {"event_count", value.event_count},
+                {"diagnostic_count", value.diagnostics.size()}, {"diagnostics_deferred", !value.diagnostics.empty()},
+                {"execution", Json{{"total_tasks", value.execution.total_tasks},
+                    {"succeeded", value.execution.succeeded}, {"failed", value.execution.failed},
+                    {"cancelled", value.execution.cancelled}, {"paused", value.execution.paused},
+                    {"skipped_by_cache", value.execution.skipped_by_cache},
+                    {"skipped_by_resume", value.execution.skipped_by_resume},
+                    {"skipped_by_control", value.execution.skipped_by_control},
+                    {"handled_failures", value.execution.handled_failures},
+                    {"completed_with_recovery", value.execution.completed_with_recovery},
+                    {"all_succeeded", value.execution.all_succeeded}}}};
+        } else out["result"] = run_status_json(status.value());
+        out["result"]["faults"] = Json::array();
+        for (const auto& fault : engine.faults())
+            if (fault.value("run_id", std::string{}) == run_id) out["result"]["faults"].push_back(Json(fault));
         out["run_ok"] = status.value().ok();
         return out;
     }

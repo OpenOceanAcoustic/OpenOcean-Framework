@@ -46,6 +46,7 @@ class PluginInstallResponse(BaseModel):
     abi_version: str = Field(default="", description="Plugin ABI version.")
     install_root: str = Field(default="", description="Install root.")
     generation: int = Field(default=0, description="Registry generation after install.")
+    cleanup_warnings: list[dict[str, str]] = Field(default_factory=list, description="Installation receipt remains valid; these owned upload paths require cleanup reconciliation.")
 
 
 class PluginRemovalResponse(BaseModel):
@@ -103,3 +104,17 @@ class ValidateCompositeRequest(BaseModel):
 class CompositeValidationResponse(BaseModel):
     ok: bool = True
     validation: dict[str, Any] = Field(description="Versioned APKG validation report from C++.")
+
+
+class CatalogDiagnostic(BaseModel):
+    plugin_id: str
+    plugin_version: str
+    code: str
+    message: str
+
+
+class PluginCatalogResponse(BaseModel):
+    ok: bool
+    identity: list[list[str | int]] = Field(description="Opaque generation identity; consumers compare it as a whole.")
+    packages: list[PluginEntry]
+    diagnostics: list[CatalogDiagnostic]

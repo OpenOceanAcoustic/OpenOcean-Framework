@@ -48,8 +48,12 @@ public:
     [[nodiscard]] Status restore_asset(const AssetId& asset_id);
     [[nodiscard]] Result<BlueprintAsset> load_asset(const AssetId& asset_id) const;
     [[nodiscard]] Status rebuild_registry();
+    [[nodiscard]] Status enable_checkpoint_storage();
 
 private:
+    friend class ProjectWorkspace;
+    [[nodiscard]] static Result<ProjectStore> open_for_workspace(
+        const std::filesystem::path& root, ProjectOpenMode mode, bool validate_assets);
     struct Impl;
     explicit ProjectStore(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;

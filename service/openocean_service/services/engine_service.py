@@ -93,7 +93,7 @@ class EngineService:
     def prepare_upload_root(self) -> Path:
         return self.plugins.prepare_upload_root()
 
-    def cleanup_upload_root(self, upload_root: Path) -> None:
+    def cleanup_upload_root(self, upload_root: Path) -> dict[str, str] | None:
         return self.plugins.cleanup_upload_root(upload_root)
 
     def inspect_plugin(self, plugin_id: str, plugin_version: str) -> dict:
@@ -230,8 +230,8 @@ class EngineService:
                       payload: dict | None = None) -> dict:
         return self.observation.debug_command(debug_session_id, command, payload)
 
-    def events_since(self, run_id: str, sequence: int) -> dict:
-        return self.observation.events_since(run_id, sequence)
+    def events_since(self, run_id: str, sequence: int, limit: int = 500) -> dict:
+        return self.observation.events_since(run_id, sequence, limit)
 
     def trace_summary(self, run_id: str) -> dict:
         return self.observation.trace_summary(run_id)
@@ -306,4 +306,3 @@ class EngineService:
     @staticmethod
     def _host_session_id(session_id: str) -> str:
         return HostDocumentsService._host_session_id(session_id)
-

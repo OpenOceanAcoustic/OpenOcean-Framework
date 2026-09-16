@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,48 +85,32 @@ class OpsService:
     def resource_status(self) -> dict:
         return self.engine.resource_status()
 
-    def list_runs(self, lifecycle: str | None = None) -> dict:
-        runs = [
-            {
-                "run_id": record.run_id,
-                "session_id": record.session_id,
-                "lifecycle": record.lifecycle,
-                "snapshot_path": record.snapshot_path,
-                "report_path": record.report_path,
-                "created_unix": record.created_unix,
-                "updated_unix": record.updated_unix,
-            }
-            for record in self.store.list_runs(lifecycle)
-        ]
-        return {"ok": True, "lifecycle": lifecycle, "runs": runs}
+    def list_runs(self, lifecycle: str | None = None, *, after: str = '',
+                  limit: int = 100) -> dict:
+        page = self.store.history_index.page(after, limit, lifecycle)
+        return {"lifecycle": lifecycle, **page}
 
-    def reconcile_stuck_runs(self, *, dry_run: bool, stuck_seconds: int) -> dict:
+    def reconcile_stuck_runs(self, *, dry_run: bool, stuck_seconds: int,
+                             after: str = '', limit: int = 100) -> dict:
         now = time()
-        candidates = [
-            record
-            for record in self.store.list_runs("running")
-            if now - max(record.updated_unix, record.created_unix) >= stuck_seconds
-        ]
+        page = self.store.history_index.reconciliation_page(
+            now=now,
+            stuck_seconds=stuck_seconds,
+            after=after,
+            limit=limit,
+        )
+        candidate_ids = page['candidates']
         reconciled: list[str] = []
         if not dry_run:
-            for record in candidates:
-                record.lifecycle = "failed"
-                record.status = {
-                    "code": "ServiceRunReconciled",
-                    "message": "running run exceeded stuck threshold",
-                    "field_path": "run.lifecycle",
-                    "suggestion": "Inspect service logs and rerun if needed.",
-                }
-                self.store.save_run(record)
-                self._clear_active_session(record)
-                reconciled.append(record.run_id)
-        return {
-            "ok": True,
-            "dry_run": dry_run,
-            "stuck_seconds": stuck_seconds,
-            "candidates": [record.run_id for record in candidates],
-            "reconciled": reconciled,
-        }
+            for run_id in candidate_ids:
+                # Age selects candidates only. The same observer used by normal
+                # polling must confirm host/durable facts; never synthesize failure.
+                current = self.engine.runs.reconcile_run(run_id)
+                if not current.needs_reconciliation:
+                    reconciled.append(run_id)
+        return {"ok": True, "dry_run": dry_run, "stuck_seconds": stuck_seconds,
+                "candidates": candidate_ids, "reconciled": reconciled,
+                "next_cursor": page['next_cursor']}
 
     def cleanup_plan(
         self,
@@ -136,80 +119,19 @@ class OpsService:
         result_retention_seconds: int,
         run_retention_seconds: int,
     ) -> list[CleanupCandidate]:
-        now = time()
-        candidates: list[CleanupCandidate] = []
-        candidates.extend(
-            self._old_files(
-                self.config.scenarios_root,
-                "*.json",
-                older_than=now - scenario_retention_seconds,
-                kind="scenario",
-                reason="scenario retention expired",
-            )
-        )
-        candidates.extend(
-            self._old_files(
-                self.config.results_root,
-                "*.result.json",
-                older_than=now - result_retention_seconds,
-                kind="result",
-                reason="result retention expired",
-            )
-        )
-        for record in self.store.list_runs():
-            if record.lifecycle not in {"completed", "failed"}:
-                continue
-            updated = max(record.updated_unix, record.created_unix)
-            if updated and now - updated < run_retention_seconds:
-                continue
-            record_path = self.store.run_record_path(record.run_id)
-            artifact_root = self.store.run_artifact_root(record.run_id)
-            if record_path.exists():
-                candidates.append(
-                    CleanupCandidate(
-                        kind="run_record",
-                        path=record_path,
-                        bytes=self._file_size(record_path),
-                        reason=f"{record.lifecycle} run retention expired",
-                    )
-                )
-            if artifact_root.is_dir():
-                candidates.append(
-                    CleanupCandidate(
-                        kind="run_artifact",
-                        path=artifact_root,
-                        bytes=self._path_size(artifact_root),
-                        reason=f"{record.lifecycle} run artifact retention expired",
-                    )
-                )
-        return candidates
+        # Compatibility retention arguments do not authorize deletion of user
+        # assets or history. This adapter owns no rebuildable cache or orphan
+        # lease registry; Storage must select and reclaim those resources.
+        return []
 
     def cleanup_apply(self, candidates: list[CleanupCandidate]) -> dict:
-        deleted: list[CleanupItem] = []
-        failed: list[CleanupItem] = []
-        skipped: list[CleanupItem] = []
-        for candidate in candidates:
-            item = candidate.to_item()
-            try:
-                self._assert_service_state_path(candidate.path)
-                if not candidate.path.exists():
-                    skipped.append(item)
-                    continue
-                if candidate.path.is_dir():
-                    shutil.rmtree(candidate.path)
-                else:
-                    candidate.path.unlink()
-                deleted.append(item)
-            except Exception as exc:  # noqa: BLE001 - deletion boundary reports per-item failures.
-                failed.append(
-                    CleanupItem(
-                        kind=candidate.kind,
-                        path=str(candidate.path),
-                        bytes=candidate.bytes,
-                        reason=f"{candidate.reason}: {exc}",
-                    )
-                )
-        return {"deleted": deleted, "failed": failed, "skipped": skipped}
+        # Reject stale plans as well as current discovery. A path and its age
+        # cannot establish ownership, reference absence, or an exclusive lease.
+        return {"deleted": [], "failed": [], "skipped": [
+            CleanupItem(kind=candidate.kind, path=str(candidate.path), bytes=candidate.bytes,
+                        reason="Retained: deletion requires an authoritative ownership lease")
+            for candidate in candidates
+        ]}
 
     def cleanup_response(self, candidates: list[CleanupCandidate], *, dry_run: bool) -> dict:
         if dry_run:
@@ -277,38 +199,6 @@ class OpsService:
         except Exception as exc:  # noqa: BLE001 - health check should report degradation.
             return {"name": name, "ok": False, "message": str(exc)}
 
-    def _old_files(
-        self,
-        root: Path,
-        pattern: str,
-        *,
-        older_than: float,
-        kind: str,
-        reason: str,
-    ) -> list[CleanupCandidate]:
-        if not root.exists():
-            return []
-        candidates: list[CleanupCandidate] = []
-        for path in sorted(root.glob(pattern)):
-            if not path.is_file():
-                continue
-            self._assert_service_state_path(path)
-            if path.stat().st_mtime <= older_than:
-                candidates.append(
-                    CleanupCandidate(
-                        kind=kind,
-                        path=path,
-                        bytes=self._file_size(path),
-                        reason=reason,
-                    )
-                )
-        return candidates
-
-    def _assert_service_state_path(self, path: Path) -> None:
-        resolved = path.resolve()
-        root = self.config.service_state_root.resolve()
-        resolved.relative_to(root)
-
     @staticmethod
     def _count_files(root: Path, pattern: str) -> int:
         if not root.exists():
@@ -324,11 +214,3 @@ class OpsService:
     @staticmethod
     def _file_size(path: Path) -> int:
         return path.stat().st_size if path.is_file() else 0
-
-    @classmethod
-    def _path_size(cls, path: Path) -> int:
-        if path.is_file():
-            return cls._file_size(path)
-        if not path.is_dir():
-            return 0
-        return sum(cls._file_size(child) for child in path.rglob("*") if child.is_file())

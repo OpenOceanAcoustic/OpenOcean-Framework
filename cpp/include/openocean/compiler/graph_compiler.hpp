@@ -1,8 +1,10 @@
 #pragma once
+#include <chrono>
 /// @file graph_compiler.hpp
 /// @brief Blueprint Graph to ExecutionPlan compiler.
 
 #include <map>
+#include "openocean/concurrency/cancellation_token.hpp"
 #include <optional>
 #include <string>
 #include <vector>
@@ -25,6 +27,14 @@ struct CompileFieldBindingSpec {
 };
 
 struct CompileOptions {
+    std::size_t max_nodes = 10000;
+    std::size_t max_edges = 50000;
+    std::size_t max_analysis_bytes = 256U * 1024U * 1024U;
+    std::uint64_t timeout_ms = 30000;
+    concurrency::CancellationToken cancellation;
+    // Shared absolute preparation deadline; not part of semantic identity.
+    std::optional<std::chrono::steady_clock::time_point> analysis_deadline{};
+
     bool require_registered_pin_types = true;
     bool require_external_input_adapters = true;
     bool enforce_streaming_contracts = true;

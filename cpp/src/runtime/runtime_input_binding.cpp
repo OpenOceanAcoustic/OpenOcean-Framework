@@ -44,9 +44,12 @@ Status validate_domain_node_values(const compiler::PlanNode& node, RunContext& c
                 ErrorCode::kFieldMissing, "required contract object is unavailable",
                 "runtime.contract", node.node_id, pin.pin_id, pin.pin_id,
                 "Produce the complete declared contract object before activation.");
-        const auto bytes = ctx.get_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id);
+        const auto bytes = ctx.get_data_view(DataAddress{ContextAddress::root(),
+            Endpoint{contracts::NodeId(node.node_id), contracts::PinId(pin.pin_id)},
+            contracts::SchemaId(pin.schema_id), contracts::TypeId(pin.type_id)});
+        if (!bytes) return Status::Error(ErrorCode::kMissingDependency, "contract input was released before validation");
         auto value = contracts::parse_contract_json(
-            std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
         if (!value.ok())
             return Status::Error(
                 ErrorCode::kJsonSyntax,
@@ -107,10 +110,10 @@ Status materialize_direct_connection(const compiler::PlanEdge& edge, RunContext&
     if (!ctx.has_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id)) {
         return missing_upstream_payload_status(edge, upstream_schema);
     }
-    auto payload =
-        ctx.get_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id);
-    ctx.put_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id,
-                 std::move(payload));
+    auto shared = ctx.share_data(
+        DataAddress{ContextAddress::root(), Endpoint{contracts::NodeId(edge.from_node_id), contracts::PinId(edge.from_pin_id)}, contracts::SchemaId(upstream_schema), contracts::TypeId(edge.from_type_id)},
+        DataAddress{ContextAddress::root(), Endpoint{contracts::NodeId(edge.to_node_id), contracts::PinId(edge.to_pin_id)}, contracts::SchemaId(downstream_schema), contracts::TypeId(edge.to_type_id)});
+    if (!shared.ok()) return shared;
     auto attrs = connection_provenance_attributes(edge);
     attrs[connection_prefix(edge) + ".materialized"] = "true";
     ctx.merge_node_provenance_attributes(edge.to_node_id, std::move(attrs));

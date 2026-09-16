@@ -127,11 +127,13 @@ CompiledCallable identity_callable(std::string asset_id) {
     PlanNode entry;
     entry.node_id = "entry";
     entry.manifest_node_id = "Builtin.Language";
+    entry.plugin_id = "openocean.builtin";
     entry.language.kind = LanguageNodeKind::kEntry;
     entry.outputs.push_back(data_pin("value"));
     PlanNode result;
     result.node_id = "return";
     result.manifest_node_id = "Builtin.Language";
+    result.plugin_id = "openocean.builtin";
     result.language.kind = LanguageNodeKind::kReturn;
     result.inputs.push_back(data_pin("result"));
     PlanEdge pass;

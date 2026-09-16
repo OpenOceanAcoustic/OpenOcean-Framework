@@ -543,3 +543,47 @@ Maintain audit/structured-interfaces.json when a parser, serialization or compos
 key candidate changes. Each active candidate requires an owner, classification,
 reason and evidence; exceptions are explicit reviewed boundaries, not a generic
 utils escape hatch. The static inventory is not a runtime correctness proof.
+
+## Performance Ownership Rules
+
+Directory descriptions are immutable generation-scoped snapshots; executable integrity is
+checked within each run preparation. Keep request correlation independent of waiting,
+reserve bounded control capacity, and never replay timed-out mutations automatically.
+Read-only polling must not create durable writes. Retire active run objects only after
+history publication and owned cleanup; preserve failed publication ownership and admission.
+Evict only reconstructible caches, never published results or history references. Immutable
+payload references carry their resource lifetime; transport optimizations preserve physical
+values, provenance and cancellation/commit boundaries. Performance targets require measured
+evidence at the final source and dependency lock, separate from compilation.
+
+### Cancellation, observation and failure ownership
+
+Child activations share their parent's run control and resource budget. Recheck
+cancellation at atomic output commit; failed activations must not expose staged
+outputs. Owned asynchronous callbacks must finish before captured state is destroyed,
+including submission and cache-provider exception paths. Cache failure may fall back
+to computation with diagnostics, never manufacture successful output.
+
+Do not hold a session transaction while awaiting a host observation. Publish observations
+against the current record; unknown mutation outcomes retain correlation and ownership
+until reconciliation, rather than permitting automatic replay. Enforce upload limits
+while the multipart library receives bytes, before temporary storage has exceeded the
+limit. Cleanup errors preserve the original outcome and the still-owned resource.
+
+### Receipt and observation ownership
+
+A communication failure is not a computation terminal state. Keep last confirmed
+business state separate from transport health and reconciliation, retaining admission
+and resource ownership for unknown outcomes. Durable command claims bind request
+identity, semantic digest and host generation; claimed mutations never replay after
+a timeout, disconnect or restart. A submission acknowledgement is not proof that a
+run completed. Independent control I/O must remain usable under ordinary output
+backpressure. Publish bounded fallback errors without re-encoding the failing value.
+
+### Thread and deletion ownership
+
+A worker handle remains owned across join failure. Do not detach or release admission
+as a substitute for successful reclamation. Reaper failures retain diagnostics and
+block work whose safe reclamation cannot be guaranteed. Compatibility cleanup must
+not delete history, published results or author assets based on age or path labels.
+Resource deletion requires authoritative ownership and an exclusive reference check.

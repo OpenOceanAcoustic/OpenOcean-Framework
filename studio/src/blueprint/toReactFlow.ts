@@ -1,3 +1,5 @@
+import { parameterForms } from './parameterForm';
+import { cardParametersForNode } from './cardParameters';
 import { fieldPath, legacyFieldPath, SocketHandleRegistry } from './fieldPath';
 import type { Edge, Node } from '@xyflow/react';
 import type {
@@ -29,6 +31,7 @@ export function graphToReactFlow(
   const handles = new SocketHandleRegistry();
   const templates = options.nodeTemplates?.map(template => ({ ...template,
     sockets: template.sockets.map(socket => ({ ...socket, path: socket.path ? [...socket.path] : undefined })) }));
+  const templateIndex = indexTemplates(templates);
   const nodes: Node[] = graphNodes.map((node, index) => {
     const payload = options.payloadDrafts?.[node.id] ?? {};
     const base = {
@@ -38,7 +41,7 @@ export function graphToReactFlow(
         y: Number(node.metadata?.position_y ?? 100 + Math.floor(index / 3) * 260),
       },
     };
-    const template = templateForNode(node, templates);
+    const template = templateIndex.get(node);
     if (template?.category === 'flow') {
       return {
         ...base,
@@ -73,7 +76,7 @@ export function graphToReactFlow(
         ...pluginNodeData(
           node,
           options.pluginMetadata,
-          templates,
+          template,
           graph.execution_model === 'hybrid_token',
         ),
         authoringMetadata: node.metadata ?? {},
@@ -163,23 +166,20 @@ interface FieldBindingLike {
 function pluginNodeData(
   node: OpenOceanGraphNode,
   pluginMetadata?: Record<string, PluginInspectResponse>,
-  nodeTemplates?: BlueprintNodeTemplate[],
+  template?: BlueprintNodeTemplate,
   exposeExecSockets = false,
 ): PluginNodeData {
   const metadata = node.plugin_id && node.plugin_version
     ? pluginMetadata?.[pluginKey(node.plugin_id, node.plugin_version)]
     : undefined;
   const manifestNode = metadata?.manifest_json.nodes?.find((item) => item.id === node.manifest_node_id);
-  const template = nodeTemplates?.find((item) =>
-    item.plugin_id === node.plugin_id &&
-    item.plugin_version === node.plugin_version &&
-    item.manifest_node_id === node.manifest_node_id);
   const typeLabel = template?.display_name ?? manifestNode?.display_name ?? node.display_name
     ?? node.kind ?? node.executor_kind ?? node.id;
   const instanceAlias = typeof node.metadata?.ui?.instance_alias === 'string'
     ? node.metadata.ui.instance_alias.trim()
     : '';
   return {
+    cardParameters: cardParametersForNode(node.metadata?.ui?.card_profile, node.manifest_node_id),
     label: instanceAlias || typeLabel,
     typeLabel,
     instanceAlias,
@@ -196,7 +196,7 @@ function pluginNodeData(
     outputs: portsWithFields(node.outputs ?? [], metadata, template?.sockets),
     parameters: [...new Set(template?.sockets.filter(s => s.socket_kind === "parameter").map(s => s.pin_id))]
       .map(id => ({ id, label: "模型选项", schemaId: "", fields: (template?.sockets ?? [])
-        .filter(s => s.socket_kind === "parameter" && s.pin_id === id).map(socketField) })),
+        .filter(s => s.socket_kind === "parameter" && s.pin_id === id).map(s => socketField(s, metadata)) })),
     execInputs: exposeExecSockets ? template?.sockets.filter((socket) =>
       socket.direction === 'input' && socket.socket_kind === 'exec') : [],
     execOutputs: exposeExecSockets ? template?.sockets.filter((socket) =>
@@ -204,14 +204,30 @@ function pluginNodeData(
   };
 }
 
-function templateForNode(
-  node: OpenOceanGraphNode,
-  nodeTemplates?: BlueprintNodeTemplate[],
-): BlueprintNodeTemplate | undefined {
-  return nodeTemplates?.find((item) =>
-    item.plugin_id === node.plugin_id &&
-    item.plugin_version === node.plugin_version &&
-    item.manifest_node_id === node.manifest_node_id);
+function indexTemplates(nodeTemplates?: BlueprintNodeTemplate[]) {
+  const byPlugin = new Map<string, Map<string, Map<string, BlueprintNodeTemplate>>>();
+  for (const template of nodeTemplates ?? []) {
+    let byVersion = byPlugin.get(template.plugin_id);
+    if (!byVersion) {
+      byVersion = new Map();
+      byPlugin.set(template.plugin_id, byVersion);
+    }
+    let byManifestNode = byVersion.get(template.plugin_version);
+    if (!byManifestNode) {
+      byManifestNode = new Map();
+      byVersion.set(template.plugin_version, byManifestNode);
+    }
+    if (!byManifestNode.has(template.manifest_node_id)) {
+      byManifestNode.set(template.manifest_node_id, template);
+    }
+  }
+  return {
+    get(node: OpenOceanGraphNode) {
+      return byPlugin.get(String(node.plugin_id ?? ''))
+        ?.get(String(node.plugin_version ?? ''))
+        ?.get(String(node.manifest_node_id ?? ''));
+    },
+  };
 }
 
 function isValueControl(node: OpenOceanGraphNode): boolean {
@@ -267,14 +283,16 @@ function portsWithFields(
     typeId: port.type_id ?? '',
     wholeObject: sockets?.some(s => s.pin_id === port.id && s.field_path === "" && s.socket_kind === "data"),
     fields: sockets?.some(s => s.pin_id === port.id && s.field_path === "" && s.socket_kind === "data")
-      ? sockets.filter(s => s.pin_id === port.id && s.field_path !== "").map(socketField)
+      ? sockets.filter(s => s.pin_id === port.id && s.field_path !== "").map(s => socketField(s, metadata))
       : fieldsForSchema(metadata, port.schema_id),
     groups: groupsForSchema(metadata, port.schema_id),
   }));
 }
 
-function socketField(s: BlueprintSocketDescriptor) {
-  return { id: s.field_path, label: s.display_name || s.field_path, type: s.value_type,
+function socketField(s: BlueprintSocketDescriptor, metadata?: PluginInspectResponse) {
+  return { form: parameterForms(metadata, s.schema_id)?.[s.field_path],
+    path: s.path, defaultData: s.has_default ? s.default_data : undefined,
+    id: s.field_path, label: s.display_name || s.field_path, type: s.value_type,
     required: s.required, defaultValue: s.default_value, unit: s.unit, group: s.group, min: s.min, max: s.max,
     visibility: s.importance, importance: s.importance, widget: s.widget,
     connectable: s.connectable, enumValues: s.enum_values, description: s.description };

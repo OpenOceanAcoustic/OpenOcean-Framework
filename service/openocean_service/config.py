@@ -4,6 +4,7 @@ import os
 import platform
 import sys
 from dataclasses import dataclass, field
+from openocean_service.performance import PerformancePolicy
 from pathlib import Path
 
 
@@ -40,6 +41,7 @@ class ServiceConfig:
     target_arch: str = platform.machine() or "unknown"
     plugin_builder_path: Path | None = None
     ui_dist_root: Path | None = None
+    performance: PerformancePolicy = field(default_factory=PerformancePolicy.load)
     command_timeout_seconds: float = 120.0
     max_stdout_bytes: int = 8 * 1024 * 1024
     max_stderr_bytes: int = 256 * 1024
