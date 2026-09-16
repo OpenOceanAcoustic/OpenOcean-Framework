@@ -252,9 +252,9 @@ std::string HtmlReportBuilder::render(const provenance::RunSnapshot& snapshot) {
         << "section{margin:0 0 22px;}table{border-collapse:collapse;width:100%;background:#fff;}"
         << "th,td{border:1px solid #d9dee7;padding:7px "
            "9px;text-align:left;vertical-align:top;font-size:13px;}"
-        << "th{background:#eef2f6;font-weight:650;}.empty{color:#657286;font-style:italic;}"
-        << ".summary{max-width:960px;}.status{font-weight:700;}"
-        << "</style></head><body>\n";
+        << "th{background:#eef2f6;font-weight:650;}.empty{color:#657286;font-style:italic;}";
+    out << ".summary{max-width:960px;}.status{font-weight:700;}";
+    out << "</style></head><body>\n";
 
     out << "<h1>OpenOcean RunSnapshot Report</h1>\n";
     out << "<section class=\"summary\"><h2>Run Metadata</h2><table><tbody>\n";
