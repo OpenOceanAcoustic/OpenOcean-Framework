@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChartNoAxesCombined } from 'lucide-react';
+
 import { getOutputPreview } from '../../api/client';
+import { PanelEmptyState } from '../panels/PanelEmptyState';
 import type { SnapshotSummary } from '../scratch/scratchModel';
 import { cellBoundaries, parseScalarGrid, sampleIndices, type ScalarGrid } from './scalarGrid';
 
-export function ScalarGridPreview({ runId, outputs }: { runId: string; outputs: SnapshotSummary['outputs'] }) {
+export function PlotPanel({ runId, outputs }: { runId: string; outputs: SnapshotSummary['outputs'] }) {
   const available = outputs.filter(output => output.preview);
   const [selected, setSelected] = useState('');
   const output = available.find(item => item.id === selected) ?? available[0];
@@ -19,13 +22,23 @@ export function ScalarGridPreview({ runId, outputs }: { runId: string; outputs: 
     }).catch(error => { if (current) setLoaded({ key: requestKey, error: error instanceof Error ? error.message : String(error) }); });
     return () => { current = false; controller.abort(); };
   }, [runId, output?.id, output?.digest, requestKey]);
-  if (!output) return null;
+  if (!runId) {
+    return <PanelEmptyState icon={<ChartNoAxesCombined size={18} />} title="尚无可绘制的运行" detail="运行工作流后，可展示的结果会在此独立绘制。" />;
+  }
+  if (!output) {
+    return <PanelEmptyState icon={<ChartNoAxesCombined size={18} />} title="当前运行没有可绘制结果" detail="只有声明 openocean.scalar-grid.v1 展示格式的输出会出现在绘图控件中。" />;
+  }
   const current = loaded?.key === requestKey ? loaded : undefined;
-  return <section className="scalar-grid-preview" aria-label="网格结果预览">
-    <label>结果 <select value={output.id} onChange={event => setSelected(event.target.value)}>
-      {available.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}
-    </select></label>
-    {current?.error ? <p role="alert">{current.error}</p> : current?.grid ? <GridCanvas key={requestKey} grid={current.grid} /> : <p>正在读取已保存的结果…</p>}
+  return <section className="plot-panel" aria-label="绘图控件">
+    <div className="plot-panel-toolbar">
+      <label>数据输出 <select value={output.id} onChange={event => setSelected(event.target.value)}>
+        {available.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}
+      </select></label>
+      <span>{available.length} 个可绘制输出</span>
+    </div>
+    <div className="plot-panel-content">
+      {current?.error ? <p role="alert">{current.error}</p> : current?.grid ? <GridCanvas key={requestKey} grid={current.grid} /> : <p>正在读取已保存的结果…</p>}
+    </div>
   </section>;
 }
 function GridCanvas({ grid }: { grid: ScalarGrid }) {
@@ -58,11 +71,11 @@ function GridCanvas({ grid }: { grid: ScalarGrid }) {
   }, [grid, presentation]);
   const axis = (a: ScalarGrid['x']) => `${a.label} [${a.unit || '无量纲'}]：${a.values[0]} → ${a.values.at(-1)}`;
   const sampled = presentation.columns.length !== grid.x.values.length || presentation.rows.length !== grid.y.values.length;
-  return <figure style={{ margin: '8px 0' }}>
+  return <figure className="plot-grid">
     <figcaption>{grid.title ?? grid.value.label}</figcaption>
     <div>{axis(grid.y)}（上 → 下）</div>
     <canvas ref={canvas} width={640} height={320} role="img" aria-label={`${grid.value.label} 网格；灰色为无效数据`}
-      style={{ width: 'min(100%, 640px)', height: 'auto', display: 'block' }} onMouseMove={event => {
+      onMouseMove={event => {
         const bounds = event.currentTarget.getBoundingClientRect();
         const x = Math.max(0, presentation.x.findIndex(v => v > Math.max(0, Math.min(1 - Number.EPSILON, (event.clientX - bounds.left) / bounds.width))) - 1);
         const y = Math.max(0, presentation.y.findIndex(v => v > Math.max(0, Math.min(1 - Number.EPSILON, (event.clientY - bounds.top) / bounds.height))) - 1);

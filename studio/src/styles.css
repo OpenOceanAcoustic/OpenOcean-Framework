@@ -1703,6 +1703,101 @@ button {
 .segmented.compact button { min-width: 68px; min-height: 26px; }
 .studio-output-content { overflow: auto; margin: 0; padding: 9px 12px; color: #34495b; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 Consolas, "Cascadia Code", monospace; }
 
+.plot-panel {
+  display: grid;
+  grid-template-rows: 38px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  color: #34495b;
+}
+
+.plot-panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #d2dbe3;
+  padding: 5px 10px;
+  background: #edf2f5;
+  color: #718191;
+  font-size: 10px;
+}
+
+.plot-panel-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.plot-panel-toolbar select {
+  min-width: 180px;
+  max-width: min(480px, 50vw);
+  height: 27px;
+  border: 1px solid #b8c4cf;
+  border-radius: 4px;
+  background: #fff;
+  color: #263746;
+  font-size: 11px;
+}
+
+.plot-panel-content {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.plot-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 660px) minmax(220px, 1fr);
+  gap: 4px 18px;
+  align-items: start;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.plot-grid figcaption {
+  grid-column: 1 / -1;
+  color: #263746;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.plot-grid canvas {
+  grid-column: 1;
+  width: min(100%, 640px);
+  height: auto;
+  border: 1px solid #c3ced8;
+  background: #fff;
+}
+
+.plot-grid > div,
+.plot-grid > output {
+  grid-column: 2;
+}
+
+.plot-grid > div:first-of-type {
+  grid-column: 1;
+}
+
+.plot-grid output {
+  min-height: 32px;
+  border-radius: 4px;
+  padding: 7px 8px;
+  background: #e8eef3;
+  color: #263746;
+}
+
+@media (max-width: 900px) {
+  .plot-grid { grid-template-columns: minmax(0, 1fr); }
+  .plot-grid > div,
+  .plot-grid > output,
+  .plot-grid canvas { grid-column: 1; }
+  .plot-panel-toolbar > span { display: none; }
+}
+
 .problem-row { grid-template-columns: 68px minmax(0, 1fr) 120px; }
 .problem-row strong { text-transform: uppercase; font-size: 9px; }
 .problem-row.error strong { color: #b91c1c; }

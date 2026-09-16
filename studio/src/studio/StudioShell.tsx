@@ -4,6 +4,7 @@ import {
   Braces,
   Boxes,
   Bug,
+  ChartNoAxesCombined,
   ChevronDown,
   CircleAlert,
   Clock3,
@@ -33,6 +34,7 @@ interface StudioShellProps {
   callStack: ReactNode;
   problems: ReactNode;
   output: ReactNode;
+  plot: ReactNode;
   history: ReactNode;
   trace: ReactNode;
   simulation: ReactNode;
@@ -53,6 +55,7 @@ const rightTabs: Array<{ id: RightPanelId; label: string; icon: typeof Braces }>
 const bottomTabs: Array<{ id: BottomPanelId; label: string; icon: typeof CircleAlert }> = [
   { id: 'problems', label: '问题', icon: CircleAlert },
   { id: 'output', label: '输出', icon: TerminalSquare },
+  { id: 'plot', label: '绘图', icon: ChartNoAxesCombined },
   { id: 'history', label: '历史', icon: FileClock },
   { id: 'trace', label: '运行追踪', icon: Activity },
   { id: 'simulation', label: '仿真', icon: Clock3 },
@@ -333,6 +336,7 @@ function rightContent(panel: RightPanelId, props: StudioShellProps): ReactNode {
 
 function bottomContent(panel: BottomPanelId, props: StudioShellProps): ReactNode {
   if (panel === 'output') return props.output;
+  if (panel === 'plot') return props.plot;
   if (panel === 'history') return props.history;
   if (panel === 'trace') return props.trace;
   if (panel === 'simulation') return props.simulation;

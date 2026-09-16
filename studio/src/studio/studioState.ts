@@ -1,7 +1,7 @@
 export type WorkspaceMode = 'scratch' | 'project';
 export type LeftPanelId = 'project' | 'library';
 export type RightPanelId = 'inspector' | 'breakpoints' | 'watch' | 'call-stack';
-export type BottomPanelId = 'problems' | 'output' | 'history' | 'trace' | 'simulation';
+export type BottomPanelId = 'problems' | 'output' | 'plot' | 'history' | 'trace' | 'simulation';
 export type ServiceHealth = 'connecting' | 'ready' | 'degraded';
 export type PanelAvailability = 'loading' | 'ready' | 'empty' | 'degraded';
 
