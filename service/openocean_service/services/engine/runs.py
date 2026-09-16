@@ -36,7 +36,6 @@ class RunsService:
         record = self.store.get_session(session_id)
         if record.active_run_id or self.store.history_index.blocking_run(session_id):
             raise ValueError("session already has an active run or an unresolved historical run")
-        self.host_documents._ensure_host_session(record)
         run = self.store.create_run(run_id, session_id)
         with self._pending_submission(run):
             snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
@@ -83,7 +82,6 @@ class RunsService:
         record = self.store.get_session(session_id)
         if record.active_run_id or self.store.history_index.blocking_run(session_id):
             raise ValueError("session already has an active run or an unresolved historical run")
-        self.host_documents._ensure_host_session(record)
         self.host_documents._sync_graph_or_sample_to_host(record)
         run = self.store.create_run(request.get("run_id"), session_id)
         with self._pending_submission(run):
@@ -372,5 +370,4 @@ class RunsService:
                 session.lifecycle = run.lifecycle
                 session.active_run_id = run.run_id
                 self.store.save_session(session)
-
 

@@ -23,6 +23,7 @@
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/runtime/scheduler.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 using namespace openocean;
 using namespace openocean::runtime;
@@ -167,6 +168,30 @@ TEST_CASE("DAGExecutor: 单节点计划执行成功", "[runtime]") {
     REQUIRE(result.total_tasks == 1);
     REQUIRE(result.succeeded == 1);
     REQUIRE(executed.load());
+}
+
+TEST_CASE("DAGExecutor traces scheduler state changes instead of polling heartbeats",
+          "[runtime][trace][performance]") {
+    TempDir directory;
+    trace::TraceSessionConfig config;
+    config.output_path = directory.root / "scheduler.ootrace";
+
+    DAGExecutor executor;
+    RunContext ctx("run-scheduler-trace", "scheduler-trace");
+    ctx.set_trace_recorder(std::make_shared<trace::TraceRecorder>(config));
+    SimpleExecutionPlan plan{
+        "scheduler-trace",
+        {{1, "slow-node", {}, [] { std::this_thread::sleep_for(std::chrono::milliseconds(55)); }}},
+    };
+
+    REQUIRE(executor.execute(plan, ctx).all_succeeded);
+    REQUIRE(ctx.finalize_trace().ok());
+    const auto artifact = trace::read_trace_artifact(config.output_path);
+    REQUIRE(artifact.ok());
+    const auto scheduler_events = std::count_if(
+        artifact.value().events.begin(), artifact.value().events.end(),
+        [](const auto& event) { return event.name == "scheduler.ready_batch"; });
+    CHECK(scheduler_events == 2);
 }
 
 TEST_CASE("DAGExecutor: 三节点线性 DAG 按序执行", "[runtime]") {

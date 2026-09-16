@@ -93,6 +93,16 @@ function(oo_apply_compiler_warnings target_name)
         endif()
         if(OPENOCEAN_WERROR)
             target_compile_options(${target_name} PRIVATE -Werror)
+            # GCC 15 reports optimizer-only false positives while inlining
+            # nlohmann/json and std::variant. Keep those diagnostics visible
+            # without preventing an optimized product build.
+            if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+               AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
+                target_compile_options(${target_name} PRIVATE
+                    -Wno-error=null-dereference
+                    -Wno-error=free-nonheap-object
+                )
+            endif()
         endif()
     endif()
 endfunction()

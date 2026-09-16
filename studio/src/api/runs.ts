@@ -29,7 +29,9 @@ export async function startRun(
       run_id: runId,
       workflow_name: workflowName,
       write_report: true,
-      write_trace: true,
+      // Full traces are diagnostic artifacts. Debug runs opt in separately;
+      // normal runs keep the event stream without paying trace sampling/I/O cost.
+      write_trace: false,
     }),
   });
   await ensureOk(response, 'run start failed');

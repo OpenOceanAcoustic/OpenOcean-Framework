@@ -41,9 +41,22 @@
 namespace openocean::runtime {
 namespace detail {}
 using namespace detail;
+namespace {
+struct SchedulerTraceState {
+    std::size_t ready_count = 0;
+    std::size_t pending_count = 0;
+    int running_count = 0;
+
+    [[nodiscard]] bool operator==(const SchedulerTraceState&) const noexcept = default;
+};
+
 void record_scheduler_batch_trace(RunContext& ctx, std::size_t ready_count,
-                                  std::size_t pending_count, int running_count) {
+                                  std::size_t pending_count, int running_count,
+                                  std::optional<SchedulerTraceState>& previous) {
     if (!ctx.trace_enabled()) return;
+    const SchedulerTraceState current{ready_count, pending_count, running_count};
+    if (previous == current) return;
+    previous = current;
     trace::TraceEvent event;
     event.channel = trace::TraceChannel::kScheduler;
     event.importance = trace::TraceImportance::kTelemetry;
@@ -53,6 +66,7 @@ void record_scheduler_batch_trace(RunContext& ctx, std::size_t ready_count,
     event.attributes.emplace("running_count", std::to_string(running_count));
     (void)ctx.record_trace_event(std::move(event));
 }
+}  // namespace
 
 ExecutionResult DAGExecutor::execute(const SimpleExecutionPlan& plan, RunContext& ctx) {
     ExecutionResult result;
@@ -223,10 +237,12 @@ ExecutionResult DAGExecutor::execute(const SimpleExecutionPlan& plan, RunContext
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
     });
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.workflow_name);
+    std::optional<SchedulerTraceState> scheduler_trace_state;
     if (!mark_paused_boundary()) {
         auto initial = scheduler.take_ready_tasks();
         record_scheduler_batch_trace(ctx, initial.size(), scheduler.pending_count(),
-                                     running.load(std::memory_order_acquire));
+                                     running.load(std::memory_order_acquire),
+                                     scheduler_trace_state);
         for (auto id : initial) {
             if (ctx.pause_requested()) break;
             submit_ready(id);
@@ -246,7 +262,8 @@ ExecutionResult DAGExecutor::execute(const SimpleExecutionPlan& plan, RunContext
 
         auto batch = scheduler.take_ready_tasks();
         record_scheduler_batch_trace(ctx, batch.size(), scheduler.pending_count(),
-                                     running.load(std::memory_order_acquire));
+                                     running.load(std::memory_order_acquire),
+                                     scheduler_trace_state);
         for (auto id : batch) {
             if (ctx.pause_requested()) break;
             submit_ready(id);
@@ -946,10 +963,12 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
     });
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.id);
+    std::optional<SchedulerTraceState> scheduler_trace_state;
     if (!mark_paused_boundary()) {
         auto initial = scheduler.take_ready_tasks();
         record_scheduler_batch_trace(ctx, initial.size(), scheduler.pending_count(),
-                                     running.load(std::memory_order_acquire));
+                                     running.load(std::memory_order_acquire),
+                                     scheduler_trace_state);
         for (auto id : initial) {
             if (ctx.pause_requested()) break;
             submit_ready(id);
@@ -968,7 +987,8 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
 
         auto batch = scheduler.take_ready_tasks();
         record_scheduler_batch_trace(ctx, batch.size(), scheduler.pending_count(),
-                                     running.load(std::memory_order_acquire));
+                                     running.load(std::memory_order_acquire),
+                                     scheduler_trace_state);
         for (auto id : batch) {
             if (ctx.pause_requested()) break;
             submit_ready(id);

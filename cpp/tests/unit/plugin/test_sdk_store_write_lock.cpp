@@ -82,9 +82,12 @@ TEST_CASE("SDK writer lock is released by the OS when its process dies",
         ::close(ready[0]);
         auto writer = PluginStoreWriteGuard::acquire(root);
         const char result = writer.ok() ? '1' : '0';
-        (void)::write(ready[1], &result, 1);
+        ssize_t written = 0;
+        do {
+            written = ::write(ready[1], &result, 1);
+        } while (written < 0 && errno == EINTR);
         ::close(ready[1]);
-        if (!writer.ok()) ::_exit(1);
+        if (!writer.ok() || written != 1) ::_exit(1);
         for (;;) ::pause();
     }
     ::close(ready[1]);
