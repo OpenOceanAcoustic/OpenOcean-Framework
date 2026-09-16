@@ -388,7 +388,7 @@ enum class MappingAccess : std::uint8_t {
                          "Check OS shared memory limits and retry."));
     }
 #else
-    struct stat info{};
+    struct stat info {};
     if (::fstat(handle->get(), &info) != 0 || info.st_size < 0 ||
         static_cast<std::uintmax_t>(info.st_size) !=
             static_cast<std::uintmax_t>(bytes + kSharedArtifactHeaderBytes)) {
@@ -717,8 +717,10 @@ Result<SharedArtifactMapping> SharedArtifactStore::map_for_read(
     const auto current = state->by_lease.find(lease);
     if (state->closed || state->generation != generation || current == state->by_lease.end() ||
         current->second.handle != record.handle || !current->second.committed ||
-        current->second.allocation.expires_at <= std::chrono::steady_clock::now() || current->second.allocation.descriptor != descriptor)
-        return Result<SharedArtifactMapping>::Error(ErrorCode::kInvalidArgument, "artifact lease changed during read verification");
+        current->second.allocation.expires_at <= std::chrono::steady_clock::now() ||
+        current->second.allocation.descriptor != descriptor)
+        return Result<SharedArtifactMapping>::Error(
+            ErrorCode::kInvalidArgument, "artifact lease changed during read verification");
     return mapping;
 }
 
@@ -777,7 +779,8 @@ Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
     if (state->closed || state->generation != generation || current == state->by_lease.end() ||
         current->second.handle != record.handle || current->second.committed ||
         current->second.allocation.expires_at <= std::chrono::steady_clock::now())
-        return Status::Error(ErrorCode::kInvalidArgument, "artifact lease changed during commit verification");
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "artifact lease changed during commit verification");
     // Retain opaque legacy producer labels, but always capture the bytes' actual
     // identity so later reads detect corruption even with an unverified label.
     current->second.content_hash = actual_hash;

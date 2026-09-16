@@ -1,5 +1,4 @@
 #pragma once
-#include "response_encoding.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -7,6 +6,8 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+
+#include "response_encoding.hpp"
 namespace openocean::app_host {
 class ResponsePublisher {
 public:
@@ -20,8 +21,12 @@ public:
     void publish(const nlohmann::ordered_json& response, Clock::time_point deadline);
     void close() noexcept;
     bool failed() const noexcept { return failed_.load(); }
+
 private:
-    struct Pending { std::string line; Clock::time_point deadline; };
+    struct Pending {
+        std::string line;
+        Clock::time_point deadline;
+    };
     void write_loop() noexcept;
     const std::size_t frame_limit_, byte_limit_, count_limit_;
     const std::chrono::milliseconds write_timeout_;
@@ -34,4 +39,4 @@ private:
     bool closing_ = false;
     std::thread thread_;
 };
-}
+}  // namespace openocean::app_host

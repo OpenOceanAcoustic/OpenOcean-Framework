@@ -67,6 +67,9 @@
     ],
     "test_domain_contract": [
       "runtime"
+    ],
+    "test_sdk_structured_codecs": [
+      "application"
     ]
   },
   "implementation_libraries": [

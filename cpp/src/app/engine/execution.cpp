@@ -46,12 +46,16 @@ using Json = nlohmann::ordered_json;
 Status RunService::check_archived_identity(const RunOptions& options) const {
     auto archived = history.contains(options.run_id);
     if (!archived.ok()) return archived.status();
-    if (archived.value()) return app_status(ErrorCode::kInvalidArgument,
-        "run id belongs to existing history; choose a new run id", "run_id", "Use a new immutable run identity.");
+    if (archived.value())
+        return app_status(ErrorCode::kInvalidArgument,
+                          "run id belongs to existing history; choose a new run id", "run_id",
+                          "Use a new immutable run identity.");
     if (options.debug_config) {
         auto debugging = history.debug(options.debug_config->debug_session_id);
-        if (debugging.ok()) return app_status(ErrorCode::kInvalidArgument,
-            "debug session id belongs to durable history", "debug_session_id", "Use a new debug identity.");
+        if (debugging.ok())
+            return app_status(ErrorCode::kInvalidArgument,
+                              "debug session id belongs to durable history", "debug_session_id",
+                              "Use a new debug identity.");
         if (debugging.status().code() != ErrorCode::kFileNotFound) return debugging.status();
     }
     return Status::Ok();
@@ -135,7 +139,10 @@ Result<EngineRunStatus> RunService::run_blocking(const std::string& session_id,
     }
     run->resources->cache = std::move(selected_cache).value();
     auto status = execute_run_safely(session_id, run, std::move(document), options);
-    { std::lock_guard lock(mutex); run->worker_joined = true; }
+    {
+        std::lock_guard lock(mutex);
+        run->worker_joined = true;
+    }
     finished_worker(run);
     return Result<EngineRunStatus>::Ok(std::move(status));
 }
@@ -185,8 +192,9 @@ Status RunService::request_cancel(const std::string& run_id) {
     auto& run = *record;
     if (run.status.lifecycle == SessionLifecycle::kPaused) {
         const auto owner = sessions.entries.find(lookup_session_id(run.status.session_id));
-        if (run.checkpoint_transition || run.recovery_in_progress || owner == sessions.entries.end() ||
-            owner->second.transaction_in_progress || owner->second.edit_in_progress ||
+        if (run.checkpoint_transition || run.recovery_in_progress ||
+            owner == sessions.entries.end() || owner->second.transaction_in_progress ||
+            owner->second.edit_in_progress ||
             owner->second.summary.lifecycle != SessionLifecycle::kPaused ||
             owner->second.summary.last_snapshot_path != run.status.snapshot_path) {
             return app_status(ErrorCode::kResourceExhausted,
@@ -458,33 +466,33 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
     const auto run_id = options.run_id;
     RunExecutionSinks sinks;
     sinks.event = [this, run](const runtime::ExecutionEvent& event) {
-      try {
-        std::lock_guard order(run->event_order);
-        EngineEvent copy;
-        {
-            std::lock_guard lock(mutex);
-            append_event_locked(run, event);
-            copy = run->events.back();
-            sample_resources_locked("runtime.event");
-        }
-        auto saved = run->event_journal->append(copy);
-        if (!saved.ok()) {
-            // Event delivery must return so Scheduler can finish task accounting.
-            // The poisoned journal prevents successful history publication/reaping.
+        try {
+            std::lock_guard order(run->event_order);
+            EngineEvent copy;
+            {
+                std::lock_guard lock(mutex);
+                append_event_locked(run, event);
+                copy = run->events.back();
+                sample_resources_locked("runtime.event");
+            }
+            auto saved = run->event_journal->append(copy);
+            if (!saved.ok()) {
+                // Event delivery must return so Scheduler can finish task accounting.
+                // The poisoned journal prevents successful history publication/reaping.
+                run->control->request_cancel();
+                std::lock_guard lock(mutex);
+                run->faults.set(RunFaultKind::kJournal, saved.code() == ErrorCode::kIoError);
+                if (!run->event_journal_failed) {
+                    run->event_journal_failed = true;
+                    run->status.diagnostics.push_back(diagnostics::Diagnostic::from_status(saved));
+                }
+            }
+        } catch (...) {
             run->control->request_cancel();
             std::lock_guard lock(mutex);
-            run->faults.set(RunFaultKind::kJournal, saved.code() == ErrorCode::kIoError);
-            if (!run->event_journal_failed) {
-                run->event_journal_failed = true;
-                run->status.diagnostics.push_back(diagnostics::Diagnostic::from_status(saved));
-            }
+            run->faults.set(RunFaultKind::kJournal, false);
+            run->event_journal_failed = true;
         }
-      } catch (...) {
-        run->control->request_cancel();
-        std::lock_guard lock(mutex);
-        run->faults.set(RunFaultKind::kJournal, false);
-        run->event_journal_failed = true;
-      }
     };
     sinks.simulation = [this, run](const simulation::SimulationStatus& status) {
         std::lock_guard lock(mutex);
@@ -591,7 +599,10 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
         }
     }
     publish_history(run);
-    { std::lock_guard lock(mutex); final_status = run->status; }
+    {
+        std::lock_guard lock(mutex);
+        final_status = run->status;
+    }
     return final_status;
 }
 
@@ -633,7 +644,8 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
             app_status(ErrorCode::kInvalidArgument, "run id is invalid", "run_id",
                        "Use letters, digits, dot, dash or underscore."));
     }
-    if (runs.contains(lookup_run_id(options.run_id)) || retired_run_ids.contains(lookup_run_id(options.run_id)))
+    if (runs.contains(lookup_run_id(options.run_id)) ||
+        retired_run_ids.contains(lookup_run_id(options.run_id)))
         return Result<std::shared_ptr<RunRecord>>::Error(
             app_status(ErrorCode::kInvalidArgument, "run id was already used: " + options.run_id,
                        "run_id", "Use a new run id; existing run history is immutable."));
@@ -663,12 +675,14 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
     run->simulation_control = std::make_shared<simulation::SimulationEventControl>();
     if (options.debug_config.has_value()) {
         if (used_debug_ids.contains(options.debug_config->debug_session_id))
-            return Result<std::shared_ptr<RunRecord>>::Error(app_status(ErrorCode::kInvalidArgument,
-                "debug session id was already used", "debug_session_id", "Use a new debug identity."));
+            return Result<std::shared_ptr<RunRecord>>::Error(
+                app_status(ErrorCode::kInvalidArgument, "debug session id was already used",
+                           "debug_session_id", "Use a new debug identity."));
         for (const auto& [id, active] : runs) {
             (void)id;
             if (active->debug_session_id == options.debug_config->debug_session_id)
-                return Result<std::shared_ptr<RunRecord>>::Error(ErrorCode::kInvalidArgument,
+                return Result<std::shared_ptr<RunRecord>>::Error(
+                    ErrorCode::kInvalidArgument,
                     "debug session id is already owned by another run");
         }
         options.debug_config->run_id = options.run_id;
@@ -687,7 +701,8 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
     run->status.trace_path = options.trace_path;
 
     run->resources->cache = resources.cache;
-    run->resources->inline_budget = std::make_shared<memory::BufferBudget>(config.performance.inline_run_bytes, resources.inline_budget);
+    run->resources->inline_budget = std::make_shared<memory::BufferBudget>(
+        config.performance.inline_run_bytes, resources.inline_budget);
     run->event_journal = std::make_shared<RunEventJournal>(
         config.workspace_root / "run_history", options.run_id, config.event_ring_capacity,
         static_cast<std::size_t>(config.performance.history_cache_bytes));
@@ -729,23 +744,42 @@ Status RunService::request_shutdown() try {
     {
         std::lock_guard lock(mutex);
         shutting_down = true;
-        for (const auto& [id, run] : runs) { (void)id; owned.push_back(run); }
+        for (const auto& [id, run] : runs) {
+            (void)id;
+            owned.push_back(run);
+        }
     }
     bool failed = false;
     for (const auto& run : owned) {
         // Each owner must receive cancellation even if another callback fails.
-        try { if (run->control) run->control->request_cancel(); } catch (...) { failed = true; }
-        try { if (run->debug_controller) (void)run->debug_controller->cancel(); } catch (...) { failed = true; }
-        try { if (run->simulation_control) run->simulation_control->close(); } catch (...) { failed = true; }
+        try {
+            if (run->control) run->control->request_cancel();
+        } catch (...) {
+            failed = true;
+        }
+        try {
+            if (run->debug_controller) (void)run->debug_controller->cancel();
+        } catch (...) {
+            failed = true;
+        }
+        try {
+            if (run->simulation_control) run->simulation_control->close();
+        } catch (...) {
+            failed = true;
+        }
     }
-    return failed ? Status::Error(ErrorCode::kInternal, "Some shutdown callbacks failed; resource ownership is retained")
+    return failed ? Status::Error(ErrorCode::kInternal,
+                                  "Some shutdown callbacks failed; resource ownership is retained")
                   : Status::Ok();
 } catch (const std::exception& error) {
     return Status::Error(ErrorCode::kInternal, error.what());
 }
 
 RunService::~RunService() {
-    { std::lock_guard lock(mutex); stop_reaper = true; }
+    {
+        std::lock_guard lock(mutex);
+        stop_reaper = true;
+    }
     completed_condition.notify_all();
     if (reaper.joinable()) reaper.join();
     // Destruction requires external callers to have stopped using the engine.
@@ -851,15 +885,17 @@ void RunService::publish_history(const std::shared_ptr<RunRecord>& run) {
         events.dropped_count = run->dropped_events;
     }
     auto saved = journal_failed
-        ? Status::Error(ErrorCode::kIoError, "run event journal failed; history requires reconciliation")
-        : (run->event_journal ? run->event_journal->finish() : Status::Ok());
+                     ? Status::Error(ErrorCode::kIoError,
+                                     "run event journal failed; history requires reconciliation")
+                     : (run->event_journal ? run->event_journal->finish() : Status::Ok());
     if (saved.ok() && run->debug_controller)
-        saved = history.publish_debug({run->debug_controller->status(), run->debug_controller->call_stack(), run->debug_controller->watch_values()});
+        saved = history.publish_debug({run->debug_controller->status(),
+                                       run->debug_controller->call_stack(),
+                                       run->debug_controller->watch_values()});
     if (saved.ok())
-        saved = history.publish(
-            status, events,
-            run->event_journal ? run->event_journal->segment_records()
-                               : std::vector<RunEventSegment>{});
+        saved = history.publish(status, events,
+                                run->event_journal ? run->event_journal->segment_records()
+                                                   : std::vector<RunEventSegment>{});
     std::lock_guard lock(mutex);
     if (!saved.ok()) {
         if (!journal_failed) {
@@ -880,20 +916,28 @@ void RunService::publish_history(const std::shared_ptr<RunRecord>& run) {
 void RunService::finished_worker(const std::shared_ptr<RunRecord>& run) noexcept {
     try {
         bool published;
-        { std::lock_guard lock(mutex); published = run->history_published; }
+        {
+            std::lock_guard lock(mutex);
+            published = run->history_published;
+        }
         if (!published) publish_history(run);
         std::lock_guard lock(mutex);
         completed_workers.push_back(run);
         completed_condition.notify_one();
-    } catch (...) { std::lock_guard lock(mutex); run->faults.set(RunFaultKind::kUnexpected); }
+    } catch (...) {
+        std::lock_guard lock(mutex);
+        run->faults.set(RunFaultKind::kUnexpected);
+    }
 }
 void RunService::reap_completed_workers() { completed_condition.notify_one(); }
 Status RunService::retry_faults(const std::string& run_id) {
     std::lock_guard lock(mutex);
     const auto found = runs.find(lookup_run_id(run_id));
-    if (found == runs.end()) return Status::Error(ErrorCode::kFileNotFound, "Fault owner not found");
+    if (found == runs.end())
+        return Status::Error(ErrorCode::kFileNotFound, "Fault owner not found");
     auto& run = *found->second;
-    if ((!run.worker_joined && !run.faults.records[static_cast<std::size_t>(RunFaultKind::kWorkerJoin)].active) ||
+    if ((!run.worker_joined &&
+         !run.faults.records[static_cast<std::size_t>(RunFaultKind::kWorkerJoin)].active) ||
         run.recovery_in_progress || run.checkpoint_transition)
         return Status::Error(ErrorCode::kResourceExhausted, "Run work or recovery is still active");
     run.faults.attempts = 0;
@@ -911,22 +955,37 @@ void RunService::reap_loop() {
             for (;;) {
                 if (stop_reaper) return;
                 if (!completed_workers.empty()) {
-                    run = completed_workers.front(); completed_workers.pop_front();
+                    run = completed_workers.front();
+                    completed_workers.pop_front();
                     run->recovery_in_progress = true;
                     break;
                 }
                 auto next = Clock::time_point::max();
                 for (const auto& [id, candidate] : runs) {
                     (void)id;
-                    const bool pending_join = candidate->faults.records[static_cast<std::size_t>(RunFaultKind::kWorkerJoin)].active;
-                    if ((!candidate->worker_joined && !pending_join) || candidate->recovery_in_progress || candidate->checkpoint_transition ||
-                        !candidate->faults.any() || candidate->faults.attempts >= 5) continue;
-                    if (candidate->faults.retry_after <= Clock::now()) { run = candidate; break; }
+                    const bool pending_join =
+                        candidate->faults
+                            .records[static_cast<std::size_t>(RunFaultKind::kWorkerJoin)]
+                            .active;
+                    if ((!candidate->worker_joined && !pending_join) ||
+                        candidate->recovery_in_progress || candidate->checkpoint_transition ||
+                        !candidate->faults.any() || candidate->faults.attempts >= 5)
+                        continue;
+                    if (candidate->faults.retry_after <= Clock::now()) {
+                        run = candidate;
+                        break;
+                    }
                     next = std::min(next, candidate->faults.retry_after);
                 }
-                if (run) { retry = true; run->recovery_in_progress = true; break; }
-                if (next == Clock::time_point::max()) completed_condition.wait(lock);
-                else completed_condition.wait_until(lock, next);
+                if (run) {
+                    retry = true;
+                    run->recovery_in_progress = true;
+                    break;
+                }
+                if (next == Clock::time_point::max())
+                    completed_condition.wait(lock);
+                else
+                    completed_condition.wait_until(lock, next);
             }
         }
         // Keep the handle in its registered owner even if join throws. The
@@ -944,8 +1003,9 @@ void RunService::reap_loop() {
             run->faults.set(RunFaultKind::kWorkerJoin);
             run->recovery_in_progress = false;
             ++run->faults.attempts;
-            run->faults.retry_after = Clock::now() + std::chrono::seconds(
-                std::min<std::uint32_t>(30, 1U << std::min<std::uint32_t>(run->faults.attempts - 1, 5)));
+            run->faults.retry_after =
+                Clock::now() + std::chrono::seconds(std::min<std::uint32_t>(
+                                   30, 1U << std::min<std::uint32_t>(run->faults.attempts - 1, 5)));
             continue;
         }
         if (retry) {
@@ -953,9 +1013,12 @@ void RunService::reap_loop() {
                 bool cleanup;
                 {
                     std::lock_guard lock(mutex);
-                    cleanup = run->status.lifecycle != SessionLifecycle::kPaused &&
-                        (run->faults.records[static_cast<std::size_t>(RunFaultKind::kCleanup)].active ||
-                         run->faults.records[static_cast<std::size_t>(RunFaultKind::kUnexpected)].active);
+                    cleanup =
+                        run->status.lifecycle != SessionLifecycle::kPaused &&
+                        (run->faults.records[static_cast<std::size_t>(RunFaultKind::kCleanup)]
+                             .active ||
+                         run->faults.records[static_cast<std::size_t>(RunFaultKind::kUnexpected)]
+                             .active);
                 }
                 if (cleanup && run->resources) {
                     run->resources->process_pool.shutdown();
@@ -965,8 +1028,8 @@ void RunService::reap_loop() {
                     const auto artifacts = run->resources->shared_artifacts.stats();
                     if (run->resources->temp_resources.cleanup_status().ok() &&
                         run->resources->temp_resources.active_resource_count() == 0 &&
-                        processes.active_workers == 0 && processes.idle_workers == 0 && processes.active_leases == 0 &&
-                        artifacts.active_allocations == 0) {
+                        processes.active_workers == 0 && processes.idle_workers == 0 &&
+                        processes.active_leases == 0 && artifacts.active_allocations == 0) {
                         std::lock_guard lock(mutex);
                         run->faults.clear(RunFaultKind::kCleanup);
                         run->faults.clear(RunFaultKind::kUnexpected);
@@ -976,14 +1039,20 @@ void RunService::reap_loop() {
                     std::lock_guard order(run->event_order);
                     bool journal_failed;
                     std::uint64_t expected;
-                    { std::lock_guard lock(mutex); journal_failed = run->event_journal_failed; expected = run->next_sequence; }
+                    {
+                        std::lock_guard lock(mutex);
+                        journal_failed = run->event_journal_failed;
+                        expected = run->next_sequence;
+                    }
                     if (journal_failed && run->event_journal) {
                         const auto recovered = run->event_journal->recover(expected);
                         std::lock_guard lock(mutex);
                         if (recovered.ok()) {
                             run->event_journal_failed = false;
                             run->faults.clear(RunFaultKind::kJournal);
-                        } else run->faults.set(RunFaultKind::kJournal, recovered.code() == ErrorCode::kIoError);
+                        } else
+                            run->faults.set(RunFaultKind::kJournal,
+                                            recovered.code() == ErrorCode::kIoError);
                     }
                 }
                 // Republish already-computed facts, never rerun the graph.
@@ -999,8 +1068,9 @@ void RunService::reap_loop() {
             run->recovery_in_progress = false;
             if (retry) {
                 ++run->faults.attempts;
-                run->faults.retry_after = Clock::now() + std::chrono::seconds(
-                    std::min<std::uint32_t>(30, 1U << std::min<std::uint32_t>(run->faults.attempts, 5)));
+                run->faults.retry_after =
+                    Clock::now() + std::chrono::seconds(std::min<std::uint32_t>(
+                                       30, 1U << std::min<std::uint32_t>(run->faults.attempts, 5)));
             }
             if (run->admission_owned && run->history_published && !run->faults.any()) {
                 --admitted_runs;
@@ -1073,4 +1143,4 @@ bool RunService::has_faults_locked(bool storage_only) const noexcept {
     }
     return false;
 }
-}
+}  // namespace openocean::app::engine

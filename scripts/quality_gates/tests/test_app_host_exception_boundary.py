@@ -2,13 +2,14 @@
 from pathlib import Path
 import shutil
 import subprocess
-import pytest
+import tempfile
+import unittest
 
 
-def test_scheduler_contains_encoding_failure_and_returns_ownership(tmp_path):
+def _run_scheduler_regression(tmp_path: Path) -> None:
     compiler = shutil.which('c++')
     if not compiler:
-        pytest.skip('A C++20 compiler is required for the isolated transport regression')
+        raise unittest.SkipTest('A C++20 compiler is required for the isolated transport regression')
     root = Path(__file__).resolve().parents[3]
     source = tmp_path / 'regression.cpp'
     source.write_text(r'''
@@ -53,3 +54,9 @@ int main() {
                str(root/'cpp/tools/openocean_app_host/response_encoding.cpp'), '-o', str(binary)]
     subprocess.run(command, check=True, capture_output=True, text=True, timeout=60)
     subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=5)
+
+
+class AppHostExceptionBoundaryTests(unittest.TestCase):
+    def test_scheduler_contains_encoding_failure_and_returns_ownership(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            _run_scheduler_regression(Path(temporary_directory))

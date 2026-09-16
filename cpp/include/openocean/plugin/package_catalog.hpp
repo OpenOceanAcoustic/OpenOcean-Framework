@@ -1,10 +1,11 @@
 #pragma once
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
-#include <map>
-#include <functional>
-#include <tuple>
 #include <nlohmann/json.hpp>
+#include <tuple>
+
 #include "openocean/plugin/sdk.hpp"
 namespace openocean::plugin {
 struct PluginStoreEntry {
@@ -16,7 +17,8 @@ struct PluginStoreEntry {
     std::uint64_t generation = 1;
     Status discovery_status = Status::Ok();
 };
-[[nodiscard]] Result<std::vector<PluginStoreEntry>> list_installed_plugins(const std::filesystem::path& root);
+[[nodiscard]] Result<std::vector<PluginStoreEntry>> list_installed_plugins(
+    const std::filesystem::path& root);
 // One run-preparation lifetime. Every exact package is fully checked once; only
 // metadata needed by resolvers is retained. Never reuse across preparations.
 class PackageInspectionSession {
@@ -29,14 +31,16 @@ public:
         : max_bytes_(max_metadata_bytes) {}
     Result<ApkgPackage> runtime_description(const PluginStoreEntry& entry);
     [[nodiscard]] CatalogSnapshot catalog_snapshot() const;
+
 private:
-    using Key = std::tuple<std::filesystem::path, std::string, std::string, std::string, std::uint64_t>;
+    using Key =
+        std::tuple<std::filesystem::path, std::string, std::string, std::string, std::uint64_t>;
     std::map<Key, ApkgPackage> packages_;
     std::size_t max_bytes_;
     std::size_t bytes_ = 0;
 };
-Result<ApkgPackage> inspect_for_preparation(const PluginStoreEntry& entry,
-    const std::shared_ptr<PackageInspectionSession>& session);
+Result<ApkgPackage> inspect_for_preparation(
+    const PluginStoreEntry& entry, const std::shared_ptr<PackageInspectionSession>& session);
 struct PackageCatalogDiagnostic {
     std::string plugin_id;
     std::string plugin_version;
@@ -57,7 +61,9 @@ public:
     [[nodiscard]] Result<std::shared_ptr<const PackageCatalogSnapshot>> snapshot() const;
     // Call after a successful store transaction, under the installation gate.
     void invalidate();
-    [[nodiscard]] Result<nlohmann::json> editor_description(std::string_view id, std::string_view version) const;
+    [[nodiscard]] Result<nlohmann::json> editor_description(std::string_view id,
+                                                            std::string_view version) const;
+
 private:
     std::filesystem::path root_;
     std::size_t max_bytes_;
@@ -65,4 +71,4 @@ private:
     mutable std::mutex mutex_;
     mutable std::shared_ptr<const PackageCatalogSnapshot> current_;
 };
-}
+}  // namespace openocean::plugin

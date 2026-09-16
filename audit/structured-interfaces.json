@@ -6423,11 +6423,13 @@
       "kind": "json_decode",
       "code": "io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});",
       "lines": [
-        278,
-        565
+        259,
+        284,
+        364,
+        841
       ],
       "classification": "protocol_boundary",
-      "occurrences": 2,
+      "occurrences": 4,
       "owner": "Product / Application / Project / Service / Studio",
       "reason": "Durable Project manifest/registry/journal/recovery file boundary. Shared bounded JSON decoding; workspace reads enforce streaming byte limits and recovery fails rather than skipping invalid records.",
       "evidence": "Source-context review at cpp/src/project/project_workspace.cpp:237; Product commits de1113f, 9f1b6fa, eec2da3 and ade0f56; docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_PRODUCT_IMPLEMENTATION.md; native AppHost/TS/Python AST compiled, tests unrun."
@@ -10522,13 +10524,13 @@
         256,
         351
       ],
-      "classification": "protocol_boundary",
+      "classification": "replaced",
       "owner": "Project",
-      "reason": "Versioned checkpoint/asset persistence boundary; bounded JSON read and atomic write, recovery gaps tracked separately.",
+      "reason": "clang-format split the call and merged its scan identity into d124b1c2123332d8c0798cfc78f234e34148c8697b4891a6301f203566155b0e; the bounded Project persistence boundary is unchanged.",
       "evidence": [
         "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
       ],
-      "occurrences": 2
+      "occurrences": 0
     },
     {
       "id": "ddedc0d08a12e76ec9a7fed2fef5a8c08d38635adfbdc90a74e4de89b1dc439d",
@@ -10590,9 +10592,26 @@
       "lines": [
         10
       ],
+      "classification": "replaced",
+      "owner": "Plugin Execution",
+      "reason": "Replaced by 8f792e0e041f5d621a5de804aca1ad94c3662dc531b6a4af7f994cba35dd7564 after clang-format split the same bounded parse call across lines.",
+      "evidence": [
+        "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
+      ],
+      "occurrences": 0
+    },
+    {
+      "id": "8f792e0e041f5d621a5de804aca1ad94c3662dc531b6a4af7f994cba35dd7564",
+      "repository": "Framework",
+      "path": "cpp/src/python/python_embedded_artifacts.cpp",
+      "kind": "json_decode",
+      "code": "auto parsed = io::parse_json(",
+      "lines": [
+        12
+      ],
       "classification": "protocol_boundary",
       "owner": "Plugin Execution",
-      "reason": "Bounded worker response JSON inspected for embedded file descriptors; SHA256 and allowed-root checks retained.",
+      "reason": "Bounded worker response JSON inspected for embedded file descriptors; SHA256 and allowed-root checks retained. Only clang-format line wrapping changed the scan identity.",
       "evidence": [
         "docs/framework/当前/后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_IMPLEMENTATION.md"
       ],
@@ -10811,10 +10830,25 @@
       "lines": [
         91
       ],
+      "classification": "replaced",
+      "occurrences": 0,
+      "owner": "Process / AppHost transport",
+      "reason": "Replaced by 730dd6ae9560cfea6d2c4b4c646752db59768d3c5e5ff82fa2c9164720f51131 after clang-format split the same bounded control-frame decode across lines.",
+      "evidence": "SA05 source review; service/tests/test_local_control_channel.py (6 focused regressions passed); native build/sa-control."
+    },
+    {
+      "id": "730dd6ae9560cfea6d2c4b4c646752db59768d3c5e5ff82fa2c9164720f51131",
+      "repository": "Framework",
+      "path": "cpp/tools/openocean_app_host/run_interactive.cpp",
+      "kind": "json_decode",
+      "code": "auto decoded = io::parse_json(",
+      "lines": [
+        125
+      ],
       "classification": "protocol_boundary",
       "occurrences": 1,
       "owner": "Process / AppHost transport",
-      "reason": "Bounded Foundation JSON decode at independent TCP and legacy NDJSON EOF boundaries; no internal text roundtrip.",
+      "reason": "Bounded Foundation JSON decode at the independent control-frame boundary; no internal text roundtrip. Only clang-format line wrapping changed the scan identity.",
       "evidence": "SA05 source review; service/tests/test_local_control_channel.py (6 focused regressions passed); native build/sa-control."
     },
     {
@@ -10932,10 +10966,25 @@
       "lines": [
         88
       ],
+      "classification": "replaced",
+      "occurrences": 0,
+      "owner": "Runtime",
+      "reason": "Replaced by b8c83410115ffbe20145d5bb8967b7979ce7f8d909377d7149560f387841e7c0 after clang-format moved the diagnostic concatenation to the following line.",
+      "evidence": "completion-w1 f8a90b6; ContextAddress budget boundary regression and explicit source review."
+    },
+    {
+      "id": "b8c83410115ffbe20145d5bb8967b7979ce7f8d909377d7149560f387841e7c0",
+      "repository": "Framework",
+      "path": "cpp/src/runtime/execution_context.cpp",
+      "kind": "composite_identity",
+      "code": "\"ContextAddress exceeds its address-segment budget of \" + std::to_string(kMaxDepth)));",
+      "lines": [
+        88
+      ],
       "classification": "display_text",
       "occurrences": 1,
       "owner": "Runtime",
-      "reason": "Finite address budget diagnostic only; not used for identity, comparison or parsing.",
+      "reason": "Finite address budget diagnostic only; not used for identity, comparison or parsing. Only clang-format line wrapping changed the scan identity.",
       "evidence": "completion-w1 f8a90b6; ContextAddress budget boundary regression and explicit source review."
     },
     {

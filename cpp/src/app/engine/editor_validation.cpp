@@ -46,8 +46,8 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
         }
     }
 
-    auto inspection = std::make_shared<plugin::PackageInspectionSession>(
-        config.performance.metadata_cache_bytes);
+    auto inspection =
+        std::make_shared<plugin::PackageInspectionSession>(config.performance.metadata_cache_bytes);
     std::vector<PreparedComposite> composites;
     auto composite_status =
         preparation.resolve_composite_nodes(document.graph, composites, inspection);
@@ -78,8 +78,8 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
             return invalid_runner_result("bound project is not open", "project_id");
         }
         project_lock.emplace(project_handle->mutex);
-        auto inspected = preparation.inspect_project_packages(
-            project_handle->workspace, binding->asset_id, inspection);
+        auto inspected = preparation.inspect_project_packages(project_handle->workspace,
+                                                              binding->asset_id, inspection);
         if (!inspected.ok()) {
             return invalid_runner_result(inspected.message(), "asset.dependencies");
         }

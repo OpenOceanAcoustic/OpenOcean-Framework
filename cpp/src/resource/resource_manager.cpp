@@ -6,12 +6,11 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <iterator>
 #include <string>
 
-#include <iterator>
-
-#include "openocean/resource/scoped_temp_dir.hpp"
 #include "openocean/io/path_encoding.hpp"
+#include "openocean/resource/scoped_temp_dir.hpp"
 
 namespace openocean {
 namespace resource {
@@ -91,8 +90,9 @@ std::string ResourceManager::create_temp_dir(const std::string& prefix) {
 void ResourceManager::mark_for_cleanup(const std::string& path) {
     const auto native_path = io::path_from_utf8(path);
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto directory = std::find_if(temp_dirs_.begin(), temp_dirs_.end(),
-                                        [&native_path](const auto& item) { return item.path == native_path; });
+    const auto directory =
+        std::find_if(temp_dirs_.begin(), temp_dirs_.end(),
+                     [&native_path](const auto& item) { return item.path == native_path; });
     if (directory != temp_dirs_.end()) directory->can_clean = true;
 }
 
@@ -123,11 +123,28 @@ void ResourceManager::cleanup_impl(bool force) {
     // operation owns the cleanup gate, so captured indices remain stable.
     std::lock_guard<std::mutex> operation(cleanup_mutex_);
     std::vector<ManagedDir> candidates;
-    {
+    std::vector<unsigned char> results;
+    try {
         std::lock_guard<std::mutex> lock(mutex_);
         candidates = temp_dirs_;
+        results.resize(candidates.size(), 0);
+    } catch (...) {
+        // Snapshot allocation failure must retain ownership and remain visible
+        // without attempting filesystem work while the registry is locked.
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool retained = false;
+        for (auto& directory : temp_dirs_) {
+            if (!force && !directory.can_clean) continue;
+            directory.can_clean = true;
+            directory.cleanup_failed = true;
+            retained = true;
+        }
+        if (retained) {
+            cleanup_failures.fetch_add(1, std::memory_order_relaxed);
+            cleanup_failures_.fetch_add(1, std::memory_order_relaxed);
+        }
+        return;
     }
-    std::vector<unsigned char> results(candidates.size(), 0);
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         if (!force && !candidates[i].can_clean) continue;
         results[i] = remove_managed_directory(candidates[i].path) ? 1 : 2;
@@ -140,8 +157,8 @@ void ResourceManager::cleanup_impl(bool force) {
         cleanup_failures_.fetch_add(1, std::memory_order_relaxed);
     }
     std::size_t index = 0;
-    const auto retained = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(),
-        [&results, &index](const ManagedDir&) {
+    const auto retained =
+        std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [&results, &index](const ManagedDir&) {
             const auto current = index++;
             return current < results.size() && results[current] == 1;
         });

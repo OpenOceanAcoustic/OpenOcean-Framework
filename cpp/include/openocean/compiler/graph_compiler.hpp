@@ -4,7 +4,6 @@
 /// @brief Blueprint Graph to ExecutionPlan compiler.
 
 #include <map>
-#include "openocean/concurrency/cancellation_token.hpp"
 #include <optional>
 #include <string>
 #include <vector>
@@ -12,6 +11,7 @@
 #include "execution_plan.hpp"
 #include "openocean/blueprint/document.hpp"
 #include "openocean/blueprint/graph.hpp"
+#include "openocean/concurrency/cancellation_token.hpp"
 #include "openocean/contracts/adapter_contract.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"

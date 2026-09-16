@@ -1,4 +1,3 @@
-#include "runtime_cache.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 
 #include <algorithm>
@@ -17,6 +16,7 @@
 #include "openocean/identity/semantic_value.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
+#include "runtime_cache.hpp"
 #include "runtime_input_binding.hpp"
 
 namespace openocean::runtime {
@@ -43,9 +43,10 @@ std::shared_ptr<const PreparedLanguageProgram> prepare_language_program(
         entry.callable = &callable;
         entry.plan.id = "language." + callable.asset_id;
         entry.plan.graph_id = callable.asset_id;
-        entry.plan.version = callable.execution_model == blueprint::GraphExecutionModel::kHybridToken
-                                 ? (callable.control_flow.outcome_routes.empty() ? 4U : 5U)
-                                 : 3U;
+        entry.plan.version =
+            callable.execution_model == blueprint::GraphExecutionModel::kHybridToken
+                ? (callable.control_flow.outcome_routes.empty() ? 4U : 5U)
+                : 3U;
         entry.plan.context_schema_version =
             callable.execution_model == blueprint::GraphExecutionModel::kHybridToken ? 1U : 0U;
         entry.plan.execution_model = callable.execution_model;
@@ -63,13 +64,13 @@ std::shared_ptr<const PreparedLanguageProgram> prepare_language_program(
         try {
             for (const auto& [node_id, payload] : callable.node_payloads) {
                 const auto text = payload.dump();
-                entry.fixed_payloads.emplace(
-                    node_id, RunContext::DataPayload(text.begin(), text.end()));
+                entry.fixed_payloads.emplace(node_id,
+                                             RunContext::DataPayload(text.begin(), text.end()));
             }
         } catch (const std::exception&) {
-            entry.status = Status::Error(
-                ErrorCode::kJsonSyntax,
-                "compiled callable fixed payload cannot be serialized", "runtime.language");
+            entry.status = Status::Error(ErrorCode::kJsonSyntax,
+                                         "compiled callable fixed payload cannot be serialized",
+                                         "runtime.language");
         }
         prepared->callables.emplace(callable.asset_id, std::move(entry));
     }
@@ -289,7 +290,8 @@ Result<RunContext::DataPayload> find_scoped_payload(const RunContext& context,
     }
 
     return context.find_endpoint_data(Endpoint{contracts::NodeId(std::string(storage_node_id)),
-        contracts::PinId(std::string(pin_id))}, pin->schema_id, pin->type_id);
+                                               contracts::PinId(std::string(pin_id))},
+                                      pin->schema_id, pin->type_id);
 }
 
 class DebugFrameGuard {
@@ -512,8 +514,8 @@ std::shared_ptr<std::mutex> LanguageStateStore::mutex_for_instance(const StateAd
 
 std::unique_ptr<BlueprintLanguageRuntime> BlueprintLanguageRuntime::make_invocation_runtime()
     const {
-    return std::unique_ptr<BlueprintLanguageRuntime>(new BlueprintLanguageRuntime(
-        program_, executors_, adapters_, state_store_, prepared_));
+    return std::unique_ptr<BlueprintLanguageRuntime>(
+        new BlueprintLanguageRuntime(program_, executors_, adapters_, state_store_, prepared_));
 }
 
 BlueprintLanguageRuntime::BlueprintLanguageRuntime(const compiler::LanguageProgram& program,
@@ -664,7 +666,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
     result.value().state_digest = state_store_.digest();
     if (key.has_value() && context.cache_store() != nullptr &&
         !result.value().completed_with_recovery) {
-        auto status = detail::write_runtime_cache(*context.cache_store(), *key, pure_cache_entry(result.value()));
+        auto status = detail::write_runtime_cache(*context.cache_store(), *key,
+                                                  pure_cache_entry(result.value()));
         if (!status.ok())
             context.diagnostic_sink().emit(
                 diagnostics::Diagnostic::from_status(status, context.run_id()));
@@ -863,9 +866,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
     const auto frame_node = [&](const Frame& frame,
                                 std::string_view source_id) -> const compiler::PlanNode* {
         const auto found = frame.prepared->node_indexes.find(std::string(source_id));
-        return found == frame.prepared->node_indexes.end()
-                   ? nullptr
-                   : &frame.callable->nodes[found->second];
+        return found == frame.prepared->node_indexes.end() ? nullptr
+                                                           : &frame.callable->nodes[found->second];
     };
     const auto project_node = [&](const Frame& frame, const compiler::PlanNode& source) {
         auto projected = source;
@@ -905,8 +907,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         if (callable == nullptr || prepared == nullptr || prepared->callable != callable)
             return Result<std::unique_ptr<Frame>>::Error(
                 language_error(ErrorCode::kMissingDependency, "compiled callable is missing"));
-        if (!prepared->status.ok())
-            return Result<std::unique_ptr<Frame>>::Error(prepared->status);
+        if (!prepared->status.ok()) return Result<std::unique_ptr<Frame>>::Error(prepared->status);
         if (callable->signature.kind == blueprint::CallableKind::kPureFunction &&
             (!callable->state_cells.empty() ||
              std::any_of(callable->nodes.begin(), callable->nodes.end(), [](const auto& node) {
@@ -1050,8 +1051,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             if (!frame->hybrid_checkpoint_json.empty())
                 frame->hybrid_wait_started = std::chrono::steady_clock::now();
             if (!restored->waiting_node_id.empty()) {
-                const auto* found = frame_node(
-                    *frame, source_node_id(*frame, restored->waiting_node_id));
+                const auto* found =
+                    frame_node(*frame, source_node_id(*frame, restored->waiting_node_id));
                 if (found == nullptr || found->language.target_asset_id.empty() ||
                     (callable->execution_model != blueprint::GraphExecutionModel::kHybridToken &&
                      (frame->next_node == 0 ||
@@ -1101,10 +1102,10 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             if (!frames.empty() &&
                 (frames.back()->waiting_call == nullptr ||
                  frames.back()->waiting_call->language.target_asset_id != saved.asset_id ||
-                 saved.instance_key != child_instance(frames.back()->state_path,
-                                                      source_node_id(
-                                                          *frames.back(),
-                                                          frames.back()->waiting_call->node_id))))
+                 saved.instance_key !=
+                     child_instance(
+                         frames.back()->state_path,
+                         source_node_id(*frames.back(), frames.back()->waiting_call->node_id))))
                 return Result<LanguageInvocationResult>::Error(
                     language_error(ErrorCode::kCacheCorrupt,
                                    "checkpoint child does not match its parent call target"));
@@ -1126,7 +1127,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     checkpoint.owned_node_ids.size() - frame.owned_node_begin)
                 return Result<LanguageInvocationResult>::Error(language_error(
                     ErrorCode::kCacheCorrupt, "checkpoint frame rollback range is invalid"));
-            for (std::size_t node_index = 0; node_index < frame.callable->nodes.size(); ++node_index) {
+            for (std::size_t node_index = 0; node_index < frame.callable->nodes.size();
+                 ++node_index) {
                 if (checkpoint.owned_node_ids[frame.owned_node_begin + node_index] !=
                     runtime_node_id(frame, frame.callable->nodes[node_index].node_id))
                     return Result<LanguageInvocationResult>::Error(language_error(
@@ -1283,8 +1285,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     if (pin.kind != blueprint::PinKind::kData) continue;
                     const auto value = completed.outputs.find(pin.pin_id);
                     if (value != completed.outputs.end())
-                        context.put_data(runtime_call.node_id, pin.pin_id, pin.schema_id, pin.type_id,
-                                         value->second);
+                        context.put_data(runtime_call.node_id, pin.pin_id, pin.schema_id,
+                                         pin.type_id, value->second);
                 }
                 emit_language_task(context, frame_plan(parent), runtime_call,
                                    ExecutionEvent::Type::kTaskCompleted);
@@ -1343,10 +1345,10 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 projection.source_node_id = [&](std::string_view runtime_id) {
                     return source_node_id(frame, runtime_id);
                 };
-                auto step = executor.step(
-                    local, context, checkpoint ? &*checkpoint : nullptr,
-                    frame.hybrid_completion ? &*frame.hybrid_completion : nullptr, true,
-                    &projection);
+                auto step =
+                    executor.step(local, context, checkpoint ? &*checkpoint : nullptr,
+                                  frame.hybrid_completion ? &*frame.hybrid_completion : nullptr,
+                                  true, &projection);
                 frame.hybrid_completion.reset();
                 if (step.checkpoint) {
                     auto serialized = serialize_hybrid_checkpoint(*step.checkpoint);
@@ -1362,11 +1364,10 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                             language_error(ErrorCode::kCacheCorrupt,
                                            "hybrid continuation references an unknown call node"));
                     const auto child_node_begin = transaction_nodes_.size();
-                    auto child = make_frame(
-                        step.call->target_asset_id,
-                        call_site_path + "/" + call_source_id,
-                        std::move(step.call->inputs),
-                        child_instance(frame.state_path, call_source_id));
+                    auto child = make_frame(step.call->target_asset_id,
+                                            call_site_path + "/" + call_source_id,
+                                            std::move(step.call->inputs),
+                                            child_instance(frame.state_path, call_source_id));
                     if (!child.ok()) {
                         if (!failure_recorded_) {
                             source_location_ = current_location_;
@@ -1444,9 +1445,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 if (!state_captured.ok()) return fail_frame(state_captured);
                 const auto status = debug_controller->on_boundary(node_boundary);
                 if (!status.ok()) return fail_frame(status);
-                node_guard = std::make_unique<DebugNodeGuard>(
-                    debug_controller, std::move(node_boundary), std::move(debug_node), context,
-                    node.node_id);
+                node_guard =
+                    std::make_unique<DebugNodeGuard>(debug_controller, std::move(node_boundary),
+                                                     std::move(debug_node), context, node.node_id);
             }
             LanguageTaskEvents task_events(context, frame_plan(frame), node);
             try {

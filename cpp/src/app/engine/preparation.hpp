@@ -1,9 +1,9 @@
 #pragma once
 #include <shared_mutex>
-#include "openocean/plugin/package_catalog.hpp"
 
 #include "catalog.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
+#include "openocean/plugin/package_catalog.hpp"
 #include "project_types.hpp"
 #include "run_resources.hpp"
 #include "run_types.hpp"
@@ -26,7 +26,8 @@ public:
         : store_gate(std::move(gate_input)),
           config(config_input),
           worker_budget(std::move(budget_input)),
-          package_catalog(config_input.plugin_store_root, config_input.performance.metadata_cache_bytes) {}
+          package_catalog(config_input.plugin_store_root,
+                          config_input.performance.metadata_cache_bytes) {}
     [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>> list_templates() const;
     [[nodiscard]] Result<std::shared_ptr<const ProductCompileCatalog>> build_compile_catalog(
         const std::shared_ptr<plugin::PackageInspectionSession>& inspection) const;
@@ -44,8 +45,8 @@ public:
         const project::ProjectWorkspace& workspace, const compiler::CompileOptions& options,
         const std::set<std::string>& external_call_targets) const;
     [[nodiscard]] Status validate_edit(const blueprint::Graph& graph) const;
-    [[nodiscard]] Status resolve_composite_nodes(blueprint::Graph& graph,
-                                                 std::vector<PreparedComposite>& composites,
+    [[nodiscard]] Status resolve_composite_nodes(
+        blueprint::Graph& graph, std::vector<PreparedComposite>& composites,
         const std::shared_ptr<plugin::PackageInspectionSession>& inspection = {}) const;
     [[nodiscard]] Status attach_composite_programs(
         compiler::ExecutionPlan& plan, const std::vector<PreparedComposite>& composites,
@@ -67,12 +68,14 @@ public:
         const concurrency::CancellationToken& run_cancellation,
         const std::shared_ptr<plugin::PackageInspectionSession>& inspection = {}) const;
 
-    [[nodiscard]] Result<nlohmann::json> editor_description(std::string_view id, std::string_view version) const {
+    [[nodiscard]] Result<nlohmann::json> editor_description(std::string_view id,
+                                                            std::string_view version) const {
         std::shared_lock lock(*store_gate);
         return package_catalog.editor_description(id, version);
     }
     [[nodiscard]] Result<nlohmann::json> catalog_description(bool refresh);
     void invalidate_catalog();
+
 private:
     Result<std::vector<BlueprintNodeTemplate>> list_templates_locked() const;
     mutable std::mutex catalog_mutex;

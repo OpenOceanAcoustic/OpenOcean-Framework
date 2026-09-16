@@ -14,6 +14,7 @@
 #include "openocean/concurrency/thread_pool.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <limits>
 #include <stdexcept>
@@ -67,7 +68,7 @@ void ThreadPool::set_thread_name(const std::string& name) {
     if (kernel == nullptr) return;
     const auto address = GetProcAddress(kernel, "SetThreadDescription");
     if (address == nullptr) return;
-    const auto set_description = reinterpret_cast<SetDescription>(address);
+    const auto set_description = std::bit_cast<SetDescription>(address);
     const std::wstring wide_name(name.begin(), name.end());
     const auto result = set_description(GetCurrentThread(), wide_name.c_str());
     if (FAILED(result)) return;  // Naming is optional observability, never an execution failure.

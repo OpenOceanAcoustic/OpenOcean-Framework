@@ -262,7 +262,7 @@ using Json = nlohmann::ordered_json;
             }
 
             plugin::RuntimeResolveOptions options;
-        options.inspection = inspection;
+            options.inspection = inspection;
             options.plugin_store_root = config.plugin_store_root;
             options.plugin_id = node.plugin_id;
             options.plugin_version = node.plugin_version;
@@ -290,7 +290,8 @@ using Json = nlohmann::ordered_json;
                                       "language.callables[].nodes[].execution.mode",
                                       "Use batch execution for packaged Python plugins.");
                 }
-                options.process_root = config.workspace_root / "artifacts" / run_id / "python-workers";
+                options.process_root =
+                    config.workspace_root / "artifacts" / run_id / "python-workers";
                 auto resolved =
                     plugin::resolve_python_worker_runtime(options, node.manifest_node_id);
                 if (!resolved.ok()) return resolved.status();

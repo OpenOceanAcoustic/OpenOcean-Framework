@@ -127,7 +127,10 @@ Result<CommandKind> parse_command_kind(std::string_view text) {
                             "required_capabilities", "Use capability identifiers."));
         for (const auto& capability : capabilities) {
             if (!capability.is_string() ||
-                (capability != "structured_documents.v1" && capability != "field_path_segments.v1" && capability != "concurrent_commands.v1" && capability != "plugin_editor_description.v1" && capability != "independent_control.v1"))
+                (capability != "structured_documents.v1" &&
+                 capability != "field_path_segments.v1" && capability != "concurrent_commands.v1" &&
+                 capability != "plugin_editor_description.v1" &&
+                 capability != "independent_control.v1"))
                 return command_failure(
                     name,
                     host_status(ErrorCode::kInvalidArgument, "required capability is unsupported",
@@ -141,7 +144,10 @@ Result<CommandKind> parse_command_kind(std::string_view text) {
     if (kind.value() == CommandKind::kPluginCatalog) {
         auto result = engine.plugin_catalog(command.value("refresh", false));
         if (!result.ok()) return command_failure(name, result.status());
-        Json value = std::move(result).value(); value["command"] = name; value["ok"] = true; return value;
+        Json value = std::move(result).value();
+        value["command"] = name;
+        value["ok"] = true;
+        return value;
     }
     if (kind.value() == CommandKind::kFaults)
         return Json{{"command", name}, {"ok", true}, {"faults", engine.faults()}};
@@ -151,9 +157,13 @@ Result<CommandKind> parse_command_kind(std::string_view text) {
         return Json{{"command", name}, {"ok", true}, {"retry_accepted", true}};
     }
     if (kind.value() == CommandKind::kPluginEditorDescription) {
-        auto result = engine.plugin_editor_description(command.at("plugin_id").get<std::string>(), command.at("plugin_version").get<std::string>());
+        auto result =
+            engine.plugin_editor_description(command.at("plugin_id").get<std::string>(),
+                                             command.at("plugin_version").get<std::string>());
         if (!result.ok()) return command_failure(name, result.status());
-        Json value = result.value(); value["command"] = name; return value;
+        Json value = result.value();
+        value["command"] = name;
+        return value;
     }
     if (auto result = session_commands(engine, workspace_root, decoded.value(), kind.value()))
         return result;

@@ -125,7 +125,8 @@ TEST_CASE("Activation rejects malformed output addresses before publishing the b
     CHECK(context.checkpoint_data().empty());
 }
 
-TEST_CASE("Cancelled activation commit leaves previous values and other scopes intact", "[runtime][performance][defensive]") {
+TEST_CASE("Cancelled activation commit leaves previous values and other scopes intact",
+          "[runtime][performance][defensive]") {
     RunContext context("cancel-commit", "generic");
     context.put_data("node", "out", "schema", "json", bytes("previous"));
     context.put_data("other", "out", "schema", "json", bytes("unrelated"));

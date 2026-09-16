@@ -12,7 +12,6 @@
 #include "../composite_package_service.hpp"
 #include "diagnostics.hpp"
 #include "execution.hpp"
-#include "preparation.hpp"
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/blueprint/document.hpp"
@@ -21,6 +20,7 @@
 #include "openocean/plugin/runtime_resolver.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/resource/scope_guard.hpp"
+#include "preparation.hpp"
 #include "project_types.hpp"
 #include "projects.hpp"
 

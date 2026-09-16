@@ -234,7 +234,9 @@ void validate_control_data_availability(const Graph& graph, const std::string& e
     NodeSet queued = reachable;
     while (!work.empty()) {
         graph.check();
-        auto node = work.front(); work.pop_front(); queued.erase(node);
+        auto node = work.front();
+        work.pop_front();
+        queued.erase(node);
         if (node == entry) continue;
         auto next = all;
         for (const auto& predecessor : predecessors[node])
@@ -314,7 +316,9 @@ void validate_control_data_availability(const Graph& graph, const std::string& e
     queued = reachable;
     while (!work.empty()) {
         graph.check();
-        auto node = work.front(); work.pop_front(); queued.erase(node);
+        auto node = work.front();
+        work.pop_front();
+        queued.erase(node);
         if (node == entry) continue;
         auto next = all;
         for (const auto* edge : incoming_edges[node])
@@ -1338,7 +1342,9 @@ CompileResult GraphCompiler::compile_graph(
     return result;
 } catch (const detail::AnalysisLimit& error) {
     CompileResult result;
-    result.add_error("OO-COMPILER-BUDGET", error.what(), {}, {}, "performance_policy", "Adjust declared compile policy or simplify the graph; no nodes were executed.");
+    result.add_error(
+        "OO-COMPILER-BUDGET", error.what(), {}, {}, "performance_policy",
+        "Adjust declared compile policy or simplify the graph; no nodes were executed.");
     return result;
 }
 

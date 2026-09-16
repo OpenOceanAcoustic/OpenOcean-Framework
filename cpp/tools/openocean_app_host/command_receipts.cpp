@@ -1,11 +1,13 @@
 #include "command_receipts.hpp"
-#include "response_encoding.hpp"
+
+#include <set>
+#include <stdexcept>
+
 #include "openocean/hashing/semantic_encoding.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/io/read_text_file.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
-#include <set>
-#include <stdexcept>
+#include "response_encoding.hpp"
 namespace openocean::app_host {
 namespace {
 constexpr std::size_t receipt_limit = 64U * 1024U;
@@ -24,12 +26,15 @@ CommandReceipts::Json load(const std::filesystem::path& path, std::size_t limit 
     if (!object.ok()) throw std::runtime_error(object.status().message());
     return CommandReceipts::Json(std::move(object).value());
 }
-}
+}  // namespace
 std::string_view to_string(ReceiptPolicy policy) noexcept {
     switch (policy) {
-        case ReceiptPolicy::kNone: return "none";
-        case ReceiptPolicy::kVolatile: return "volatile";
-        case ReceiptPolicy::kDurable: return "durable";
+        case ReceiptPolicy::kNone:
+            return "none";
+        case ReceiptPolicy::kVolatile:
+            return "volatile";
+        case ReceiptPolicy::kDurable:
+            return "durable";
     }
     return "durable";
 }
@@ -37,19 +42,48 @@ std::string_view to_string(ReceiptPolicy policy) noexcept {
 ReceiptPolicy CommandReceipts::policy(std::string_view command) {
     // Cooperative pause/cancel are idempotent signals scoped to an existing
     // run and generation. They must reach the control plane without disk I/O.
-    if (command == "request_pause" || command == "request_cancel")
-        return ReceiptPolicy::kVolatile;
+    if (command == "request_pause" || command == "request_cancel") return ReceiptPolicy::kVolatile;
     // Explicit read-only catalog: new commands conservatively require receipts.
-    static const std::set<std::string_view> reads{
-        "faults", "probe", "ping", "connect_control", "command_receipt", "command_receipt_result", "list_control_commands",
-        "performance_policy", "plugin_editor_description", "plugin_catalog", "list_sessions", "project_status",
-        "list_blueprint_assets", "get_blueprint_asset", "project_history", "project_recovery_candidates",
-        "diff_blueprint_assets", "export_blueprint_document_json", "export_graph_json", "export_graph",
-        "list_blueprint_node_templates", "list_interface_bindings", "inspect_function_signature",
-        "inspect_composite_package", "validate_composite_package", "resolve_package_dependency_graph",
-        "recommend_adapters", "validate_blueprint_asset", "validate_graph", "run_status", "run_status_light",
-        "events_since", "resource_status", "simulation_status", "language_program_status", "trace_events",
-        "trace_summary", "debug_status", "debug_call_stack", "debug_watch_values"};
+    static const std::set<std::string_view> reads{"faults",
+                                                  "probe",
+                                                  "ping",
+                                                  "connect_control",
+                                                  "command_receipt",
+                                                  "command_receipt_result",
+                                                  "list_control_commands",
+                                                  "performance_policy",
+                                                  "plugin_editor_description",
+                                                  "plugin_catalog",
+                                                  "list_sessions",
+                                                  "project_status",
+                                                  "list_blueprint_assets",
+                                                  "get_blueprint_asset",
+                                                  "project_history",
+                                                  "project_recovery_candidates",
+                                                  "diff_blueprint_assets",
+                                                  "export_blueprint_document_json",
+                                                  "export_graph_json",
+                                                  "export_graph",
+                                                  "list_blueprint_node_templates",
+                                                  "list_interface_bindings",
+                                                  "inspect_function_signature",
+                                                  "inspect_composite_package",
+                                                  "validate_composite_package",
+                                                  "resolve_package_dependency_graph",
+                                                  "recommend_adapters",
+                                                  "validate_blueprint_asset",
+                                                  "validate_graph",
+                                                  "run_status",
+                                                  "run_status_light",
+                                                  "events_since",
+                                                  "resource_status",
+                                                  "simulation_status",
+                                                  "language_program_status",
+                                                  "trace_events",
+                                                  "trace_summary",
+                                                  "debug_status",
+                                                  "debug_call_stack",
+                                                  "debug_watch_values"};
     return reads.contains(command) ? ReceiptPolicy::kNone : ReceiptPolicy::kDurable;
 }
 
@@ -57,7 +91,8 @@ bool CommandReceipts::required(std::string_view command) {
     return policy(command) == ReceiptPolicy::kDurable;
 }
 std::filesystem::path CommandReceipts::directory(const std::string& id) const {
-    if (id.empty() || id.size() > 4096) throw std::invalid_argument("Receipt identity exceeds its byte limit");
+    if (id.empty() || id.size() > 4096)
+        throw std::invalid_argument("Receipt identity exceeds its byte limit");
     const auto key = digest(id);
     return root_ / key.substr(0, 2) / key;
 }
@@ -75,13 +110,16 @@ CommandReceipts::Json CommandReceipts::query(const std::string& id) const {
         return Json{{"request_id", id}, {"state", "not_found"}, {"evidence", "no durable receipt"}};
     const auto path = folder / "receipt.json";
     if (!std::filesystem::exists(path))
-        return Json{{"request_id", id}, {"state", "unknown"}, {"evidence", "claim exists but receipt publication is incomplete"}};
+        return Json{{"request_id", id},
+                    {"state", "unknown"},
+                    {"evidence", "claim exists but receipt publication is incomplete"}};
     auto record = load(path);
     if (record.at("format") != "openocean.command_receipt.v1" || record.at("request_id") != id)
         throw std::runtime_error("Receipt identity or format mismatch");
     return record;
 }
-std::optional<CommandReceipts::Json> CommandReceipts::claim(const Json& request, std::uint64_t generation) {
+std::optional<CommandReceipts::Json> CommandReceipts::claim(const Json& request,
+                                                            std::uint64_t generation) {
     const auto id = request.at("id").get<std::string>();
     nlohmann::json semantic = request;
     for (const auto* field : {"id", "deadline_unix_ms", "host_generation"}) semantic.erase(field);
@@ -90,22 +128,29 @@ std::optional<CommandReceipts::Json> CommandReceipts::claim(const Json& request,
     std::filesystem::create_directories(root_);
     // Sync each newly reachable directory through the existing atomic writer.
     // No command may execute while its claim can disappear after a crash.
-    store(root_.parent_path() / "command_receipts.layout.json", Json{{"format", "openocean.command_receipt_layout.v1"}});
+    store(root_.parent_path() / "command_receipts.layout.json",
+          Json{{"format", "openocean.command_receipt_layout.v1"}});
     std::filesystem::create_directories(folder.parent_path());
-    store(root_ / (folder.parent_path().filename().string() + ".index.json"), Json{{"format", "openocean.command_receipt_shard.v1"}});
+    store(root_ / (folder.parent_path().filename().string() + ".index.json"),
+          Json{{"format", "openocean.command_receipt_shard.v1"}});
     if (!std::filesystem::create_directory(folder)) {
         auto previous = query(id);
         if (previous.contains("request_digest") && previous.at("request_digest") != fingerprint)
             throw std::invalid_argument("Request identity was already used with different content");
         return previous;
     }
-    store(folder.parent_path() / (folder.filename().string() + ".claim.json"), Json{{"request_id", id}});
+    store(folder.parent_path() / (folder.filename().string() + ".claim.json"),
+          Json{{"request_id", id}});
     // The claim directory survives any failure here. An absent/partial receipt
     // means unknown, never permission to run the request again.
-    Json record{{"format", "openocean.command_receipt.v1"}, {"request_id", id},
-        {"command", request.at("command")}, {"host_generation", generation},
-        {"request_digest_algorithm", "semantic_encoding.v1.xxhash256"}, {"request_digest", fingerprint},
-        {"run_id", request.value("run_id", std::string{})}, {"state", "accepted"}};
+    Json record{{"format", "openocean.command_receipt.v1"},
+                {"request_id", id},
+                {"command", request.at("command")},
+                {"host_generation", generation},
+                {"request_digest_algorithm", "semantic_encoding.v1.xxhash256"},
+                {"request_digest", fingerprint},
+                {"run_id", request.value("run_id", std::string{})},
+                {"state", "accepted"}};
     store(folder / "receipt.json", record);
     return std::nullopt;
 }
@@ -113,7 +158,8 @@ std::optional<CommandReceipts::Json> CommandReceipts::claim(const Json& request,
 CommandReceipts::Json CommandReceipts::result(const std::string& id) const {
     const auto record = query(id);
     if (record.value("state", "") != "completed" && record.value("state", "") != "rejected")
-        throw std::runtime_error("Original command result is not confirmed; reconciliation is required");
+        throw std::runtime_error(
+            "Original command result is not confirmed; reconciliation is required");
     if (record.contains("response") && record.contains("response_ref"))
         throw std::runtime_error("Receipt has conflicting result representations");
     Json response;
@@ -132,7 +178,9 @@ CommandReceipts::Json CommandReceipts::result(const std::string& id) const {
         if (ref.at("digest") != digest(nlohmann::json(response)))
             throw std::runtime_error("Receipt result reference digest mismatch");
     } else {
-        throw std::runtime_error("Legacy receipt has no retained original response; use its authoritative result or reconcile");
+        throw std::runtime_error(
+            "Legacy receipt has no retained original response; use its authoritative result or "
+            "reconcile");
     }
     if (!response.is_object() || response.value("id", "") != id ||
         response.at("command") != record.at("command") ||
@@ -143,7 +191,8 @@ CommandReceipts::Json CommandReceipts::result(const std::string& id) const {
 
 void CommandReceipts::executing(const std::string& id) {
     auto record = query(id);
-    if (record.at("state") != "accepted") throw std::runtime_error("Receipt cannot begin execution from this state");
+    if (record.at("state") != "accepted")
+        throw std::runtime_error("Receipt cannot begin execution from this state");
     record["state"] = "executing";
     store(directory(id) / "receipt.json", record);
 }
@@ -166,8 +215,10 @@ void CommandReceipts::finish(const std::string& id, const Json& response, bool r
         if (written.ok()) written = writer.write(encoded.data(), encoded.size());
         if (written.ok()) written = writer.commit();
         if (!written.ok()) throw std::runtime_error(written.message());
-        record["response_ref"] = Json{{"request_id", id}, {"bytes", encoded.size()},
-            {"digest", response_digest}, {"query", "command_receipt_result"}};
+        record["response_ref"] = Json{{"request_id", id},
+                                      {"bytes", encoded.size()},
+                                      {"digest", response_digest},
+                                      {"query", "command_receipt_result"}};
     }
     record["durability"] = "durable";
     record["response_digest"] = response_digest;
@@ -175,8 +226,9 @@ void CommandReceipts::finish(const std::string& id, const Json& response, bool r
     record["state"] = rejected ? "rejected" : "completed";
     if (response.contains("result") && response["result"].is_object()) {
         const auto& result = response["result"];
-        if (result.contains("run_id") && result["run_id"].is_string()) record["run_id"] = result["run_id"];
+        if (result.contains("run_id") && result["run_id"].is_string())
+            record["run_id"] = result["run_id"];
     }
     store(directory(id) / "receipt.json", record);
 }
-}
+}  // namespace openocean::app_host

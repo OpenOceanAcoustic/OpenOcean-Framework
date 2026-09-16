@@ -38,8 +38,8 @@
 #include "openocean/debug/debug_controller.hpp"
 #include "openocean/diagnostics/diagnostic_sink.hpp"
 #include "openocean/logging/logger.hpp"
-#include "openocean/memory/memory_budget.hpp"
 #include "openocean/memory/buffer_budget.hpp"
+#include "openocean/memory/memory_budget.hpp"
 #include "openocean/memory/object_pool.hpp"
 #include "openocean/resource/resource_manager.hpp"
 #include "openocean/runtime/execution_event.hpp"
@@ -194,13 +194,15 @@ public:
     // Roll back selected output ports while retaining inputs for diagnostics.
     void erase_endpoint_data(const std::vector<Endpoint>& endpoints);
     void inherit_inline_budget(const RunContext& parent);
-    [[nodiscard]] Status import_data(const RunContext& source, const DataAddress& from, const DataAddress& to);
+    [[nodiscard]] Status import_data(const RunContext& source, const DataAddress& from,
+                                     const DataAddress& to);
     using DataView = std::shared_ptr<const DataPayload>;
     void set_inline_budget(std::shared_ptr<memory::BufferBudget> budget);
     [[nodiscard]] DataView get_data_view(const DataAddress& address) const;
     [[nodiscard]] Status share_data(const DataAddress& source, const DataAddress& target);
     [[nodiscard]] Result<DataPayload> find_endpoint_data(const Endpoint& endpoint,
-        std::string_view schema_id, std::string_view type_id) const;
+                                                         std::string_view schema_id,
+                                                         std::string_view type_id) const;
     [[nodiscard]] std::map<DataAddress, DataPayload> checkpoint_data() const;
     [[nodiscard]] std::map<DataAddress, DataPayload> checkpoint_node_data(
         const std::vector<std::string>& node_ids) const;
@@ -324,7 +326,8 @@ private:
 
     mutable std::mutex data_mutex_;
     std::map<DataAddress, DataView> data_store_;
-    std::shared_ptr<memory::BufferBudget> inline_budget_ = std::make_shared<memory::BufferBudget>(256U * 1024U * 1024U);
+    std::shared_ptr<memory::BufferBudget> inline_budget_ =
+        std::make_shared<memory::BufferBudget>(256U * 1024U * 1024U);
     std::unordered_map<std::string, std::vector<DataInputBinding>> input_bindings_;
     std::unordered_map<std::string, DataPayload> fixed_node_payloads_;
 

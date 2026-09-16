@@ -1,6 +1,4 @@
 #pragma once
-#include "openocean/plugin/package_catalog.hpp"
-
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -14,14 +12,13 @@
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/plugin/package_catalog.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
 #include "openocean/project/models.hpp"
 #include "openocean/python/python_worker.hpp"
 
 namespace openocean::plugin {
-
-
 
 struct RuntimeResolveOptions {
     std::filesystem::path plugin_store_root;
@@ -94,6 +91,7 @@ public:
     CompositeCompilationSession& operator=(const CompositeCompilationSession&) = delete;
     [[nodiscard]] Result<std::shared_ptr<const compiler::LanguageProgram>> compile(
         const ResolvedCompositePackage& resolved);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

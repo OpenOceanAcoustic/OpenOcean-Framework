@@ -29,7 +29,8 @@ Result<std::vector<debug::DebugCallFrame>> ObservationService::debug_call_stack(
     auto controller = execution.find_debug(id);
     if (controller == nullptr) {
         auto archived = execution.read_debug_history(id);
-        if (!archived.ok()) return Result<std::vector<debug::DebugCallFrame>>::Error(archived.status());
+        if (!archived.ok())
+            return Result<std::vector<debug::DebugCallFrame>>::Error(archived.status());
         return Result<std::vector<debug::DebugCallFrame>>::Ok(std::move(archived).value().frames);
     }
     return Result<std::vector<debug::DebugCallFrame>>::Ok(controller->call_stack());
@@ -39,7 +40,8 @@ Result<std::vector<debug::DebugWatchValue>> ObservationService::debug_watch_valu
     auto controller = execution.find_debug(id);
     if (controller == nullptr) {
         auto archived = execution.read_debug_history(id);
-        if (!archived.ok()) return Result<std::vector<debug::DebugWatchValue>>::Error(archived.status());
+        if (!archived.ok())
+            return Result<std::vector<debug::DebugWatchValue>>::Error(archived.status());
         return Result<std::vector<debug::DebugWatchValue>>::Ok(std::move(archived).value().watches);
     }
     return Result<std::vector<debug::DebugWatchValue>>::Ok(controller->watch_values());
@@ -103,9 +105,13 @@ Result<trace::TraceEventPage> ObservationService::trace_events(
     auto state = execution.read_status(run_id);
     if (!state.ok()) return Result<trace::TraceEventPage>::Error(state.status());
     if (!state.value().trace_summary || state.value().trace_path.empty() ||
-        (state.value().lifecycle != SessionLifecycle::kCompleted && state.value().lifecycle != SessionLifecycle::kFailed && state.value().lifecycle != SessionLifecycle::kCancelled))
-        return Result<trace::TraceEventPage>::Error(ErrorCode::kInvalidArgument, "Trace is not finalized");
-    return trace_archive.query(state.value().trace_path, state.value().trace_summary->payload_digest, query);
+        (state.value().lifecycle != SessionLifecycle::kCompleted &&
+         state.value().lifecycle != SessionLifecycle::kFailed &&
+         state.value().lifecycle != SessionLifecycle::kCancelled))
+        return Result<trace::TraceEventPage>::Error(ErrorCode::kInvalidArgument,
+                                                    "Trace is not finalized");
+    return trace_archive.query(state.value().trace_path,
+                               state.value().trace_summary->payload_digest, query);
 }
 
 Status ObservationService::build_report(const fs::path& snapshot_path,

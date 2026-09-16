@@ -1,16 +1,17 @@
 #pragma once
 #include <array>
 #include <atomic>
-#include <exception>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
+
 #include "openocean/resource/performance_policy.hpp"
 
 namespace openocean::app_host {
@@ -33,6 +34,7 @@ public:
     void stop() noexcept;
     [[nodiscard]] std::size_t failed_tasks() const noexcept { return failed_tasks_.load(); }
     [[nodiscard]] bool faulted() const noexcept { return faulted_.load(); }
+
 private:
     void worker(std::size_t lane) noexcept;
     std::mutex mutex_;
@@ -48,4 +50,4 @@ private:
     std::atomic<std::size_t> failed_tasks_{};
     std::atomic<bool> faulted_{};
 };
-}
+}  // namespace openocean::app_host

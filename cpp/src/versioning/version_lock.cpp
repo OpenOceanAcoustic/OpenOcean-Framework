@@ -152,7 +152,8 @@ void feed_version_lock(cache::FingerprintBuilder& builder, std::string_view pref
         } else {
             auto parsed = versioning::parse_semantic_version(version);
             if (parsed.ok() && parsed.value().major > 0 &&
-                parsed.value().major <= static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+                parsed.value().major <=
+                    static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
                 builder.feed_schema_version(lock.schemas[i].schema_id,
                                             static_cast<int>(parsed.value().major));
             }

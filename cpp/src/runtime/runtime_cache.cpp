@@ -397,18 +397,21 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
 }  // namespace openocean::runtime
 
 namespace openocean::runtime::detail {
-Result<cache::CacheEntry> read_runtime_cache(cache::CacheStore& store, const cache::CacheKey& key) try {
+Result<cache::CacheEntry> read_runtime_cache(cache::CacheStore& store,
+                                             const cache::CacheKey& key) try {
     return store.get(key);
 } catch (const std::exception& error) {
     return Result<cache::CacheEntry>::Error(ErrorCode::kIoError, error.what());
 } catch (...) {
-    return Result<cache::CacheEntry>::Error(ErrorCode::kIoError, "cache provider threw a nonstandard exception");
+    return Result<cache::CacheEntry>::Error(ErrorCode::kIoError,
+                                            "cache provider threw a nonstandard exception");
 }
-Status write_runtime_cache(cache::CacheStore& store, const cache::CacheKey& key, const cache::CacheEntry& entry) try {
+Status write_runtime_cache(cache::CacheStore& store, const cache::CacheKey& key,
+                           const cache::CacheEntry& entry) try {
     return store.put(key, entry);
 } catch (const std::exception& error) {
     return Status::Error(ErrorCode::kIoError, error.what());
 } catch (...) {
     return Status::Error(ErrorCode::kIoError, "cache provider threw a nonstandard exception");
 }
-} // namespace openocean::runtime::detail
+}  // namespace openocean::runtime::detail

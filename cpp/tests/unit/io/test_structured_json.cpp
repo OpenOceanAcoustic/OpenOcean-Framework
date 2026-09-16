@@ -3,9 +3,9 @@
 #include <limits>
 
 #include "openocean/io/json.hpp"
-#include "openocean/resource/scoped_temp_dir.hpp"
 #include "openocean/io/read_text_file.hpp"
 #include "openocean/io/yaml.hpp"
+#include "openocean/resource/scoped_temp_dir.hpp"
 using namespace openocean;
 TEST_CASE("Structured JSON enforces budgets and preserves numeric policy",
           "[io][json][structured]") {
@@ -86,9 +86,11 @@ TEST_CASE("Bounded text reader rejects the byte after its exact limit", "[founda
     std::filesystem::remove(path);
 }
 
-TEST_CASE("Bounded reader distinguishes an absent file from an IO failure", "[foundation][performance]") {
+TEST_CASE("Bounded reader distinguishes an absent file from an IO failure",
+          "[foundation][performance]") {
     resource::ScopedTempDir root("bounded-reader-");
-    const auto missing = io::read_text_file_bounded(std::filesystem::path(root.path()) / "absent.json");
+    const auto missing =
+        io::read_text_file_bounded(std::filesystem::path(root.path()) / "absent.json");
     REQUIRE_FALSE(missing.ok());
     REQUIRE(missing.status().code() == ErrorCode::kFileNotFound);
     const auto directory = io::read_text_file_bounded(root.path());

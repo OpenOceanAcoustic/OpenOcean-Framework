@@ -768,7 +768,7 @@ TEST_CASE("Scalar grid previews persist only declared bounded outputs",
             REQUIRE(large.ok());
             REQUIRE(large.value().has_value());
             std::ifstream saved(directory.root / "run.snapshot.json.previews" /
-                (large.value()->substr(prefix.size()) + ".json"));
+                                (large.value()->substr(prefix.size()) + ".json"));
             const auto recovered = nlohmann::json::parse(saved);
             REQUIRE(recovered == grid);
         } else {
@@ -858,7 +858,8 @@ TEST_CASE("Executor registry rejects invalid legacy names without invoking callb
     CHECK(adapters.find_executor("valid.adapter") != nullptr);
 }
 
-TEST_CASE("DAG failed or cancelled activation cannot publish legacy outputs", "[runtime][performance][defensive]") {
+TEST_CASE("DAG failed or cancelled activation cannot publish legacy outputs",
+          "[runtime][performance][defensive]") {
     bool cancel = false;
     SECTION("exception after writing") {}
     SECTION("cancellation before commit") { cancel = true; }
@@ -866,13 +867,16 @@ TEST_CASE("DAG failed or cancelled activation cannot publish legacy outputs", "[
     NodeExecutorRegistry registry;
     REQUIRE(registry.register_executor("MockNode", [&](const auto& node, RunContext& ctx) {
         ctx.put_data(node.node_id, "output", "MockSchema", "mock.type", payload("uncommitted"));
-        if (cancel) ctx.request_cancel();
-        else throw std::runtime_error("failed after output staging");
+        if (cancel)
+            ctx.request_cancel();
+        else
+            throw std::runtime_error("failed after output staging");
     }));
     DAGExecutor executor;
     executor.set_node_executor_registry(&registry);
     RunContext context("output-rollback", "generic");
-    context.put_data("node", "input", "MockSchema", "mock.type", payload("retain diagnostic input"));
+    context.put_data("node", "input", "MockSchema", "mock.type",
+                     payload("retain diagnostic input"));
     const auto result = executor.execute(plan, context);
     REQUIRE_FALSE(result.all_succeeded);
     REQUIRE(result.succeeded == 0);
@@ -881,14 +885,20 @@ TEST_CASE("DAG failed or cancelled activation cannot publish legacy outputs", "[
     REQUIRE(context.has_data("node", "input", "MockSchema", "mock.type"));
 }
 
-TEST_CASE("Cache provider exceptions remain misses and do not fail valid computation", "[runtime][performance][defensive]") {
+TEST_CASE("Cache provider exceptions remain misses and do not fail valid computation",
+          "[runtime][performance][defensive]") {
     class FaultyCache final : public cache::CacheStore {
     public:
-        Status put(const cache::CacheKey&, const cache::CacheEntry&) override { throw std::runtime_error("write fault"); }
-        Result<cache::CacheEntry> get(const cache::CacheKey&) override { throw std::runtime_error("read fault"); }
+        Status put(const cache::CacheKey&, const cache::CacheEntry&) override {
+            throw std::runtime_error("write fault");
+        }
+        Result<cache::CacheEntry> get(const cache::CacheKey&) override {
+            throw std::runtime_error("read fault");
+        }
         Status remove(const cache::CacheKey&) override { return Status::Ok(); }
         bool exists(const cache::CacheKey&) const override { return false; }
         const cache::CachePolicy& policy() const override { return policy_; }
+
     private:
         cache::CachePolicy policy_;
     } store;
@@ -905,7 +915,8 @@ TEST_CASE("Cache provider exceptions remain misses and do not fail valid computa
     REQUIRE_FALSE(context.diagnostic_sink().collect_all().empty());
 }
 
-TEST_CASE("Scheduler failure propagation visits a long dependency chain once", "[runtime][performance][scheduler]") {
+TEST_CASE("Scheduler failure propagation visits a long dependency chain once",
+          "[runtime][performance][scheduler]") {
     Scheduler scheduler;
     constexpr TaskId count = 4096;
     scheduler.register_task(1, {});

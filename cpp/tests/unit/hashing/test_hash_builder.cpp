@@ -133,10 +133,14 @@ TEST_CASE("Streaming SHA256 preserves exact standard file digests", "[hashing][p
     const std::vector<std::uint8_t> first{'a'}, rest{'b', 'c'};
     hash.update(first);
     hash.update(rest);
-    REQUIRE(hash.finalize() == "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    REQUIRE(hash.finalize() ==
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     REQUIRE(hash.finalize() == openocean::hashing::sha256("abc"));
     const std::string padding(65, 'x');
     openocean::hashing::Sha256 split;
-    for (char byte : padding) { const auto value = static_cast<std::uint8_t>(byte); split.update({&value, 1}); }
+    for (char byte : padding) {
+        const auto value = static_cast<std::uint8_t>(byte);
+        split.update({&value, 1});
+    }
     REQUIRE(split.finalize() == openocean::hashing::sha256(padding));
 }

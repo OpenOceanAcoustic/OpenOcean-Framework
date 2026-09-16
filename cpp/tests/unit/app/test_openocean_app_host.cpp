@@ -864,8 +864,9 @@ TEST_CASE("openocean_app_host exports a standalone versioned control contract",
     REQUIRE(contract.at("command_count") == contract.at("commands").size());
     REQUIRE(contract.at("commands").size() >= 20U);
     const auto policy = [&](std::string_view name) {
-        const auto found = std::find_if(contract.at("commands").begin(), contract.at("commands").end(),
-            [&](const auto& command) { return command.at("name") == name; });
+        const auto found =
+            std::find_if(contract.at("commands").begin(), contract.at("commands").end(),
+                         [&](const auto& command) { return command.at("name") == name; });
         REQUIRE(found != contract.at("commands").end());
         return found->at("receipt_policy").template get<std::string>();
     };

@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+
 #include "openocean/base/result.hpp"
 namespace openocean::resource {
 // Configurable resource policy; neither physical parameters nor a process RSS sandbox.
@@ -36,4 +37,4 @@ struct PerformancePolicy {
     [[nodiscard]] static Result<PerformancePolicy> from_json(const nlohmann::json& value);
     [[nodiscard]] static Result<PerformancePolicy> load(const std::filesystem::path& path);
 };
-}
+}  // namespace openocean::resource

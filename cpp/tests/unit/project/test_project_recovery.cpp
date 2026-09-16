@@ -174,7 +174,8 @@ TEST_CASE("ProjectWorkspace rolls back prepared journal and rejects committed ta
     REQUIRE(ProjectWorkspace::open(std::move(store).value()).is_error());
 }
 
-TEST_CASE("Recovery checkpoint anchors replay while undo bodies remain lazy", "[project][performance]") {
+TEST_CASE("Recovery checkpoint anchors replay while undo bodies remain lazy",
+          "[project][performance]") {
     TempRoot root;
     {
         auto workspace = workspace_fixture(root.path);
@@ -193,7 +194,8 @@ TEST_CASE("Recovery checkpoint anchors replay while undo bodies remain lazy", "[
     REQUIRE(reopened.value().redo("across-checkpoint").ok());
 }
 
-TEST_CASE("Damaged latest checkpoint falls back and replays committed tail without losing undo", "[project][performance][recovery]") {
+TEST_CASE("Damaged latest checkpoint falls back and replays committed tail without losing undo",
+          "[project][performance][recovery]") {
     TempRoot root;
     {
         auto workspace = workspace_fixture(root.path);
@@ -204,7 +206,10 @@ TEST_CASE("Damaged latest checkpoint falls back and replays committed tail witho
     }
     const auto directory = root.path / ".openocean/checkpoints";
     nlohmann::json pointer;
-    { std::ifstream source(directory / "latest.json"); source >> pointer; }
+    {
+        std::ifstream source(directory / "latest.json");
+        source >> pointer;
+    }
     const auto damaged = directory / (pointer.at("digest").get<std::string>() + ".checkpoint.json");
     std::ofstream(damaged, std::ios::trunc) << "truncated";
     auto store = ProjectStore::open(root.path, ProjectOpenMode::kReadWrite);
@@ -218,7 +223,8 @@ TEST_CASE("Damaged latest checkpoint falls back and replays committed tail witho
     REQUIRE(std::filesystem::exists(damaged));
 }
 
-TEST_CASE("Workspace validates checkpoint assets without requiring damaged canonical copies", "[project][performance][recovery]") {
+TEST_CASE("Workspace validates checkpoint assets without requiring damaged canonical copies",
+          "[project][performance][recovery]") {
     TempRoot root;
     {
         auto workspace = workspace_fixture(root.path);
@@ -255,8 +261,7 @@ TEST_CASE("Checkpoint v3 publishes only new history in linked immutable segments
         REQUIRE_FALSE(first_anchor.contains("history"));
         REQUIRE_FALSE(first_anchor.contains("assets"));
         first_segment_digest = first_anchor.at("history_segment_digest").get<std::string>();
-        const auto first_segment =
-            read_json(directory / (first_segment_digest + ".history.json"));
+        const auto first_segment = read_json(directory / (first_segment_digest + ".history.json"));
         REQUIRE(first_segment.at("history").size() == 1);
         REQUIRE(first_segment.at("base_sequence") == 0);
         REQUIRE(first_segment.at("sequence") == 1);
@@ -267,9 +272,9 @@ TEST_CASE("Checkpoint v3 publishes only new history in linked immutable segments
         const auto second_anchor = read_json(
             directory / (second_pointer.at("digest").get<std::string>() + ".checkpoint.json"));
         REQUIRE(second_anchor.dump().size() < 512);
-        const auto second_segment = read_json(
-            directory /
-            (second_anchor.at("history_segment_digest").get<std::string>() + ".history.json"));
+        const auto second_segment =
+            read_json(directory / (second_anchor.at("history_segment_digest").get<std::string>() +
+                                   ".history.json"));
         REQUIRE(second_segment.at("history").size() == 1);
         REQUIRE_FALSE(second_segment.contains("undo"));
         REQUIRE_FALSE(second_segment.contains("redo"));
@@ -289,8 +294,7 @@ TEST_CASE("Checkpoint v3 publishes only new history in linked immutable segments
             const auto anchor = read_json(
                 directory / (pointer.at("digest").get<std::string>() + ".checkpoint.json"));
             CHECK(anchor.dump().size() < 512);
-            const auto segment_digest =
-                anchor.at("history_segment_digest").get<std::string>();
+            const auto segment_digest = anchor.at("history_segment_digest").get<std::string>();
             const auto segment = read_json(directory / (segment_digest + ".history.json"));
             CHECK(segment.at("history").size() == 1);
             CHECK(segment.at("base_sequence") == value - 1);
@@ -302,7 +306,7 @@ TEST_CASE("Checkpoint v3 publishes only new history in linked immutable segments
 
     // A valid v3 anchor must not read journal bodies at or before its sequence.
     const auto old_journal = root.path / ".openocean/journal" /
-        "00000000000000000001-33333333-3333-4333-8333-333333333333.ootxn.json";
+                             "00000000000000000001-33333333-3333-4333-8333-333333333333.ootxn.json";
     std::ofstream(old_journal, std::ios::trunc) << "damaged old journal";
     auto reopened = ProjectWorkspace::open(root.path, ProjectOpenMode::kReadWrite);
     REQUIRE(reopened.ok());
@@ -332,8 +336,8 @@ TEST_CASE("Checkpoint v3 roundtrips tombstones, transaction hashes and reconstru
         REQUIRE(workspace.save_checkpoint().ok());
         const auto directory = root.path / ".openocean/checkpoints";
         const auto pointer = read_json(directory / "latest.json");
-        const auto anchor = read_json(
-            directory / (pointer.at("digest").get<std::string>() + ".checkpoint.json"));
+        const auto anchor =
+            read_json(directory / (pointer.at("digest").get<std::string>() + ".checkpoint.json"));
         REQUIRE(anchor.at("transaction_hash") == transaction_hash);
     }
     auto reopened = ProjectWorkspace::open(root.path, ProjectOpenMode::kReadWrite);
@@ -360,8 +364,7 @@ TEST_CASE("Workspace fails explicitly when no checkpoint anchor remains valid",
     }
     const auto directory = root.path / ".openocean/checkpoints";
     const auto pointer = read_json(directory / "latest.json");
-    const auto anchor =
-        directory / (pointer.at("digest").get<std::string>() + ".checkpoint.json");
+    const auto anchor = directory / (pointer.at("digest").get<std::string>() + ".checkpoint.json");
     std::ofstream(anchor, std::ios::trunc) << "damaged only checkpoint";
     const auto reopened = ProjectWorkspace::open(root.path, ProjectOpenMode::kReadWrite);
     REQUIRE_FALSE(reopened.ok());
@@ -380,11 +383,10 @@ TEST_CASE("Legacy v2 checkpoint is readable and migrates to a self-contained v3 
     }
     const auto directory = root.path / ".openocean/checkpoints";
     const auto v3_pointer = read_json(directory / "latest.json");
-    const auto v3_anchor = read_json(
-        directory / (v3_pointer.at("digest").get<std::string>() + ".checkpoint.json"));
+    const auto v3_anchor =
+        read_json(directory / (v3_pointer.at("digest").get<std::string>() + ".checkpoint.json"));
     const auto segment = read_json(
-        directory /
-        (v3_anchor.at("history_segment_digest").get<std::string>() + ".history.json"));
+        directory / (v3_anchor.at("history_segment_digest").get<std::string>() + ".history.json"));
     nlohmann::json legacy{{"format", "openocean.project_checkpoint"},
                           {"format_version", 2},
                           {"sequence", segment.at("sequence")},
@@ -408,9 +410,9 @@ TEST_CASE("Legacy v2 checkpoint is readable and migrates to a self-contained v3 
     REQUIRE(migrated_pointer.at("format_version") == 3);
     const auto migrated_anchor = read_json(
         directory / (migrated_pointer.at("digest").get<std::string>() + ".checkpoint.json"));
-    const auto migrated_segment = read_json(
-        directory /
-        (migrated_anchor.at("history_segment_digest").get<std::string>() + ".history.json"));
+    const auto migrated_segment =
+        read_json(directory / (migrated_anchor.at("history_segment_digest").get<std::string>() +
+                               ".history.json"));
     REQUIRE(migrated_segment.at("base_sequence") == 0);
     REQUIRE(migrated_segment.at("history").size() == 1);
 }

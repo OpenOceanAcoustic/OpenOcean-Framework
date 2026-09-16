@@ -4,8 +4,9 @@
 #include <filesystem>
 #include <mutex>
 #include <thread>
-#include "run_types.hpp"
+
 #include "openocean/debug/debug_controller.hpp"
+#include "run_types.hpp"
 namespace openocean::app::engine {
 struct RunEventSegment {
     std::filesystem::path path;
@@ -27,6 +28,7 @@ public:
     Status recover(std::uint64_t expected_next_sequence);
     std::vector<std::filesystem::path> segments() const;
     std::vector<RunEventSegment> segment_records() const;
+
 private:
     struct PendingRecord {
         std::uint64_t sequence = 0;
@@ -67,8 +69,9 @@ public:
     Result<EngineRunStatus> status(const std::string& run_id) const;
     Result<EngineEvents> events(const std::string& run_id, std::uint64_t after,
                                 std::size_t limit = 500) const;
+
 private:
     std::filesystem::path path(const std::string& run_id) const;
     std::filesystem::path root_;
 };
-}
+}  // namespace openocean::app::engine

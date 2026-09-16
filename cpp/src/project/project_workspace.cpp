@@ -24,7 +24,8 @@ using Json = nlohmann::json;
 class AssetSnapshot {
 public:
     AssetSnapshot() = default;
-    AssetSnapshot(BlueprintAsset value) : value_(std::make_shared<BlueprintAsset>(std::move(value))) {}
+    AssetSnapshot(BlueprintAsset value)
+        : value_(std::make_shared<BlueprintAsset>(std::move(value))) {}
     AssetSnapshot(const std::optional<BlueprintAsset>& value) {
         if (value) value_ = std::make_shared<BlueprintAsset>(*value);
     }
@@ -38,6 +39,7 @@ public:
     BlueprintAsset* operator->() { return &value(); }
     const BlueprintAsset& operator*() const { return value(); }
     BlueprintAsset& operator*() { return value(); }
+
 private:
     std::shared_ptr<BlueprintAsset> value_;
 };
@@ -253,13 +255,17 @@ struct DurableRecord {
 [[nodiscard]] Result<Json> read_storage_object(const fs::path& path) {
     auto text = io::read_text_file_bounded(path, 64U * 1024U * 1024U);
     if (!text.ok()) return Result<Json>::Error(text.status());
-    auto decoded = io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});
+    auto decoded =
+        io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});
     if (!decoded.ok()) return Result<Json>::Error(decoded.status());
-    if (!decoded.value().is_object()) return Result<Json>::Error(ErrorCode::kCacheCorrupt, "recovery object is not an object");
+    if (!decoded.value().is_object())
+        return Result<Json>::Error(ErrorCode::kCacheCorrupt, "recovery object is not an object");
     return Result<Json>::Ok(decoded.value());
 }
 [[nodiscard]] bool storage_digest_valid(const std::string& value) {
-    return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char c) {
+               return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+           });
 }
 
 [[nodiscard]] std::string journal_filename(const TransactionRecord& record) {
@@ -348,14 +354,19 @@ struct ProjectWorkspace::Impl {
     [[nodiscard]] const DurableRecord* record(const AssetId& transaction_id) const {
         const auto found = record_index.find(transaction_id);
         if (found == record_index.end()) return nullptr;
-        if (loaded_record && loaded_record->summary.transaction_id == transaction_id) return &*loaded_record;
-        const auto path = store.root() / ".openocean/journal" / journal_filename(records[found->second].summary);
+        if (loaded_record && loaded_record->summary.transaction_id == transaction_id)
+            return &*loaded_record;
+        const auto path =
+            store.root() / ".openocean/journal" / journal_filename(records[found->second].summary);
         auto text = io::read_text_file_bounded(path, 64U * 1024U * 1024U);
         if (!text.ok()) return nullptr;
-        auto decoded = io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});
+        auto decoded =
+            io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});
         if (!decoded.ok()) return nullptr;
         auto value = parse_record(decoded.value());
-        if (!value.ok() || value.value().summary.record_hash != records[found->second].summary.record_hash) return nullptr;
+        if (!value.ok() ||
+            value.value().summary.record_hash != records[found->second].summary.record_hash)
+            return nullptr;
         loaded_record = std::move(value).value();
         return &*loaded_record;
     }
@@ -395,10 +406,20 @@ struct ProjectWorkspace::Impl {
     }
 
     void reset_checkpoint_state() {
-        assets.clear(); records.clear(); record_index.clear(); loaded_record.reset();
-        undo_stack.clear(); redo_stack.clear(); purged_assets.clear(); changed_assets.clear();
-        snapshot_refs.clear(); sequence = 0; last_hash.clear();
-        history_tail_sequence = 0; history_tail_hash.clear(); history_tail_digest.clear();
+        assets.clear();
+        records.clear();
+        record_index.clear();
+        loaded_record.reset();
+        undo_stack.clear();
+        redo_stack.clear();
+        purged_assets.clear();
+        changed_assets.clear();
+        snapshot_refs.clear();
+        sequence = 0;
+        last_hash.clear();
+        history_tail_sequence = 0;
+        history_tail_hash.clear();
+        history_tail_digest.clear();
         checkpoint_state_dirty = true;
     }
 
@@ -411,14 +432,12 @@ struct ProjectWorkspace::Impl {
             if (!id.ok()) return id.status();
             auto digest = item.at("digest").get<std::string>();
             if (!storage_digest_valid(digest))
-                return Status::Error(ErrorCode::kCacheCorrupt,
-                                     "invalid asset snapshot reference");
+                return Status::Error(ErrorCode::kCacheCorrupt, "invalid asset snapshot reference");
             auto state_json_value = read_storage_object(root / (digest + ".asset.json"));
             if (!state_json_value.ok()) return state_json_value.status();
             auto computed = storage_hash(state_json_value.value());
             if (!computed.ok() || computed.value() != digest)
-                return Status::Error(ErrorCode::kCacheCorrupt,
-                                     "asset snapshot digest mismatch");
+                return Status::Error(ErrorCode::kCacheCorrupt, "asset snapshot digest mismatch");
             auto state = parse_state(state_json_value.value());
             if (!state.ok()) return state.status();
             if (state.value().asset.has_value() && state.value().asset->asset_id != id.value())
@@ -431,11 +450,10 @@ struct ProjectWorkspace::Impl {
     }
 
     Status load_checkpoint_stacks(const Json& value) {
-        if (!value.contains("undo") || !value.at("undo").is_array() ||
-            !value.contains("redo") || !value.at("redo").is_array() ||
-            !value.contains("purged") || !value.at("purged").is_array())
-            return Status::Error(ErrorCode::kCacheCorrupt,
-                                 "checkpoint stack state is malformed");
+        if (!value.contains("undo") || !value.at("undo").is_array() || !value.contains("redo") ||
+            !value.at("redo").is_array() || !value.contains("purged") ||
+            !value.at("purged").is_array())
+            return Status::Error(ErrorCode::kCacheCorrupt, "checkpoint stack state is malformed");
         for (const auto& item : value.at("undo")) {
             auto id = AssetId::parse(item.get<std::string>());
             if (!id.ok() || !record_index.contains(id.value()))
@@ -471,8 +489,8 @@ struct ProjectWorkspace::Impl {
                                            "checkpoint history sequence mismatch");
             remember_record(std::move(record_value).value());
         }
-        if (records.size() != sequence || (!records.empty() &&
-            records.back().summary.record_hash != last_hash))
+        if (records.size() != sequence ||
+            (!records.empty() && records.back().summary.record_hash != last_hash))
             return Result<bool>::Error(ErrorCode::kCacheCorrupt,
                                        "checkpoint history anchor mismatch");
         auto stacks_status = load_checkpoint_stacks(checkpoint);
@@ -488,8 +506,7 @@ struct ProjectWorkspace::Impl {
         const auto checkpoint_hash = checkpoint.at("transaction_hash").get<std::string>();
         const auto tail_digest = checkpoint.at("history_segment_digest").get<std::string>();
         if (!storage_digest_valid(tail_digest))
-            return Result<bool>::Error(ErrorCode::kCacheCorrupt,
-                                       "invalid history segment digest");
+            return Result<bool>::Error(ErrorCode::kCacheCorrupt, "invalid history segment digest");
 
         std::vector<std::pair<std::string, Json>> chain;
         std::set<std::string> visited;
@@ -499,8 +516,9 @@ struct ProjectWorkspace::Impl {
                 return Result<bool>::Error(ErrorCode::kCacheCorrupt,
                                            "checkpoint history segment chain is invalid");
             if (chain.size() >= 50000)
-                return Result<bool>::Error(ErrorCode::kResourceExhausted,
-                                           "checkpoint history segment chain exceeds 50000 entries");
+                return Result<bool>::Error(
+                    ErrorCode::kResourceExhausted,
+                    "checkpoint history segment chain exceeds 50000 entries");
             auto decoded = read_storage_object(root / (digest + ".history.json"));
             if (!decoded.ok()) return Result<bool>::Error(decoded.status());
             auto actual = storage_hash(decoded.value());
@@ -572,20 +590,24 @@ struct ProjectWorkspace::Impl {
 
     Result<bool> load_checkpoint_digest(const std::string& hash) try {
         const auto root = store.root() / ".openocean/checkpoints";
-        if (!storage_digest_valid(hash)) return Result<bool>::Error(ErrorCode::kCacheCorrupt, "invalid recovery anchor digest");
+        if (!storage_digest_valid(hash))
+            return Result<bool>::Error(ErrorCode::kCacheCorrupt, "invalid recovery anchor digest");
         auto decoded = read_storage_object(root / (hash + ".checkpoint.json"));
         if (!decoded.ok()) return Result<bool>::Error(decoded.status());
         const auto& checkpoint = decoded.value();
         auto actual = storage_hash(checkpoint);
         if (!actual.ok() || actual.value() != hash ||
             checkpoint.value("format", "") != "openocean.project_checkpoint")
-            return Result<bool>::Error(ErrorCode::kCacheCorrupt, "recovery checkpoint identity mismatch");
+            return Result<bool>::Error(ErrorCode::kCacheCorrupt,
+                                       "recovery checkpoint identity mismatch");
         const auto version = checkpoint.value("format_version", 0U);
         if (version == 2U) return load_checkpoint_v2(checkpoint, root);
         if (version == 3U) return load_checkpoint_v3(checkpoint, root);
         return Result<bool>::Error(ErrorCode::kCacheCorrupt,
                                    "unsupported project checkpoint version");
-    } catch (const std::exception& error) { return Result<bool>::Error(ErrorCode::kCacheCorrupt, error.what()); }
+    } catch (const std::exception& error) {
+        return Result<bool>::Error(ErrorCode::kCacheCorrupt, error.what());
+    }
 
     Result<bool> load_checkpoint() try {
         const auto directory = store.root() / ".openocean/checkpoints";
@@ -597,8 +619,7 @@ struct ProjectWorkspace::Impl {
         }
         auto pointer = read_storage_object(latest);
         if (pointer.ok() && pointer.value().contains("format_version") &&
-            (pointer.value()["format_version"] == 2 ||
-             pointer.value()["format_version"] == 3) &&
+            (pointer.value()["format_version"] == 2 || pointer.value()["format_version"] == 3) &&
             pointer.value().contains("digest") && pointer.value()["digest"].is_string()) {
             auto current = load_checkpoint_digest(pointer.value()["digest"].get<std::string>());
             if (current.ok()) return current;
@@ -608,17 +629,21 @@ struct ProjectWorkspace::Impl {
         // original journals are never deleted or rewritten during fallback.
         std::vector<std::pair<std::uint64_t, std::string>> candidates;
         std::size_t examined = 0;
-        for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+        for (fs::directory_iterator it(directory, error), end; !error && it != end;
+             it.increment(error)) {
             const auto name = it->path().filename().string();
             constexpr std::string_view suffix = ".checkpoint.json";
             if (!name.ends_with(suffix)) continue;
             const auto hash = name.substr(0, name.size() - suffix.size());
             if (!storage_digest_valid(hash)) continue;
             if (++examined > 50000)
-                return Result<bool>::Error(ErrorCode::kResourceExhausted, "checkpoint fallback exceeds 50000 candidates; repair the recovery anchor");
+                return Result<bool>::Error(
+                    ErrorCode::kResourceExhausted,
+                    "checkpoint fallback exceeds 50000 candidates; repair the recovery anchor");
             auto candidate = read_storage_object(it->path());
             if (!candidate.ok() || !candidate.value().contains("sequence") ||
-                !candidate.value()["sequence"].is_number_unsigned()) continue;
+                !candidate.value()["sequence"].is_number_unsigned())
+                continue;
             candidates.emplace_back(candidate.value()["sequence"].get<std::uint64_t>(), hash);
         }
         if (error) return Result<bool>::Error(ErrorCode::kIoError, error.message());
@@ -629,7 +654,8 @@ struct ProjectWorkspace::Impl {
             if (recovered.ok()) return recovered;
             reset_checkpoint_state();
         }
-        return Result<bool>::Error(ErrorCode::kCacheCorrupt,
+        return Result<bool>::Error(
+            ErrorCode::kCacheCorrupt,
             "no complete valid recovery checkpoint; preserve journal and snapshots for repair");
     } catch (const std::exception& error) {
         reset_checkpoint_state();
@@ -663,18 +689,22 @@ struct ProjectWorkspace::Impl {
             if (record_value.summary.sequence > history_tail_sequence)
                 history.push_back(record_json(record_value, "committed", true));
         }
-        Json segment{{"format", "openocean.project_history_segment"}, {"format_version", 1},
-            {"previous_segment_digest", history_tail_digest},
-            {"base_sequence", history_tail_sequence},
-            {"base_transaction_hash", history_tail_hash},
-            {"sequence", sequence}, {"transaction_hash", last_hash},
-            {"history", std::move(history)}, {"assets", std::move(asset_refs)}};
+        Json segment{{"format", "openocean.project_history_segment"},
+                     {"format_version", 1},
+                     {"previous_segment_digest", history_tail_digest},
+                     {"base_sequence", history_tail_sequence},
+                     {"base_transaction_hash", history_tail_hash},
+                     {"sequence", sequence},
+                     {"transaction_hash", last_hash},
+                     {"history", std::move(history)},
+                     {"assets", std::move(asset_refs)}};
         auto segment_digest = storage_hash(segment);
         if (!segment_digest.ok()) return segment_digest.status();
         auto segment_text = segment.dump();
         if (segment_text.size() > 64U * 1024U * 1024U)
-            return Status::Error(ErrorCode::kResourceExhausted,
-                                 "project history segment exceeds 64 MiB; previous anchor retained");
+            return Status::Error(
+                ErrorCode::kResourceExhausted,
+                "project history segment exceeds 64 MiB; previous anchor retained");
         const auto segment_path = root / (segment_digest.value() + ".history.json");
         status = atomic_write(segment_path, segment_text);
         if (!status.ok()) return status;
@@ -685,20 +715,25 @@ struct ProjectWorkspace::Impl {
             return Status::Error(ErrorCode::kCacheCorrupt,
                                  "project history segment readback failed");
 
-        Json checkpoint{{"format", "openocean.project_checkpoint"}, {"format_version", 3},
-            {"sequence", sequence}, {"transaction_hash", last_hash},
-            {"history_segment_digest", segment_digest.value()}};
+        Json checkpoint{{"format", "openocean.project_checkpoint"},
+                        {"format_version", 3},
+                        {"sequence", sequence},
+                        {"transaction_hash", last_hash},
+                        {"history_segment_digest", segment_digest.value()}};
         auto digest = storage_hash(checkpoint);
         if (!digest.ok()) return digest.status();
         auto text = checkpoint.dump();
-        if (text.size() > 64U * 1024U * 1024U) return Status::Error(ErrorCode::kResourceExhausted, "recovery checkpoint exceeds 64 MiB; previous anchor retained");
+        if (text.size() > 64U * 1024U * 1024U)
+            return Status::Error(ErrorCode::kResourceExhausted,
+                                 "recovery checkpoint exceeds 64 MiB; previous anchor retained");
         const auto path = root / (digest.value() + ".checkpoint.json");
         status = atomic_write(path, text);
         if (!status.ok()) return status;
         auto persisted = read_storage_object(path);
         if (!persisted.ok()) return persisted.status();
         auto verified = storage_hash(persisted.value());
-        if (!verified.ok() || verified.value() != digest.value()) return Status::Error(ErrorCode::kCacheCorrupt, "checkpoint readback failed");
+        if (!verified.ok() || verified.value() != digest.value())
+            return Status::Error(ErrorCode::kCacheCorrupt, "checkpoint readback failed");
         status = atomic_write(root / "latest.json",
                               Json{{"digest", digest.value()}, {"format_version", 3}}.dump());
         if (status.ok()) {
@@ -770,16 +805,17 @@ Result<ProjectWorkspace> ProjectWorkspace::open(ProjectStore store) {
     auto impl = std::make_unique<Impl>(std::move(store));
     auto recovered = impl->load_checkpoint();
     if (!recovered.ok()) return Result<ProjectWorkspace>::Error(recovered.status());
-    if (!recovered.value()) for (const auto& [asset_id, entry] : impl->store.registry().entries()) {
-        if (entry.deleted) continue;
-        auto asset = impl->store.load_asset(asset_id);
-        if (asset.is_error()) return Result<ProjectWorkspace>::Error(asset.status());
-        impl->assets.emplace(asset_id, AssetState{
-                                           .asset = std::move(asset).value(),
-                                           .relative_path = entry.relative_path,
-                                           .deleted = false,
-                                       });
-    }
+    if (!recovered.value())
+        for (const auto& [asset_id, entry] : impl->store.registry().entries()) {
+            if (entry.deleted) continue;
+            auto asset = impl->store.load_asset(asset_id);
+            if (asset.is_error()) return Result<ProjectWorkspace>::Error(asset.status());
+            impl->assets.emplace(asset_id, AssetState{
+                                               .asset = std::move(asset).value(),
+                                               .relative_path = entry.relative_path,
+                                               .deleted = false,
+                                           });
+        }
 
     std::vector<fs::path> journal_paths;
     std::error_code ec;
@@ -788,8 +824,7 @@ Result<ProjectWorkspace> ProjectWorkspace::open(ProjectStore store) {
     replay_boundary << std::setw(20) << std::setfill('0') << impl->sequence << '~';
     for (fs::directory_iterator it(journal_root, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->is_regular_file(ec) && it->path().filename().string().ends_with(".ootxn.json")) {
-            if (recovered.value() &&
-                it->path().filename().string() < replay_boundary.str())
+            if (recovered.value() && it->path().filename().string() < replay_boundary.str())
                 continue;
             journal_paths.push_back(it->path());
         }
@@ -1107,7 +1142,8 @@ Status ProjectWorkspace::save_checkpoint() {
                                "Open the project with its exclusive writer lock.");
     }
     for (const auto& [asset_id, state] : impl_->assets) {
-        if (impl_->snapshot_refs.contains(asset_id) && !impl_->changed_assets.contains(asset_id)) continue;
+        if (impl_->snapshot_refs.contains(asset_id) && !impl_->changed_assets.contains(asset_id))
+            continue;
         const auto* registered = impl_->store.registry().find(asset_id);
         if (state.deleted) {
             if (registered != nullptr && !registered->deleted) {

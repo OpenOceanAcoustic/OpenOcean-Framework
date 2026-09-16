@@ -24,10 +24,10 @@
 #include "openocean/process/one_shot_process.hpp"
 #include "openocean/resource/scoped_temp_dir.hpp"
 #include "python_codec.hpp"
+#include "python_embedded_artifacts.hpp"
 #include "python_environment.hpp"
 #include "python_execution.hpp"
 #include "python_payload.hpp"
-#include "python_embedded_artifacts.hpp"
 #include "python_support.hpp"
 namespace openocean::python {
 namespace detail {
@@ -484,7 +484,8 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             pending.emplace_back(output, std::move(runtime_payload).value());
             has_file_result = has_file_result || output_it->second.encoding != "json";
             if (output_it->second.encoding == "json") {
-                auto embedded = validate_embedded_artifacts(output_it->second.payload, *spec, 256U * 1024U * 1024U);
+                auto embedded = validate_embedded_artifacts(output_it->second.payload, *spec,
+                                                            256U * 1024U * 1024U);
                 if (!embedded.ok()) throw std::runtime_error(embedded.status().message());
                 has_file_result = has_file_result || embedded.value();
             }

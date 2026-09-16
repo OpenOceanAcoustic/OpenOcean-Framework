@@ -238,18 +238,22 @@ Status RunContext::last_trace_status() const {
 void RunContext::inherit_inline_budget(const RunContext& parent) {
     set_inline_budget(parent.inline_budget_);
 }
-Status RunContext::import_data(const RunContext& source, const DataAddress& from, const DataAddress& to) {
+Status RunContext::import_data(const RunContext& source, const DataAddress& from,
+                               const DataAddress& to) {
     if (!from.valid() || !to.valid() || source.inline_budget_ != inline_budget_)
-        return Status::Error(ErrorCode::kInvalidArgument, "payload import requires valid addresses and the same run budget");
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "payload import requires valid addresses and the same run budget");
     auto view = source.get_data_view(from);
-    if (!view) return Status::Error(ErrorCode::kMissingDependency, "source payload was not produced");
+    if (!view)
+        return Status::Error(ErrorCode::kMissingDependency, "source payload was not produced");
     std::lock_guard lock(data_mutex_);
     data_store_[to] = std::move(view);
     return Status::Ok();
 }
 void RunContext::set_inline_budget(std::shared_ptr<memory::BufferBudget> budget) {
     std::lock_guard lock(data_mutex_);
-    if (!budget || !data_store_.empty()) throw std::invalid_argument("set inline budget before publishing payloads");
+    if (!budget || !data_store_.empty())
+        throw std::invalid_argument("set inline budget before publishing payloads");
     inline_budget_ = std::move(budget);
 }
 RunContext::DataView RunContext::get_data_view(const DataAddress& address) const {
@@ -258,15 +262,18 @@ RunContext::DataView RunContext::get_data_view(const DataAddress& address) const
     return it == data_store_.end() ? DataView{} : it->second;
 }
 Status RunContext::share_data(const DataAddress& source, const DataAddress& target) {
-    if (!source.valid() || !target.valid()) return Status::Error(ErrorCode::kInvalidArgument, "invalid payload address");
+    if (!source.valid() || !target.valid())
+        return Status::Error(ErrorCode::kInvalidArgument, "invalid payload address");
     std::lock_guard lock(data_mutex_);
     const auto it = data_store_.find(source);
-    if (it == data_store_.end()) return Status::Error(ErrorCode::kMissingDependency, "source payload was not produced");
+    if (it == data_store_.end())
+        return Status::Error(ErrorCode::kMissingDependency, "source payload was not produced");
     data_store_[target] = it->second;
     return Status::Ok();
 }
 
-Status RunContext::publish_data_batch(std::map<DataAddress, DataPayload> entries, bool reject_cancelled) {
+Status RunContext::publish_data_batch(std::map<DataAddress, DataPayload> entries,
+                                      bool reject_cancelled) {
     for (const auto& [address, payload] : entries) {
         (void)payload;
         if (!address.valid())
@@ -352,22 +359,29 @@ void RunContext::erase_endpoint_data(const std::vector<Endpoint>& endpoints) {
             if (owned.contains(it->first.endpoint)) {
                 retired.push_back(std::move(it->second));
                 it = data_store_.erase(it);
-            } else ++it;
+            } else
+                ++it;
         }
     }
     // Return buffer credits outside the data registry lock.
 }
 
 Result<RunContext::DataPayload> RunContext::find_endpoint_data(const Endpoint& endpoint,
-    std::string_view schema_id, std::string_view type_id) const {
+                                                               std::string_view schema_id,
+                                                               std::string_view type_id) const {
     std::lock_guard lock(data_mutex_);
     const DataPayload* found = nullptr;
     for (const auto& [address, payload] : data_store_) {
-        if (address.endpoint != endpoint || address.schema_id.value() != schema_id || address.type_id.value() != type_id) continue;
-        if (found) return Result<DataPayload>::Error(ErrorCode::kSchemaViolation, "output resolves to multiple execution contexts");
+        if (address.endpoint != endpoint || address.schema_id.value() != schema_id ||
+            address.type_id.value() != type_id)
+            continue;
+        if (found)
+            return Result<DataPayload>::Error(ErrorCode::kSchemaViolation,
+                                              "output resolves to multiple execution contexts");
         found = payload.get();
     }
-    if (!found) return Result<DataPayload>::Error(ErrorCode::kFieldMissing, "output was not produced");
+    if (!found)
+        return Result<DataPayload>::Error(ErrorCode::kFieldMissing, "output was not produced");
     return Result<DataPayload>::Ok(*found);
 }
 

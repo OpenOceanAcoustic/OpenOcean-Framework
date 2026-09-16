@@ -96,7 +96,8 @@ TEST_CASE("ResourceManager: 析构时 cleanup", "[resource]") {
     REQUIRE_FALSE(dir_exists(dir));
 }
 
-TEST_CASE("ResourceManager rejects prefixes outside a filename component", "[resource][performance]") {
+TEST_CASE("ResourceManager rejects prefixes outside a filename component",
+          "[resource][performance]") {
     ResourceManager manager;
     REQUIRE(manager.create_temp_dir("../escape_").empty());
     REQUIRE(manager.create_temp_dir("/absolute_").empty());
@@ -104,7 +105,8 @@ TEST_CASE("ResourceManager rejects prefixes outside a filename component", "[res
     REQUIRE(manager.active_resource_count() == 0);
 }
 
-TEST_CASE("ResourceManager concurrent cleanup preserves newly registered ownership", "[resource][performance]") {
+TEST_CASE("ResourceManager concurrent cleanup preserves newly registered ownership",
+          "[resource][performance]") {
     ResourceManager manager;
     const auto retained = manager.create_temp_dir("retained_");
     REQUIRE_FALSE(retained.empty());
@@ -115,7 +117,9 @@ TEST_CASE("ResourceManager concurrent cleanup preserves newly registered ownersh
             manager.mark_for_cleanup(path);
         }
     });
-    std::thread cleaner([&] { for (int i = 0; i < 8; ++i) manager.cleanup(); });
+    std::thread cleaner([&] {
+        for (int i = 0; i < 8; ++i) manager.cleanup();
+    });
     creator.join();
     cleaner.join();
     manager.cleanup();

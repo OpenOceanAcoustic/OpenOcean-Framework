@@ -389,15 +389,13 @@ public:
           projection_(projection) {}
 
     [[nodiscard]] std::string runtime_node_id(std::string_view source_id) const {
-        return projection_ && projection_->runtime_node_id
-                   ? projection_->runtime_node_id(source_id)
-                   : std::string(source_id);
+        return projection_ && projection_->runtime_node_id ? projection_->runtime_node_id(source_id)
+                                                           : std::string(source_id);
     }
 
     [[nodiscard]] std::string source_node_id(std::string_view runtime_id) const {
-        return projection_ && projection_->source_node_id
-                   ? projection_->source_node_id(runtime_id)
-                   : std::string(runtime_id);
+        return projection_ && projection_->source_node_id ? projection_->source_node_id(runtime_id)
+                                                          : std::string(runtime_id);
     }
 
     [[nodiscard]] const compiler::PlanNode* find_runtime_node(
@@ -411,8 +409,7 @@ public:
         return node;
     }
 
-    [[nodiscard]] compiler::ExecutionPlan activation_plan(
-        const compiler::PlanNode& source) const {
+    [[nodiscard]] compiler::ExecutionPlan activation_plan(const compiler::PlanNode& source) const {
         compiler::ExecutionPlan plan;
         plan.id = plan_.id;
         plan.graph_id = plan_.graph_id;
@@ -523,12 +520,11 @@ public:
                     else
                         transaction.rollback();
                     if (status.ok()) {
-                        const auto attributes =
-                            context_.node_provenance_attributes(runtime_id);
+                        const auto attributes = context_.node_provenance_attributes(runtime_id);
                         context_.set_node_provenance_attribute(
                             runtime_id,
                             attributes.contains("language.frame_id") ? "language.child_frame_id"
-                                                                      : "language.frame_id",
+                                                                     : "language.frame_id",
                             completion_->frame_id);
                     }
                 }
@@ -724,20 +720,19 @@ private:
                 handled_failed_nodes_.insert(runtime_id);
                 emit_node_event(ExecutionEvent::Type::kTaskFailed, *node, status.message());
                 context_.merge_node_provenance_attributes(
-                    runtime_id,
-                    {
-                        {"control.failure.handled", "true"},
-                        {"control.failure.code", std::string(to_string(status.code()))},
-                        {"control.failure.outcome", failure_pin},
-                        {"control.failure.route", "explicit_successor"},
-                    });
+                    runtime_id, {
+                                    {"control.failure.handled", "true"},
+                                    {"control.failure.code", std::string(to_string(status.code()))},
+                                    {"control.failure.outcome", failure_pin},
+                                    {"control.failure.route", "explicit_successor"},
+                                });
                 context_.diagnostic_sink().emit(
                     diagnostics::Diagnostic::from_status(status, context_.run_id()));
                 context_.diagnostic_sink().emit(diagnostics::Diagnostic::from_status(
                     Status::Error(status.code(),
                                   "Node failure was routed through its declared failure outlet",
-                                  "runtime/hybrid_token_executor",
-                                  runtime_node_id(node->node_id), failure_pin, {},
+                                  "runtime/hybrid_token_executor", runtime_node_id(node->node_id),
+                                  failure_pin, {},
                                   "Inspect the original worker diagnostics and the failed branch"),
                     context_.run_id()));
                 emit_outcome_event(*node, route, true, failure_pin);
@@ -747,11 +742,11 @@ private:
             const auto runtime_id = runtime_node_id(node->node_id);
             context_.merge_node_provenance_attributes(
                 runtime_id, {
-                                   {"control.failure.handled", "false"},
-                                   {"control.failure.code", std::string(to_string(status.code()))},
-                                   {"control.failure.outcome", failure_pin},
-                                   {"control.failure.route", "graph_failed"},
-                               });
+                                {"control.failure.handled", "false"},
+                                {"control.failure.code", std::string(to_string(status.code()))},
+                                {"control.failure.outcome", failure_pin},
+                                {"control.failure.route", "graph_failed"},
+                            });
             emit_outcome_event(*node, route, false, failure_pin);
             emit_graph_terminal_event(*node, status.message());
             fail(node, status);
@@ -796,10 +791,9 @@ private:
             return;
         }
         const std::string selected_pin = condition.value() ? "then" : "else";
-        const auto branch_context =
-            context.child(ContextSegmentKind::kBranch,
-                          context_component_identity(
-                              "branch", {runtime_node_id(node.node_id), selected_pin}));
+        const auto branch_context = context.child(
+            ContextSegmentKind::kBranch,
+            context_component_identity("branch", {runtime_node_id(node.node_id), selected_pin}));
         if (!branch_context.ok()) {
             fail(&node, branch_context.status());
             return;
@@ -883,11 +877,12 @@ private:
             return;
         }
         context_.merge_node_provenance_attributes(
-            runtime_node_id(node.node_id), {
-                              {"control.phi.source_edge", selected_edge->edge_id},
-                              {"control.phi.branch_context", context.canonical()},
-                              {"control.phi.merge_context", merge_context.canonical()},
-                          });
+            runtime_node_id(node.node_id),
+            {
+                {"control.phi.source_edge", selected_edge->edge_id},
+                {"control.phi.branch_context", context.canonical()},
+                {"control.phi.merge_context", merge_context.canonical()},
+            });
         enqueue_successors(node, merge_context);
         mark_succeeded(node);
     }
@@ -1020,8 +1015,7 @@ private:
         }
         std::vector<std::string> owned_nodes;
         owned_nodes.reserve(plan_.nodes.size());
-        for (const auto& node : plan_.nodes)
-            owned_nodes.push_back(runtime_node_id(node.node_id));
+        for (const auto& node : plan_.nodes) owned_nodes.push_back(runtime_node_id(node.node_id));
         auto restored_data =
             context_.restore_node_checkpoint_data(owned_nodes, std::move(checkpoint.scoped_data));
         if (!restored_data.ok()) return restored_data;
@@ -1141,8 +1135,7 @@ private:
         checkpoint.language_checkpoint_json = restored_language_checkpoint_;
         std::vector<std::string> owned_nodes;
         owned_nodes.reserve(plan_.nodes.size());
-        for (const auto& node : plan_.nodes)
-            owned_nodes.push_back(runtime_node_id(node.node_id));
+        for (const auto& node : plan_.nodes) owned_nodes.push_back(runtime_node_id(node.node_id));
         checkpoint.scoped_data = context_.checkpoint_node_data(owned_nodes);
         checkpoint.succeeded_nodes.assign(resumed_nodes_.begin(), resumed_nodes_.end());
         checkpoint.succeeded_nodes.insert(checkpoint.succeeded_nodes.end(),
@@ -1226,8 +1219,8 @@ private:
                     fail(&node, runtime_error(&node, "Flow.ForEach items pin is missing"));
                     return;
                 }
-                const auto payload =
-                    resolve_data(context_, token.context, runtime_node_id(node.node_id), *items_pin);
+                const auto payload = resolve_data(context_, token.context,
+                                                  runtime_node_id(node.node_id), *items_pin);
                 if (!payload.has_value()) {
                     fail(&node, runtime_error(&node, "Flow.ForEach items were not materialized"));
                     return;
@@ -1282,9 +1275,8 @@ private:
         }
         const auto iteration = state_it->second.parent.child(
             ContextSegmentKind::kLoopIteration,
-            context_component_identity("iteration",
-                                       {runtime_node_id(node.node_id),
-                                        std::to_string(state_it->second.index)}));
+            context_component_identity("iteration", {runtime_node_id(node.node_id),
+                                                     std::to_string(state_it->second.index)}));
         if (!iteration.ok()) {
             fail(&node, iteration.status());
             return;
@@ -1316,9 +1308,8 @@ private:
                                   std::map<LoopAddress, LoopState>::iterator state_it) {
         const auto iteration = state_it->second.parent.child(
             ContextSegmentKind::kLoopIteration,
-            context_component_identity("iteration",
-                                       {runtime_node_id(node.node_id),
-                                        std::to_string(state_it->second.index)}));
+            context_component_identity("iteration", {runtime_node_id(node.node_id),
+                                                     std::to_string(state_it->second.index)}));
         if (!iteration.ok()) {
             fail(&node, iteration.status());
             return;
@@ -1340,8 +1331,8 @@ private:
             fail(&node, runtime_error(&node, "Flow.While condition pin is missing"));
             return;
         }
-        const auto payload =
-            resolve_data(context_, iteration.value(), runtime_node_id(node.node_id), *condition_pin);
+        const auto payload = resolve_data(context_, iteration.value(),
+                                          runtime_node_id(node.node_id), *condition_pin);
         if (!payload.has_value()) {
             fail(&node, runtime_error(&node, "Flow.While condition was not materialized"));
             return;
@@ -1403,9 +1394,8 @@ private:
 
     std::string next_activation_id(const compiler::PlanNode& node) {
         return context_component_identity(
-            "activation",
-            {context_.run_id(), std::to_string(next_activation_sequence_++),
-             runtime_node_id(node.node_id)});
+            "activation", {context_.run_id(), std::to_string(next_activation_sequence_++),
+                           runtime_node_id(node.node_id)});
     }
 
     void fail(const compiler::PlanNode* node, const Status& status) {

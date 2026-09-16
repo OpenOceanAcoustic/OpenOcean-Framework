@@ -14,11 +14,14 @@ namespace openocean::app::engine {
 Result<EngineRunStatus> RunService::read_status(const std::string& run_id) const {
     std::unique_lock lock(mutex);
     auto found = runs.find(lookup_run_id(run_id));
-    if (found == runs.end()) { lock.unlock(); return history.status(run_id); }
+    if (found == runs.end()) {
+        lock.unlock();
+        return history.status(run_id);
+    }
     return Result<EngineRunStatus>::Ok(found->second->status);
 }
-Result<EngineEvents> RunService::read_events(const std::string& run_id,
-                                             std::uint64_t sequence, std::size_t limit) const {
+Result<EngineEvents> RunService::read_events(const std::string& run_id, std::uint64_t sequence,
+                                             std::size_t limit) const {
     if (limit == 0 || limit > 1000)
         return Result<EngineEvents>::Error(ErrorCode::kInvalidArgument,
                                            "event page limit must be between 1 and 1000");
@@ -69,16 +72,25 @@ nlohmann::json RunService::read_faults() const {
     std::lock_guard lock(mutex);
     auto result = nlohmann::json::array();
     if (reaper_failed.load(std::memory_order_acquire))
-        result.push_back({{"run_id", ""}, {"scope", "engine"}, {"resource", "worker_reaper"},
-            {"recovery_condition", "Drain the retained worker owners and restart the host"},
-            {"attempts", 0}, {"retry_state", "manual_required"}});
+        result.push_back(
+            {{"run_id", ""},
+             {"scope", "engine"},
+             {"resource", "worker_reaper"},
+             {"recovery_condition", "Drain the retained worker owners and restart the host"},
+             {"attempts", 0},
+             {"retry_state", "manual_required"}});
     for (const auto& [id, run] : runs) {
         (void)id;
-        for (const auto& fault : run->faults.records) if (fault.active)
-            result.push_back({{"run_id", run->status.run_id}, {"scope", fault.storage_scope ? "storage" : "run"},
-                {"resource", fault.resource}, {"recovery_condition", fault.recovery_condition},
-                {"attempts", run->faults.attempts}, {"retry_state", run->faults.attempts >= 5 ? "manual_required" : "pending"}});
+        for (const auto& fault : run->faults.records)
+            if (fault.active)
+                result.push_back(
+                    {{"run_id", run->status.run_id},
+                     {"scope", fault.storage_scope ? "storage" : "run"},
+                     {"resource", fault.resource},
+                     {"recovery_condition", fault.recovery_condition},
+                     {"attempts", run->faults.attempts},
+                     {"retry_state", run->faults.attempts >= 5 ? "manual_required" : "pending"}});
     }
     return result;
 }
-}
+}  // namespace openocean::app::engine

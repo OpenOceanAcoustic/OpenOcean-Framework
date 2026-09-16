@@ -576,7 +576,8 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         if (dependency_entry.is_error()) {
             return Result<ResolvedCompositePackage>::Error(dependency_entry.status());
         }
-        auto dependency_package = inspect_for_preparation(dependency_entry.value(), options.inspection);
+        auto dependency_package =
+            inspect_for_preparation(dependency_entry.value(), options.inspection);
         if (dependency_package.is_error()) {
             return Result<ResolvedCompositePackage>::Error(dependency_package.status());
         }
@@ -623,7 +624,8 @@ struct CompositeCompilationSession::Impl {
     Impl(const types::TypeRegistry& registry, const compiler::CompileOptions& requested)
         : type_registry(registry), options(requested) {
         if (!options.analysis_deadline)
-            options.analysis_deadline = std::chrono::steady_clock::now() +
+            options.analysis_deadline =
+                std::chrono::steady_clock::now() +
                 std::chrono::milliseconds(std::min<std::uint64_t>(options.timeout_ms, 86400000));
     }
     Status check() const {
@@ -631,7 +633,8 @@ struct CompositeCompilationSession::Impl {
         if (options.cancellation.is_cancelled())
             return Status::Error(ErrorCode::kCancelled, "Composite preparation cancelled");
         if (std::chrono::steady_clock::now() >= *options.analysis_deadline)
-            return Status::Error(ErrorCode::kTimeout, "Composite preparation exceeded its shared deadline");
+            return Status::Error(ErrorCode::kTimeout,
+                                 "Composite preparation exceeded its shared deadline");
         return Status::Ok();
     }
     Status charge(const ResolvedCompositePackage& resolved) {
@@ -644,7 +647,8 @@ struct CompositeCompilationSession::Impl {
             const auto& graph = asset.document.graph;
             if (!add(nodes, graph.nodes.size(), options.max_nodes) ||
                 !add(edges, graph.edges.size(), options.max_edges))
-                return Status::Error(ErrorCode::kResourceExhausted, "Composite closure exceeds aggregate node/edge budget");
+                return Status::Error(ErrorCode::kResourceExhausted,
+                                     "Composite closure exceeds aggregate node/edge budget");
             // Charge retained indexes plus the dense analysis upper bound. This
             // ledger is cumulative across exact definitions, never per call site.
             const auto words = graph.nodes.size() / 64 + 1;
@@ -653,17 +657,20 @@ struct CompositeCompilationSession::Impl {
                     !add(analysis_bytes, words * 16, options.max_analysis_bytes) ||
                     !add(analysis_bytes, 512, options.max_analysis_bytes) ||
                     !add(analysis_bytes, node.id.size(), options.max_analysis_bytes))
-                    return Status::Error(ErrorCode::kResourceExhausted, "Composite closure exceeds aggregate analysis budget");
+                    return Status::Error(ErrorCode::kResourceExhausted,
+                                         "Composite closure exceeds aggregate analysis budget");
                 for (const auto* pins : {&node.inputs, &node.outputs})
                     for (const auto& pin : *pins)
                         if (!add(analysis_bytes, 512, options.max_analysis_bytes) ||
                             !add(analysis_bytes, pin.id.size(), options.max_analysis_bytes))
-                            return Status::Error(ErrorCode::kResourceExhausted, "Composite pin indexes exceed analysis budget");
+                            return Status::Error(ErrorCode::kResourceExhausted,
+                                                 "Composite pin indexes exceed analysis budget");
             }
             for (const auto& edge : graph.edges)
                 if (!add(analysis_bytes, 512, options.max_analysis_bytes) ||
                     !add(analysis_bytes, edge.id.size(), options.max_analysis_bytes))
-                    return Status::Error(ErrorCode::kResourceExhausted, "Composite edge indexes exceed analysis budget");
+                    return Status::Error(ErrorCode::kResourceExhausted,
+                                         "Composite edge indexes exceed analysis budget");
         }
         return check();
     }
@@ -701,16 +708,20 @@ Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSes
         contracts::PackageVersionKey key;
         ~AncestorGuard() { ancestry.erase(key); }
     } ancestor_guard{ancestry, package_key};
-    const Key key{resolved.entry.plugin_id, resolved.entry.plugin_version, resolved.entry.package_digest};
+    const Key key{resolved.entry.plugin_id, resolved.entry.plugin_version,
+                  resolved.entry.package_digest};
     if (resolved.package.package_digest != resolved.entry.package_digest)
-        return ProgramResult::Error(ErrorCode::kPluginVersionMismatch, "Resolved package digest changed before compilation");
+        return ProgramResult::Error(ErrorCode::kPluginVersionMismatch,
+                                    "Resolved package digest changed before compilation");
     if (const auto found = completed.find(key); found != completed.end()) {
         if (dependency_depth + found->second.height > 16)
-            return ProgramResult::Error(ErrorCode::kResourceExhausted, "Reused composite closure exceeds depth 16");
+            return ProgramResult::Error(ErrorCode::kResourceExhausted,
+                                        "Reused composite closure exceeds depth 16");
         return ProgramResult::Ok(found->second.program);
     }
     if (completed.size() + ancestry.size() > 256)
-        return ProgramResult::Error(ErrorCode::kResourceExhausted, "Composite closure exceeds 256 definitions");
+        return ProgramResult::Error(ErrorCode::kResourceExhausted,
+                                    "Composite closure exceeds 256 definitions");
     const auto charged = charge(resolved);
     if (!charged.ok()) return ProgramResult::Error(charged);
     std::size_t height = 1;
@@ -769,8 +780,11 @@ Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSes
             }
 
             const auto& nested_entry = nested_package.value().entry;
-            height = std::max(height, 1 + completed.at(Key{nested_entry.plugin_id,
-                nested_entry.plugin_version, nested_entry.package_digest}).height);
+            height = std::max(height,
+                              1 + completed
+                                      .at(Key{nested_entry.plugin_id, nested_entry.plugin_version,
+                                              nested_entry.package_digest})
+                                      .height);
 
             node.language.kind = blueprint::LanguageNodeKind::kCall;
             node.language.target_asset_id = nested_package.value().root_asset.asset_id.value();
@@ -791,8 +805,7 @@ Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSes
                       });
             auto lock_digest =
                 identity::fingerprint_value("openocean.compiled_dependency_lock.v3", locked_values);
-            if (!lock_digest.ok())
-                return ProgramResult::Error(lock_digest.status());
+            if (!lock_digest.ok()) return ProgramResult::Error(lock_digest.status());
             nested_composites.push_back(NestedComposite{
                 .program = std::move(nested_program).value(),
                 .call_site =
@@ -1018,8 +1031,7 @@ Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSes
     std::sort(program.composite_call_sites.begin(), program.composite_call_sites.end(),
               [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
     auto program_digest = identity::fingerprint_language_program(program);
-    if (!program_digest.ok())
-        return ProgramResult::Error(program_digest.status());
+    if (!program_digest.ok()) return ProgramResult::Error(program_digest.status());
     program.digest = program_digest.value().to_hex();
     if (const auto status = check(); !status.ok()) return ProgramResult::Error(status);
     auto immutable = std::make_shared<const compiler::LanguageProgram>(std::move(program));
@@ -1027,8 +1039,8 @@ Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSes
     return ProgramResult::Ok(std::move(immutable));
 }
 
-CompositeCompilationSession::CompositeCompilationSession(
-    const types::TypeRegistry& registry, const compiler::CompileOptions& options)
+CompositeCompilationSession::CompositeCompilationSession(const types::TypeRegistry& registry,
+                                                         const compiler::CompileOptions& options)
     : impl_(std::make_unique<Impl>(registry, options)) {}
 CompositeCompilationSession::~CompositeCompilationSession() = default;
 Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSession::compile(

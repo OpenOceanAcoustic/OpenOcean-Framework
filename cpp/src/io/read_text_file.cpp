@@ -13,7 +13,8 @@ Result<std::string> read_text_file_bounded(const std::filesystem::path& path,
     if (!input) {
         std::error_code error;
         if (!std::filesystem::exists(path, error) && !error)
-            return Result<std::string>::Error(ErrorCode::kFileNotFound, "bounded text file does not exist");
+            return Result<std::string>::Error(ErrorCode::kFileNotFound,
+                                              "bounded text file does not exist");
         return Result<std::string>::Error(ErrorCode::kIoError, "unable to open bounded text file");
     }
     std::string result;

@@ -19,9 +19,8 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
-#include <thread>
-#include "openocean/resource/scope_guard.hpp"
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -30,6 +29,7 @@
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/concurrency/thread_pool.hpp"
 #include "openocean/debug/watch_capture.hpp"
+#include "openocean/resource/scope_guard.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/runtime/scheduler.hpp"
@@ -147,58 +147,66 @@ ExecutionResult DAGExecutor::execute(const SimpleExecutionPlan& plan, RunContext
 
         emit(ExecutionEvent::Type::kTaskStarted, id);
         running.fetch_add(1, std::memory_order_release);
-        const bool submitted = [&] { try { return pool->submit_detached(concurrency::TaskPriority::kNormal, [&, id]() {
-            bool settled = false;
-            resource::ScopeGuard completion([&]() noexcept {
-                if (!settled) {
-                    failed.fetch_add(1, std::memory_order_relaxed);
-                    ctx.request_cancel();
-                    try {
-                        emit(ExecutionEvent::Type::kTaskFailed, id, "infrastructure exception during activation finalization");
-                        scheduler.mark_completed(id, false);
-                    } catch (...) { /* Cancellation and failure count remain authoritative. */ }
-                }
-                running.fetch_sub(1, std::memory_order_release);
-            });
-
-            bool ok = false;
-            std::string error_msg;
+        const bool submitted = [&] {
             try {
-                auto& fn = callbacks[id];
-                if (fn) fn();
-                ok = true;
-            } catch (const std::exception& e) {
-                error_msg = e.what();
-                ok = false;
+                return pool->submit_detached(concurrency::TaskPriority::kNormal, [&, id]() {
+                    bool settled = false;
+                    resource::ScopeGuard completion([&]() noexcept {
+                        if (!settled) {
+                            failed.fetch_add(1, std::memory_order_relaxed);
+                            ctx.request_cancel();
+                            try {
+                                emit(ExecutionEvent::Type::kTaskFailed, id,
+                                     "infrastructure exception during activation finalization");
+                                scheduler.mark_completed(id, false);
+                            } catch (
+                                ...) { /* Cancellation and failure count remain authoritative. */
+                            }
+                        }
+                        running.fetch_sub(1, std::memory_order_release);
+                    });
+
+                    bool ok = false;
+                    std::string error_msg;
+                    try {
+                        auto& fn = callbacks[id];
+                        if (fn) fn();
+                        ok = true;
+                    } catch (const std::exception& e) {
+                        error_msg = e.what();
+                        ok = false;
+                    } catch (...) {
+                        error_msg = "未知异常";
+                        ok = false;
+                    }
+
+                    if (ok) {
+                        succeeded.fetch_add(1, std::memory_order_relaxed);
+                        emit(ExecutionEvent::Type::kTaskCompleted, id);
+                    } else {
+                        failed.fetch_add(1, std::memory_order_relaxed);
+                        emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
+                        // 生成诊断
+                        try {
+                            auto status = Status::Error(ErrorCode::kTaskFailed, error_msg,
+                                                        "runtime", std::to_string(id), "", "", "");
+                            auto diag = diagnostics::Diagnostic::from_status(status, ctx.run_id(),
+                                                                             std::to_string(id));
+                            ctx.diagnostic_sink().emit(std::move(diag));
+                        } catch (...) {
+                            // The TaskFailed event above retains the original error;
+                            // stop further work if its detailed diagnostic cannot be recorded.
+                            ctx.request_cancel();
+                        }
+                    }
+
+                    scheduler.mark_completed(id, ok);
+                    settled = true;
+                });
             } catch (...) {
-                error_msg = "未知异常";
-                ok = false;
+                return false;
             }
-
-            if (ok) {
-                succeeded.fetch_add(1, std::memory_order_relaxed);
-                emit(ExecutionEvent::Type::kTaskCompleted, id);
-            } else {
-                failed.fetch_add(1, std::memory_order_relaxed);
-                emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
-                // 生成诊断
-                try {
-                    auto status = Status::Error(ErrorCode::kTaskFailed, error_msg, "runtime",
-                                                std::to_string(id), "", "", "");
-                    auto diag = diagnostics::Diagnostic::from_status(status, ctx.run_id(),
-                                                                     std::to_string(id));
-                    ctx.diagnostic_sink().emit(std::move(diag));
-                } catch (...) {
-                    // The TaskFailed event above retains the original error;
-                    // stop further work if its detailed diagnostic cannot be recorded.
-                    ctx.request_cancel();
-                }
-            }
-
-            scheduler.mark_completed(id, ok);
-            settled = true;
-        });
-        } catch (...) { return false; } }();
+        }();
         if (!submitted) {
             failed.fetch_add(1, std::memory_order_relaxed);
             running.fetch_sub(1, std::memory_order_release);
@@ -716,194 +724,213 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                                 ? &concurrency::ThreadPool::submit_io_detached
                                 : &concurrency::ThreadPool::submit_detached;
         running.fetch_add(1, std::memory_order_release);
-        const bool submitted = [&] { try { return (pool->*submit)(
-            concurrency::TaskPriority::kNormal,
-            [&, id, node, node_executor, cache_key_for_write, cache_store_for_write,
-             adapter_registry_for_node, language_call_node, language_runtime_for_node]() {
-                bool settled = false;
-                resource::ScopeGuard completion([&]() noexcept {
-                    if (!settled) {
-                        failed.fetch_add(1, std::memory_order_relaxed);
-                        ctx.request_cancel();
+        const bool submitted = [&] {
+            try {
+                return (pool->*submit)(
+                    concurrency::TaskPriority::kNormal,
+                    [&, id, node, node_executor, cache_key_for_write, cache_store_for_write,
+                     adapter_registry_for_node, language_call_node, language_runtime_for_node]() {
+                        bool settled = false;
+                        resource::ScopeGuard completion([&]() noexcept {
+                            if (!settled) {
+                                failed.fetch_add(1, std::memory_order_relaxed);
+                                ctx.request_cancel();
+                                try {
+                                    std::vector<Endpoint> unpublished;
+                                    for (const auto& pin : node->outputs)
+                                        if (pin.kind == blueprint::PinKind::kData)
+                                            unpublished.push_back({contracts::NodeId(node->node_id),
+                                                                   contracts::PinId(pin.pin_id)});
+                                    ctx.erase_endpoint_data(unpublished);
+                                    emit(ExecutionEvent::Type::kTaskFailed, id,
+                                         "infrastructure exception during activation finalization");
+                                    scheduler.mark_completed(id, false);
+                                } catch (...) { /* Cancellation and failure count remain
+                                                   authoritative. */
+                                }
+                            }
+                            running.fetch_sub(1, std::memory_order_release);
+                        });
+
+                        bool ok = false;
+                        bool cancelled_status = false;
+                        bool call_paused = false;
+                        bool call_recovered = false;
+                        LanguageSourceLocation call_error_location;
+                        std::string error_msg;
+                        std::optional<Status> contract_error;
                         try {
+                            auto adapter_status = materialize_m13_inputs_for_node(
+                                *node, incoming_edges, ctx, adapter_registry_for_node,
+                                AdapterMaterializationMode::kExecuteAdapters);
+                            if (!adapter_status.ok()) {
+                                contract_error = adapter_status;
+                                error_msg = adapter_status.message();
+                            } else if (language_call_node) {
+                                std::map<std::string, RunContext::DataPayload> inputs;
+                                for (const auto& pin : node->inputs) {
+                                    if (pin.kind == blueprint::PinKind::kData &&
+                                        ctx.has_data(node->node_id, pin.pin_id, pin.schema_id,
+                                                     pin.type_id)) {
+                                        inputs[pin.pin_id] = ctx.get_data(
+                                            node->node_id, pin.pin_id, pin.schema_id, pin.type_id);
+                                    }
+                                }
+                                auto invocation_runtime =
+                                    language_runtime_for_node->make_invocation_runtime();
+                                const auto checkpoint = ctx.resume_checkpoint();
+                                const auto saved_call =
+                                    checkpoint
+                                        ? checkpoint->language_checkpoints.find(node->node_id)
+                                        : std::map<std::string, std::string>::const_iterator{};
+                                auto invoked =
+                                    checkpoint &&
+                                            saved_call != checkpoint->language_checkpoints.end()
+                                        ? invocation_runtime->resume(saved_call->second, ctx,
+                                                                     &call_error_location)
+                                        : invocation_runtime->invoke(
+                                              node->language.target_asset_id,
+                                              plan.language.root_asset_id + "/" + node->node_id,
+                                              std::move(inputs), ctx, &call_error_location);
+                                ok = invoked.ok();
+                                if (!ok) {
+                                    contract_error = invoked.status();
+                                    error_msg = invoked.status().message();
+                                    cancelled_status =
+                                        invoked.status().code() == ErrorCode::kCancelled;
+                                } else if (invoked.value().paused) {
+                                    call_paused = true;
+                                    ok = false;
+                                    ctx.set_language_checkpoint(node->node_id,
+                                                                invoked.value().checkpoint_json);
+                                    ctx.request_pause("nested call paused");
+                                } else {
+                                    call_recovered = invoked.value().completed_with_recovery;
+                                    if (call_recovered)
+                                        recovered.store(true, std::memory_order_release);
+                                    const auto attributes =
+                                        ctx.node_provenance_attributes(node->node_id);
+                                    ctx.set_node_provenance_attribute(
+                                        node->node_id,
+                                        attributes.contains("language.frame_id")
+                                            ? "language.child_frame_id"
+                                            : "language.frame_id",
+                                        invoked.value().frame_id);
+                                    ctx.set_node_provenance_attribute(node->node_id,
+                                                                      "language.state_digest",
+                                                                      invoked.value().state_digest);
+                                    for (const auto& pin : node->outputs) {
+                                        const auto value = invoked.value().outputs.find(pin.pin_id);
+                                        if (value != invoked.value().outputs.end()) {
+                                            ctx.put_data(node->node_id, pin.pin_id, pin.schema_id,
+                                                         pin.type_id, value->second);
+                                        }
+                                    }
+                                }
+                            } else {
+                                (*node_executor)(*node, ctx);
+                                ok = true;
+                            }
+                            if (ok) {
+                                const auto validated =
+                                    validate_domain_node_values(*node, ctx, true);
+                                if (!validated.ok()) {
+                                    ok = false;
+                                    contract_error = validated;
+                                    error_msg = validated.message();
+                                }
+                            }
+                        } catch (const std::exception& e) {
+                            error_msg = e.what();
+                        } catch (...) {
+                            error_msg = "unknown exception";
+                        }
+
+                        if (!call_paused && ctx.cancellation_token().is_cancelled()) {
+                            ok = false;
+                            cancelled_status = true;
+                            if (error_msg.empty())
+                                error_msg = "node activation cancelled before result commit";
+                        }
+                        if (!ok && !call_paused) {
                             std::vector<Endpoint> unpublished;
                             for (const auto& pin : node->outputs)
                                 if (pin.kind == blueprint::PinKind::kData)
-                                    unpublished.push_back({contracts::NodeId(node->node_id), contracts::PinId(pin.pin_id)});
+                                    unpublished.push_back({contracts::NodeId(node->node_id),
+                                                           contracts::PinId(pin.pin_id)});
                             ctx.erase_endpoint_data(unpublished);
-                            emit(ExecutionEvent::Type::kTaskFailed, id, "infrastructure exception during activation finalization");
-                            scheduler.mark_completed(id, false);
-                        } catch (...) { /* Cancellation and failure count remain authoritative. */ }
-                    }
-                    running.fetch_sub(1, std::memory_order_release);
-                });
-
-                bool ok = false;
-                bool cancelled_status = false;
-                bool call_paused = false;
-                bool call_recovered = false;
-                LanguageSourceLocation call_error_location;
-                std::string error_msg;
-                std::optional<Status> contract_error;
-                try {
-                    auto adapter_status = materialize_m13_inputs_for_node(
-                        *node, incoming_edges, ctx, adapter_registry_for_node,
-                        AdapterMaterializationMode::kExecuteAdapters);
-                    if (!adapter_status.ok()) {
-                        contract_error = adapter_status;
-                        error_msg = adapter_status.message();
-                    } else if (language_call_node) {
-                        std::map<std::string, RunContext::DataPayload> inputs;
-                        for (const auto& pin : node->inputs) {
-                            if (pin.kind == blueprint::PinKind::kData &&
-                                ctx.has_data(node->node_id, pin.pin_id, pin.schema_id,
-                                             pin.type_id)) {
-                                inputs[pin.pin_id] = ctx.get_data(node->node_id, pin.pin_id,
-                                                                  pin.schema_id, pin.type_id);
-                            }
                         }
-                        auto invocation_runtime =
-                            language_runtime_for_node->make_invocation_runtime();
-                        const auto checkpoint = ctx.resume_checkpoint();
-                        const auto saved_call =
-                            checkpoint ? checkpoint->language_checkpoints.find(node->node_id)
-                                       : std::map<std::string, std::string>::const_iterator{};
-                        auto invoked =
-                            checkpoint && saved_call != checkpoint->language_checkpoints.end()
-                                ? invocation_runtime->resume(saved_call->second, ctx,
-                                                             &call_error_location)
-                                : invocation_runtime->invoke(
-                                      node->language.target_asset_id,
-                                      plan.language.root_asset_id + "/" + node->node_id,
-                                      std::move(inputs), ctx, &call_error_location);
-                        ok = invoked.ok();
-                        if (!ok) {
-                            contract_error = invoked.status();
-                            error_msg = invoked.status().message();
-                            cancelled_status = invoked.status().code() == ErrorCode::kCancelled;
-                        } else if (invoked.value().paused) {
-                            call_paused = true;
-                            ok = false;
-                            ctx.set_language_checkpoint(node->node_id,
-                                                        invoked.value().checkpoint_json);
-                            ctx.request_pause("nested call paused");
-                        } else {
-                            call_recovered = invoked.value().completed_with_recovery;
-                            if (call_recovered) recovered.store(true, std::memory_order_release);
-                            const auto attributes =
-                                ctx.node_provenance_attributes(node->node_id);
-                            ctx.set_node_provenance_attribute(
-                                node->node_id,
-                                attributes.contains("language.frame_id")
-                                    ? "language.child_frame_id"
-                                    : "language.frame_id",
-                                invoked.value().frame_id);
-                            ctx.set_node_provenance_attribute(node->node_id,
-                                                              "language.state_digest",
-                                                              invoked.value().state_digest);
-                            for (const auto& pin : node->outputs) {
-                                const auto value = invoked.value().outputs.find(pin.pin_id);
-                                if (value != invoked.value().outputs.end()) {
-                                    ctx.put_data(node->node_id, pin.pin_id, pin.schema_id,
-                                                 pin.type_id, value->second);
+
+                        if (call_paused) {
+                            // Leave this scheduler task pending: its continuation owns all
+                            // unpublished outputs.
+                            settled = true;
+                            return;
+                        }
+                        if (ok) {
+                            if (!call_recovered && cache_store_for_write != nullptr &&
+                                cache_key_for_write.has_value() && !node->outputs.empty()) {
+                                auto entry = build_runtime_node_cache_entry(*node, ctx);
+                                if (entry.ok()) {
+                                    auto status = detail::write_runtime_cache(
+                                        *cache_store_for_write, *cache_key_for_write,
+                                        entry.value());
+                                    if (!status.ok()) {
+                                        emit_runtime_warning(
+                                            ctx, "OO-RUNTIME-CACHE-WRITE-001", status.message(),
+                                            node->node_id, status.pin_id(), status.field_path(),
+                                            "Execution result remains valid, but this node will "
+                                            "not be "
+                                            "reusable from cache until the write succeeds.");
+                                    }
+                                } else {
+                                    auto status = entry.status();
+                                    emit_runtime_warning(
+                                        ctx, "OO-RUNTIME-CACHE-PACK-001", status.message(),
+                                        node->node_id, status.pin_id(), status.field_path(),
+                                        "Execution result remains valid, but Runtime will "
+                                        "not cache incomplete node outputs.");
                                 }
                             }
-                        }
-                    } else {
-                        (*node_executor)(*node, ctx);
-                        ok = true;
-                    }
-                    if (ok) {
-                        const auto validated = validate_domain_node_values(*node, ctx, true);
-                        if (!validated.ok()) {
-                            ok = false;
-                            contract_error = validated;
-                            error_msg = validated.message();
-                        }
-                    }
-                } catch (const std::exception& e) {
-                    error_msg = e.what();
-                } catch (...) {
-                    error_msg = "unknown exception";
-                }
-
-                if (!call_paused && ctx.cancellation_token().is_cancelled()) {
-                    ok = false;
-                    cancelled_status = true;
-                    if (error_msg.empty()) error_msg = "node activation cancelled before result commit";
-                }
-                if (!ok && !call_paused) {
-                    std::vector<Endpoint> unpublished;
-                    for (const auto& pin : node->outputs)
-                        if (pin.kind == blueprint::PinKind::kData)
-                            unpublished.push_back({contracts::NodeId(node->node_id), contracts::PinId(pin.pin_id)});
-                    ctx.erase_endpoint_data(unpublished);
-                }
-
-                if (call_paused) {
-                    // Leave this scheduler task pending: its continuation owns all unpublished
-                    // outputs.
-                    settled = true;
-                    return;
-                }
-                if (ok) {
-                    if (!call_recovered && cache_store_for_write != nullptr &&
-                        cache_key_for_write.has_value() && !node->outputs.empty()) {
-                        auto entry = build_runtime_node_cache_entry(*node, ctx);
-                        if (entry.ok()) {
-                            auto status =
-                                detail::write_runtime_cache(*cache_store_for_write, *cache_key_for_write, entry.value());
-                            if (!status.ok()) {
-                                emit_runtime_warning(
-                                    ctx, "OO-RUNTIME-CACHE-WRITE-001", status.message(),
-                                    node->node_id, status.pin_id(), status.field_path(),
-                                    "Execution result remains valid, but this node will not be "
-                                    "reusable from cache until the write succeeds.");
-                            }
+                            succeeded.fetch_add(1, std::memory_order_relaxed);
+                            emit(ExecutionEvent::Type::kTaskCompleted, id);
+                        } else if (cancelled_status) {
+                            ctx.request_cancel();
+                            cancelled.fetch_add(1, std::memory_order_relaxed);
+                            emit(ExecutionEvent::Type::kTaskCancelled, id, error_msg);
                         } else {
-                            auto status = entry.status();
-                            emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-PACK-001", status.message(),
-                                                 node->node_id, status.pin_id(),
-                                                 status.field_path(),
-                                                 "Execution result remains valid, but Runtime will "
-                                                 "not cache incomplete node outputs.");
+                            failed.fetch_add(1, std::memory_order_relaxed);
+                            emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
+                            if (contract_error.has_value() &&
+                                !call_error_location.asset_id.empty()) {
+                                auto diagnostic = diagnostics::Diagnostic::from_status(
+                                    *contract_error, ctx.run_id());
+                                diagnostic.asset_id = call_error_location.asset_id;
+                                diagnostic.call_site_path = call_error_location.call_site_path;
+                                diagnostic.node_id = call_error_location.node_id;
+                                diagnostic.pin_id = call_error_location.pin_id;
+                                ctx.diagnostic_sink().emit(std::move(diagnostic));
+                            } else if (contract_error.has_value()) {
+                                emit_runtime_contract_diagnostic(ctx, *node, *contract_error);
+                            } else {
+                                emit_runtime_diagnostic(
+                                    ctx, "OO-RUNTIME-TASK-001",
+                                    error_msg.empty() ? "node executor failed" : error_msg,
+                                    node->node_id, {}, "nodes." + node->node_id,
+                                    "Inspect the node executor and its canonical inputs.");
+                            }
                         }
-                    }
-                    succeeded.fetch_add(1, std::memory_order_relaxed);
-                    emit(ExecutionEvent::Type::kTaskCompleted, id);
-                } else if (cancelled_status) {
-                    ctx.request_cancel();
-                    cancelled.fetch_add(1, std::memory_order_relaxed);
-                    emit(ExecutionEvent::Type::kTaskCancelled, id, error_msg);
-                } else {
-                    failed.fetch_add(1, std::memory_order_relaxed);
-                    emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
-                    if (contract_error.has_value() && !call_error_location.asset_id.empty()) {
-                        auto diagnostic =
-                            diagnostics::Diagnostic::from_status(*contract_error, ctx.run_id());
-                        diagnostic.asset_id = call_error_location.asset_id;
-                        diagnostic.call_site_path = call_error_location.call_site_path;
-                        diagnostic.node_id = call_error_location.node_id;
-                        diagnostic.pin_id = call_error_location.pin_id;
-                        ctx.diagnostic_sink().emit(std::move(diagnostic));
-                    } else if (contract_error.has_value()) {
-                        emit_runtime_contract_diagnostic(ctx, *node, *contract_error);
-                    } else {
-                        emit_runtime_diagnostic(
-                            ctx, "OO-RUNTIME-TASK-001",
-                            error_msg.empty() ? "node executor failed" : error_msg, node->node_id,
-                            {}, "nodes." + node->node_id,
-                            "Inspect the node executor and its canonical inputs.");
-                    }
-                }
 
-                const auto after_debug =
-                    debug_boundary(*node, debug::DebugBoundaryKind::kAfterNode);
-                if (!after_debug.ok()) ctx.request_cancel();
-                scheduler.mark_completed(id, ok);
-                settled = true;
-            });
-        } catch (...) { return false; } }();
+                        const auto after_debug =
+                            debug_boundary(*node, debug::DebugBoundaryKind::kAfterNode);
+                        if (!after_debug.ok()) ctx.request_cancel();
+                        scheduler.mark_completed(id, ok);
+                        settled = true;
+                    });
+            } catch (...) {
+                return false;
+            }
+        }();
         if (!submitted) {
             failed.fetch_add(1, std::memory_order_relaxed);
             running.fetch_sub(1, std::memory_order_release);

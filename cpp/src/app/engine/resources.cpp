@@ -27,7 +27,8 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] concurrency::ThreadPoolOptions thread_pool_options(const EngineConfig& config) {
     concurrency::ThreadPoolOptions options;
     options.num_workers = config.thread_pool_workers;
-    options.num_io_workers = config.thread_pool_io_workers == 0 ? config.performance.io_workers : config.thread_pool_io_workers;
+    options.num_io_workers = config.thread_pool_io_workers == 0 ? config.performance.io_workers
+                                                                : config.thread_pool_io_workers;
     options.thread_name_prefix = "oo-engine";
     options.enable_detailed_stats = true;
     return options;

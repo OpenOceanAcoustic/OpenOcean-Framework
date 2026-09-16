@@ -2,14 +2,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "openocean/plugin/sdk.hpp"
 #include "openocean/plugin/package_catalog.hpp"
-#include <memory>
+#include "openocean/plugin/sdk.hpp"
 #include "openocean/resource/scoped_temp_dir.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
@@ -437,7 +437,8 @@ TEST_CASE("SDK installation refuses a corrupt registry without replacing it",
     REQUIRE(content == "corrupt original registry");
 }
 
-TEST_CASE("Preparation checks an exact package once and rechecks in the next run", "[unit][plugin][performance]") {
+TEST_CASE("Preparation checks an exact package once and rechecks in the next run",
+          "[unit][plugin][performance]") {
     resource::ScopedTempDir temporary("openocean-preparation-inspection-");
     const auto root = std::filesystem::path(temporary.path());
     const auto package_root = root / "package";
@@ -452,7 +453,10 @@ TEST_CASE("Preparation checks an exact package once and rechecks in the next run
     const auto& entry = entries.value().front();
     auto session = std::make_shared<PackageInspectionSession>(128U * 1024U * 1024U);
     REQUIRE(inspect_for_preparation(entry, session).ok());
-    { std::ofstream damaged(entry.install_root / "package-spec.json", std::ios::app); damaged << "broken"; }
+    {
+        std::ofstream damaged(entry.install_root / "package-spec.json", std::ios::app);
+        damaged << "broken";
+    }
     // A preparation owns a fixed checked description under the store's read gate.
     REQUIRE(inspect_for_preparation(entry, session).ok());
     auto next = std::make_shared<PackageInspectionSession>(128U * 1024U * 1024U);

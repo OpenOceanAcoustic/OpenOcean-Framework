@@ -1,14 +1,15 @@
 """Focused tool-private receipt regression; requires the exported native SDK."""
 from pathlib import Path
 import subprocess
-import pytest
+import tempfile
+import unittest
 
 
-def test_large_receipt_results_survive_restart_and_reject_corruption(tmp_path):
+def _run_receipt_regression(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[3]
     sdk = root / "bin/sdk/cmake"
     if not sdk.exists():
-        pytest.skip("Build openocean_sdk_bundle first")
+        raise unittest.SkipTest("Build openocean_sdk_bundle first")
     (tmp_path / "regression.cpp").write_text(r'''
 #include "command_receipts.hpp"
 #include <fstream>
@@ -58,3 +59,9 @@ target_link_libraries(regression PRIVATE OpenOceanSDK::application)
                    check=True, capture_output=True, timeout=120)
     subprocess.run([str(build / "regression"), str(tmp_path / "receipts")],
                    check=True, capture_output=True, timeout=10)
+
+
+class CommandReceiptResultTests(unittest.TestCase):
+    def test_large_receipt_results_survive_restart_and_reject_corruption(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            _run_receipt_regression(Path(temporary_directory))

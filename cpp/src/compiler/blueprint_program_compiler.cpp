@@ -51,7 +51,8 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
     const std::set<std::string>& external_call_targets) const {
     auto options = requested_options;
     if (!options.analysis_deadline)
-        options.analysis_deadline = std::chrono::steady_clock::now() +
+        options.analysis_deadline =
+            std::chrono::steady_clock::now() +
             std::chrono::milliseconds(std::min<std::uint64_t>(options.timeout_ms, 86400000));
     ProgramCompileResult result;
     const auto finalized = [&]() {
@@ -62,8 +63,11 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
     std::size_t closure_nodes = 0, closure_edges = 0, closure_bytes = 0;
     std::set<std::string> charged_assets;
     const auto check_budget = [&]() {
-        if (options.cancellation.is_cancelled() || std::chrono::steady_clock::now() >= *options.analysis_deadline) {
-            add_error(result, "OO-LANGUAGE-BUDGET", "Callable closure compilation cancelled or exceeded its preparation deadline");
+        if (options.cancellation.is_cancelled() ||
+            std::chrono::steady_clock::now() >= *options.analysis_deadline) {
+            add_error(
+                result, "OO-LANGUAGE-BUDGET",
+                "Callable closure compilation cancelled or exceeded its preparation deadline");
             return false;
         }
         return true;
@@ -100,7 +104,8 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                    charge(closure_bytes, edge.id.size(), options.max_analysis_bytes);
         }
         if (!fits) {
-            add_error(result, "OO-LANGUAGE-BUDGET", "Callable closure exceeds aggregate node, edge or retained-index budget");
+            add_error(result, "OO-LANGUAGE-BUDGET",
+                      "Callable closure exceeds aggregate node, edge or retained-index budget");
             result.diagnostics.back().asset_id = value.asset_id.value();
             return false;
         }

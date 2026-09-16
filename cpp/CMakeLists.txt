@@ -138,6 +138,10 @@ set(MIMALLOC_DIR "${OO_3RD_SRC}/mimalloc")
 set(OO_USE_MIMALLOC OFF)
 
 if(EXISTS "${MIMALLOC_DIR}/CMakeLists.txt")
+    # MemoryPool calls the mimalloc API directly. Keep the process-wide C++
+    # allocation operators owned by the executable so allocation-failure tests
+    # and downstream SDK consumers can provide their own replacements.
+    set(MI_OVERRIDE     OFF CACHE BOOL "" FORCE)
     set(MI_BUILD_SHARED OFF  CACHE BOOL "" FORCE)
     set(MI_BUILD_OBJECT OFF  CACHE BOOL "" FORCE)
     set(MI_BUILD_TESTS  OFF  CACHE BOOL "" FORCE)

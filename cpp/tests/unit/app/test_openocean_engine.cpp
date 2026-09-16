@@ -380,8 +380,8 @@ TEST_CASE("OpenOceanEngine compiles composite calls from project-bound Blueprint
     REQUIRE(result.ok());
     std::string diagnostic_text;
     for (const auto& diagnostic : result.value().diagnostics) {
-        diagnostic_text += diagnostic.code + ": " + diagnostic.message + " [" +
-                           diagnostic.node_id + "/" + diagnostic.pin_id + "]\n";
+        diagnostic_text += diagnostic.code + ": " + diagnostic.message + " [" + diagnostic.node_id +
+                           "/" + diagnostic.pin_id + "]\n";
     }
     INFO(diagnostic_text);
     REQUIRE(result.value().ok());
@@ -2088,10 +2088,10 @@ TEST_CASE("Compile catalog is scoped to the inspected package closure and shared
     auto config = engine_config(temp);
     std::filesystem::create_directories(config.plugin_store_root);
     write_text(config.plugin_store_root / "registry.json", "not-json");
-    app::engine::RunPreparation preparation(
-        config, std::make_shared<process::ProcessWorkerBudget>());
-    auto inspection = std::make_shared<plugin::PackageInspectionSession>(
-        config.performance.metadata_cache_bytes);
+    app::engine::RunPreparation preparation(config,
+                                            std::make_shared<process::ProcessWorkerBudget>());
+    auto inspection =
+        std::make_shared<plugin::PackageInspectionSession>(config.performance.metadata_cache_bytes);
 
     auto first = preparation.build_compile_catalog(inspection);
     REQUIRE(first.ok());
@@ -2261,7 +2261,8 @@ TEST_CASE("Contract ports keep ambiguous matches unbound and commit explicit cho
     CHECK(engine.connect_compatible_fields(request).is_error());  // instantaneous data cycle
 }
 
-TEST_CASE("Generic run options cannot reuse a retired debug identity", "[app][performance][run-identity]") {
+TEST_CASE("Generic run options cannot reuse a retired debug identity",
+          "[app][performance][run-identity]") {
     TempRoot temp;
     const auto config = engine_config(temp);
     {
@@ -2294,7 +2295,8 @@ TEST_CASE("Generic run options cannot reuse a retired debug identity", "[app][pe
     REQUIRE(refused.status().field_path() == "debug_session_id");
 }
 
-TEST_CASE("Run history creates missing directories and roundtrips committed journal", "[app][performance][history]") {
+TEST_CASE("Run history creates missing directories and roundtrips committed journal",
+          "[app][performance][history]") {
     TempRoot temp;
     const auto root = temp.path / "new" / "history";
     app::engine::RunHistory history(root);
@@ -2386,15 +2388,18 @@ TEST_CASE("Archived event pages use segment ranges and skip old payloads at the 
     CHECK_FALSE(history.events(status.run_id, 0, 2).ok());
 }
 
-TEST_CASE("Transient history publication faults recover without rerunning or changing computation facts",
-          "[unit][app][scoped-recovery]") {
+TEST_CASE(
+    "Transient history publication faults recover without rerunning or changing computation facts",
+    "[unit][app][scoped-recovery]") {
     TempRoot temp;
     app::engine::RunResources resources(engine_config(temp));
     std::mutex gate;
-    app::engine::RunPreparation preparation(resources.config, resources.worker_budget, resources.plugin_store_gate);
+    app::engine::RunPreparation preparation(resources.config, resources.worker_budget,
+                                            resources.plugin_store_gate);
     app::engine::SessionService sessions(gate, preparation);
     app::engine::ProjectService projects(resources.config, gate, sessions, preparation);
-    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation, resources);
+    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation,
+                                 resources);
     REQUIRE(sessions.create_session("recovery-session", {}).ok());
     app::RunOptions options;
     options.run_id = "publication-owner";
@@ -2433,10 +2438,12 @@ TEST_CASE("A run cleanup fault does not prevent another run publishing and relea
     config.max_concurrent_runs = 2;
     app::engine::RunResources resources(config);
     std::mutex gate;
-    app::engine::RunPreparation preparation(resources.config, resources.worker_budget, resources.plugin_store_gate);
+    app::engine::RunPreparation preparation(resources.config, resources.worker_budget,
+                                            resources.plugin_store_gate);
     app::engine::SessionService sessions(gate, preparation);
     app::engine::ProjectService projects(resources.config, gate, sessions, preparation);
-    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation, resources);
+    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation,
+                                 resources);
     REQUIRE(sessions.create_session("faulty", {}).ok());
     REQUIRE(sessions.create_session("healthy", {}).ok());
     app::RunOptions options;
@@ -2495,17 +2502,22 @@ TEST_CASE("Event journal retries exact pending records and verifies previously c
     REQUIRE_FALSE(journal.recover(66).ok());
 }
 
-TEST_CASE("Reaper join failures retain ownership and allow explicit retry", "[unit][app][reaper-ownership]") {
+TEST_CASE("Reaper join failures retain ownership and allow explicit retry",
+          "[unit][app][reaper-ownership]") {
     TempRoot temp;
     app::engine::RunResources resources(engine_config(temp));
     std::mutex gate;
-    app::engine::RunPreparation preparation(resources.config, resources.worker_budget, resources.plugin_store_gate);
+    app::engine::RunPreparation preparation(resources.config, resources.worker_budget,
+                                            resources.plugin_store_gate);
     app::engine::SessionService sessions(gate, preparation);
     app::engine::ProjectService projects(resources.config, gate, sessions, preparation);
     static std::atomic<bool> inject{true};
     inject = true;
-    auto probe = +[] { if (inject.load()) throw std::runtime_error("injected join failure"); };
-    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation, resources, probe);
+    auto probe = +[] {
+        if (inject.load()) throw std::runtime_error("injected join failure");
+    };
+    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation, resources,
+                                 probe);
     REQUIRE(sessions.create_session("join-session", {}).ok());
     app::RunOptions options;
     options.run_id = "join-owner";

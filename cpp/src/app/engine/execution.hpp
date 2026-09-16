@@ -1,13 +1,14 @@
 #pragma once
+#include <atomic>
+#include <condition_variable>
+
 #include "catalog.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/contracts/identifiers.hpp"
 #include "project_types.hpp"
+#include "run_history.hpp"
 #include "run_resources.hpp"
 #include "run_types.hpp"
-#include "run_history.hpp"
-#include <condition_variable>
-#include <atomic>
 #include "session_types.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
@@ -37,8 +38,11 @@ public:
           history(config_input.workspace_root / "run_history"),
           join_failure_probe(join_failure_probe_input),
           reaper([this]() noexcept {
-              try { reap_loop(); }
-              catch (...) { reaper_failed.store(true, std::memory_order_release); }
+              try {
+                  reap_loop();
+              } catch (...) {
+                  reaper_failed.store(true, std::memory_order_release);
+              }
           }) {}
     Result<RunHandle> start_run(const std::string& session_id, RunOptions options);
     Result<RunHandle> start_debug_run(const std::string& session_id,
@@ -88,7 +92,9 @@ public:
                                      std::size_t limit = 500) const;
     std::shared_ptr<const debug::DebugController> find_debug(const std::string& id) const;
     EngineResourceStatus read_resources() const;
-    Result<RunDebugHistory> read_debug_history(const std::string& id) const { return history.debug(id); }
+    Result<RunDebugHistory> read_debug_history(const std::string& id) const {
+        return history.debug(id);
+    }
 
 private:
     [[nodiscard]] Status check_archived_identity(const RunOptions& options) const;

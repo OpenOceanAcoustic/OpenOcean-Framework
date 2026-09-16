@@ -406,7 +406,8 @@ TEST_CASE("FileCacheStore TTL arithmetic handles maximum durations and future st
     REQUIRE(store.get(future).ok());
 }
 
-TEST_CASE("Cache reads reject oversized sparse files before allocating payload", "[cache][performance]") {
+TEST_CASE("Cache reads reject oversized sparse files before allocating payload",
+          "[cache][performance]") {
     TempCacheRoot root;
     CachePolicy policy;
     policy.max_entry_bytes = 1024;
@@ -416,14 +417,16 @@ TEST_CASE("Cache reads reject oversized sparse files before allocating payload",
     entry.data = {1};
     REQUIRE(store.put(key, entry).ok());
     for (const auto& file : std::filesystem::recursive_directory_iterator(root.path)) {
-        if (file.path().extension() == ".cache") std::filesystem::resize_file(file.path(), 16ULL * 1024ULL * 1024ULL * 1024ULL);
+        if (file.path().extension() == ".cache")
+            std::filesystem::resize_file(file.path(), 16ULL * 1024ULL * 1024ULL * 1024ULL);
     }
     auto result = store.get(key);
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.status().code() == ErrorCode::kResourceExhausted);
 }
 
-TEST_CASE("Concurrent distinct cache writes retain complete entries within capacity", "[cache][performance]") {
+TEST_CASE("Concurrent distinct cache writes retain complete entries within capacity",
+          "[cache][performance]") {
     TempCacheRoot temp;
     CachePolicy policy;
     policy.max_entries = 4;
@@ -446,7 +449,10 @@ TEST_CASE("Concurrent distinct cache writes retain complete entries within capac
     std::size_t count = 0;
     std::uintmax_t bytes = 0;
     for (const auto& file : std::filesystem::recursive_directory_iterator(temp.path)) {
-        if (file.path().extension() == ".cache") { ++count; bytes += file.file_size(); }
+        if (file.path().extension() == ".cache") {
+            ++count;
+            bytes += file.file_size();
+        }
     }
     REQUIRE(count == 4);
     REQUIRE(bytes <= policy.max_bytes);

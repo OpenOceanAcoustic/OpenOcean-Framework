@@ -1,6 +1,7 @@
-#include "host_internal.hpp"
 #include <cstdlib>
 #include <stdexcept>
+
+#include "host_internal.hpp"
 #include "openocean/io/read_text_file.hpp"
 
 namespace openocean::app_host {

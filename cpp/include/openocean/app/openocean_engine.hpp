@@ -1,5 +1,4 @@
 #pragma once
-#include "openocean/resource/performance_policy.hpp"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -24,6 +23,7 @@
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/project/blueprint_diff.hpp"
 #include "openocean/project/project_workspace.hpp"
+#include "openocean/resource/performance_policy.hpp"
 #include "openocean/resource/resource_ledger.hpp"
 #include "openocean/runtime/execution_event.hpp"
 #include "openocean/runtime/run_control.hpp"
@@ -628,7 +628,8 @@ public:
     [[nodiscard]] Result<nlohmann::json> plugin_catalog(bool refresh = false);
     [[nodiscard]] nlohmann::json faults() const;
     [[nodiscard]] Status retry_run_faults(const std::string& run_id);
-    [[nodiscard]] Result<nlohmann::json> plugin_editor_description(std::string_view id, std::string_view version) const;
+    [[nodiscard]] Result<nlohmann::json> plugin_editor_description(std::string_view id,
+                                                                   std::string_view version) const;
     [[nodiscard]] Result<EngineEvents> events_since(const std::string& run_id,
                                                     std::uint64_t sequence,
                                                     std::size_t limit = 500) const;

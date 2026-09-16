@@ -24,7 +24,8 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
     result.stage = api::RunnerStage::kRequestValidation;
     result.status = api::RunnerStatus::kRuntimeFailed;
 
-    auto inspection = std::make_shared<plugin::PackageInspectionSession>(config.performance.metadata_cache_bytes);
+    auto inspection =
+        std::make_shared<plugin::PackageInspectionSession>(config.performance.metadata_cache_bytes);
     std::vector<PreparedComposite> composites;
     auto dir_status = preparation.resolve_composite_nodes(graph, composites, inspection);
     const bool composite_resolved = dir_status.ok();
@@ -102,14 +103,15 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                         request.compile_options = catalog_value.options;
                         request.compile_options.plan_id_prefix = "app";
                         request.compile_options.cancellation = input.control->cancellation_token();
-                        request.compile_options.analysis_deadline = std::chrono::steady_clock::now() +
+                        request.compile_options.analysis_deadline =
+                            std::chrono::steady_clock::now() +
                             std::chrono::milliseconds(request.compile_options.timeout_ms);
                         request.run_id = run_id;
                         request.workflow_name = options.workflow_name.empty()
                                                     ? "OpenOcean Facade run"
                                                     : options.workflow_name;
-                        request.cache_root = options.cache_root.empty() ? config.cache_root
-                                                                        : options.cache_root;
+                        request.cache_root =
+                            options.cache_root.empty() ? config.cache_root : options.cache_root;
                         request.cache_store = input.resources->cache;
                         request.inline_budget = input.resources->inline_budget;
                         request.snapshot_path = options.snapshot_path;
@@ -213,7 +215,8 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                         if (language_compile_ok && request.precompiled_plan.has_value()) {
                             auto composite_runtime = preparation.prepare_composite_runtime(
                                 run_id, *request.precompiled_plan, artifact_store, pool, executors,
-                                stateful_executors, input.control->cancellation_token(), inspection);
+                                stateful_executors, input.control->cancellation_token(),
+                                inspection);
                             if (!composite_runtime.ok()) {
                                 result.diagnostics.push_back(
                                     diagnostics::Diagnostic::from_status(composite_runtime));

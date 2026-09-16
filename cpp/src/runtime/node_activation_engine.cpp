@@ -1,4 +1,3 @@
-#include "runtime_cache.hpp"
 #include "openocean/runtime/node_activation_engine.hpp"
 
 #include <algorithm>
@@ -21,6 +20,7 @@
 #include "openocean/trace/trace_recorder.hpp"
 #include "openocean/versioning/version_lock.hpp"
 #include "openocean/wire/stable_abi.hpp"
+#include "runtime_cache.hpp"
 #include "runtime_input_binding.hpp"
 
 namespace openocean::runtime {
@@ -225,9 +225,12 @@ void copy_if_present(const RunContext& source, const ContextAddress& address, Ru
     while (cursor.has_value()) {
         if (source.has_data(*cursor, node_id, pin_id, schema_id, type_id)) {
             const Endpoint endpoint{contracts::NodeId(node_id), contracts::PinId(pin_id)};
-            auto status = target.import_data(source,
-                DataAddress{*cursor, endpoint, contracts::SchemaId(schema_id), contracts::TypeId(type_id)},
-                DataAddress{ContextAddress::root(), endpoint, contracts::SchemaId(schema_id), contracts::TypeId(type_id)});
+            auto status = target.import_data(
+                source,
+                DataAddress{*cursor, endpoint, contracts::SchemaId(schema_id),
+                            contracts::TypeId(type_id)},
+                DataAddress{ContextAddress::root(), endpoint, contracts::SchemaId(schema_id),
+                            contracts::TypeId(type_id)});
             if (!status.ok()) throw std::runtime_error(status.message());
             return;
         }
@@ -463,11 +466,11 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
                 node.node_id, "language.completed_with_recovery",
                 invoked.value().completed_with_recovery ? "true" : "false");
             const auto attributes = child.node_provenance_attributes(node.node_id);
-            child.set_node_provenance_attribute(
-                node.node_id,
-                attributes.contains("language.frame_id") ? "language.child_frame_id"
-                                                          : "language.frame_id",
-                invoked.value().frame_id);
+            child.set_node_provenance_attribute(node.node_id,
+                                                attributes.contains("language.frame_id")
+                                                    ? "language.child_frame_id"
+                                                    : "language.frame_id",
+                                                invoked.value().frame_id);
             child.set_node_provenance_attribute(node.node_id, "language.state_digest",
                                                 invoked.value().state_digest);
             for (const auto& output : node.outputs) {
@@ -514,7 +517,8 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
         if (cache_key.has_value() && run_context.cache_store() != nullptr) {
             auto entry = build_hybrid_cache_entry(node, child);
             if (entry.ok()) {
-                const auto stored = detail::write_runtime_cache(*run_context.cache_store(), *cache_key, entry.value());
+                const auto stored = detail::write_runtime_cache(*run_context.cache_store(),
+                                                                *cache_key, entry.value());
                 if (!stored.ok()) {
                     emit_cache_warning(run_context, node, "OO-HYBRID-CACHE-WRITE-001", stored);
                 }

@@ -899,7 +899,8 @@ TEST_CASE(
     CHECK_FALSE(compiler.validate_edit(graph, options).empty());
 }
 
-TEST_CASE("Compiler resource admission rejects graphs before expensive analysis", "[compiler][performance]") {
+TEST_CASE("Compiler resource admission rejects graphs before expensive analysis",
+          "[compiler][performance]") {
     Graph graph;
     graph.id = "budget";
     graph.nodes.resize(3);
@@ -924,7 +925,8 @@ TEST_CASE("Compiler bounds port indexes independently of node count", "[compiler
     Node node;
     node.id = "producer";
     node.manifest_node_id = "producer";
-    for (int i = 0; i < 16; ++i) node.outputs.push_back(output_pin("out" + std::to_string(i), "schema", "number"));
+    for (int i = 0; i < 16; ++i)
+        node.outputs.push_back(output_pin("out" + std::to_string(i), "schema", "number"));
     REQUIRE(graph.add_node(std::move(node)));
     CompileOptions options;
     options.max_analysis_bytes = 4096;
@@ -932,6 +934,7 @@ TEST_CASE("Compiler bounds port indexes independently of node count", "[compiler
     options.require_external_input_adapters = false;
     const auto result = GraphCompiler().compile(graph, options);
     REQUIRE_FALSE(result.ok());
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
         [](const auto& diagnostic) { return diagnostic.code == "OO-COMPILER-BUDGET"; }));
 }

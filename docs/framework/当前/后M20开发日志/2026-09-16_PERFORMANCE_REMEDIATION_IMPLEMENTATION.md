@@ -59,7 +59,7 @@ checkpoint 全历史重写、Service 全记录解码和缺少复合索引、Stud
 - Studio：`toReactFlow` 和 `useRunObservation` 精确用例 8/8；`npm run build` 通过，
   Vite 报告主 JS chunk 703.38 kB（gzip 221.81 kB）的大块警告。
 - 契约：OpenAPI 导出与 Studio lock 一致；模块门禁报告 12 modules、0 ownership/dependency
-  violations；结构化接口扫描 672 个候选、0 violations；`git diff --check` 通过。
+  violations；结构化接口扫描 671 个候选、0 violations；`git diff --check` 通过。
 
 ## 已知失败和未执行门禁
 

@@ -1,10 +1,10 @@
 #include "run_resources.hpp"
 
 #include <algorithm>
-#include <stdexcept>
 #include <filesystem>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 #include <utility>
 
 #include "openocean/app/openocean_engine.hpp"
@@ -54,7 +54,8 @@ RunResources::RunResources(EngineConfig value)
     if (config.event_ring_capacity == 0U) config.event_ring_capacity = 1;
 }
 
-Result<std::shared_ptr<cache::FileCacheStore>> RunResources::cache_for(const fs::path& requested) try {
+Result<std::shared_ptr<cache::FileCacheStore>> RunResources::cache_for(
+    const fs::path& requested) try {
     if (requested.empty()) return Result<std::shared_ptr<cache::FileCacheStore>>::Ok(cache);
     const auto root = fs::weakly_canonical(fs::absolute(requested));
     if (root == fs::weakly_canonical(fs::absolute(config.cache_root)))
@@ -62,7 +63,8 @@ Result<std::shared_ptr<cache::FileCacheStore>> RunResources::cache_for(const fs:
     {
         std::lock_guard lock(cache_registry_mutex);
         if (const auto found = cache_roots.find(root); found != cache_roots.end())
-            if (auto existing = found->second.lock()) return Result<std::shared_ptr<cache::FileCacheStore>>::Ok(std::move(existing));
+            if (auto existing = found->second.lock())
+                return Result<std::shared_ptr<cache::FileCacheStore>>::Ok(std::move(existing));
     }
     // Constructor filesystem work stays outside the registry gate. Concurrent
     // contenders publish one coordinator; the unused candidate has no owned data.
@@ -70,7 +72,8 @@ Result<std::shared_ptr<cache::FileCacheStore>> RunResources::cache_for(const fs:
     std::lock_guard lock(cache_registry_mutex);
     std::erase_if(cache_roots, [](const auto& entry) { return entry.second.expired(); });
     auto& slot = cache_roots[root];
-    if (auto existing = slot.lock()) return Result<std::shared_ptr<cache::FileCacheStore>>::Ok(std::move(existing));
+    if (auto existing = slot.lock())
+        return Result<std::shared_ptr<cache::FileCacheStore>>::Ok(std::move(existing));
     slot = candidate;
     return Result<std::shared_ptr<cache::FileCacheStore>>::Ok(std::move(candidate));
 } catch (const std::exception& error) {

@@ -1,4 +1,5 @@
 #include "openocean/hashing/sha256.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <limits>
@@ -28,8 +29,8 @@ void Sha256::compress(const std::uint8_t* block) {
     for (std::size_t i = 0; i < 64; ++i) {
         const auto t1 = hh + (std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25)) +
                         ((e & f) ^ ((~e) & g)) + k[i] + w[i];
-        const auto t2 = (std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22)) +
-                        ((a & b) ^ (a & c) ^ (b & c));
+        const auto t2 =
+            (std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
         hh = g;
         g = f;
         f = e;
@@ -49,11 +50,15 @@ void Sha256::compress(const std::uint8_t* block) {
     state_[7] += hh;
 }
 void Sha256::update(std::span<const std::uint8_t> bytes) {
-    if (bytes.size() > UINT64_MAX / 8 - size_) throw std::length_error("SHA256 input exceeds length encoding");
+    if (bytes.size() > UINT64_MAX / 8 - size_)
+        throw std::length_error("SHA256 input exceeds length encoding");
     size_ += bytes.size();
     for (auto byte : bytes) {
         pending_[pending_size_++] = byte;
-        if (pending_size_ == 64) { compress(pending_.data()); pending_size_ = 0; }
+        if (pending_size_ == 64) {
+            compress(pending_.data());
+            pending_size_ = 0;
+        }
     }
 }
 std::string Sha256::finalize() const {
@@ -61,12 +66,15 @@ std::string Sha256::finalize() const {
     const auto bits = copy.size_ * 8;
     copy.pending_[copy.pending_size_++] = 0x80;
     if (copy.pending_size_ > 56) {
-        std::fill(copy.pending_.begin() + static_cast<std::ptrdiff_t>(copy.pending_size_), copy.pending_.end(), 0);
+        std::fill(copy.pending_.begin() + static_cast<std::ptrdiff_t>(copy.pending_size_),
+                  copy.pending_.end(), 0);
         copy.compress(copy.pending_.data());
         copy.pending_size_ = 0;
     }
-    std::fill(copy.pending_.begin() + static_cast<std::ptrdiff_t>(copy.pending_size_), copy.pending_.end(), 0);
-    for (std::size_t i = 0; i < 8; ++i) copy.pending_[63-i] = static_cast<std::uint8_t>(bits >> (i * 8));
+    std::fill(copy.pending_.begin() + static_cast<std::ptrdiff_t>(copy.pending_size_),
+              copy.pending_.end(), 0);
+    for (std::size_t i = 0; i < 8; ++i)
+        copy.pending_[63 - i] = static_cast<std::uint8_t>(bits >> (i * 8));
     copy.compress(copy.pending_.data());
     std::string out = "sha256:";
     constexpr char hex[] = "0123456789abcdef";
@@ -79,4 +87,4 @@ std::string sha256(std::string_view bytes) {
     hash.update({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
     return hash.finalize();
 }
-}
+}  // namespace openocean::hashing

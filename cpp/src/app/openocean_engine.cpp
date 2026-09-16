@@ -35,11 +35,18 @@ struct OpenOceanEngine::Impl {
 OpenOceanEngine::OpenOceanEngine(EngineConfig config)
     : impl_(std::make_unique<Impl>(std::move(config))) {}
 OpenOceanEngine::~OpenOceanEngine() = default;
-nlohmann::json OpenOceanEngine::performance_policy() const { return impl_->resources.config.performance.to_json(); }
-Result<nlohmann::json> OpenOceanEngine::plugin_catalog(bool refresh) { return impl_->preparation.catalog_description(refresh); }
+nlohmann::json OpenOceanEngine::performance_policy() const {
+    return impl_->resources.config.performance.to_json();
+}
+Result<nlohmann::json> OpenOceanEngine::plugin_catalog(bool refresh) {
+    return impl_->preparation.catalog_description(refresh);
+}
 nlohmann::json OpenOceanEngine::faults() const { return impl_->execution.read_faults(); }
-Status OpenOceanEngine::retry_run_faults(const std::string& run_id) { return impl_->execution.retry_faults(run_id); }
-Result<nlohmann::json> OpenOceanEngine::plugin_editor_description(std::string_view id, std::string_view version) const {
+Status OpenOceanEngine::retry_run_faults(const std::string& run_id) {
+    return impl_->execution.retry_faults(run_id);
+}
+Result<nlohmann::json> OpenOceanEngine::plugin_editor_description(std::string_view id,
+                                                                  std::string_view version) const {
     return impl_->preparation.editor_description(id, version);
 }
 Result<SessionSummary> OpenOceanEngine::create_session(std::string session_id,

@@ -1,7 +1,7 @@
 #pragma once
 #include <filesystem>
-#include <optional>
 #include <nlohmann/json.hpp>
+#include <optional>
 namespace openocean::app_host {
 enum class ReceiptPolicy { kNone, kVolatile, kDurable };
 [[nodiscard]] std::string_view to_string(ReceiptPolicy policy) noexcept;
@@ -19,9 +19,10 @@ public:
     void finish(const std::string& id, const Json& response, bool rejected);
     [[nodiscard]] Json query(const std::string& id) const;
     [[nodiscard]] Json result(const std::string& id) const;
+
 private:
     std::filesystem::path root_;
     [[nodiscard]] std::filesystem::path directory(const std::string& id) const;
     void store(const std::filesystem::path& path, const Json& value) const;
 };
-}
+}  // namespace openocean::app_host

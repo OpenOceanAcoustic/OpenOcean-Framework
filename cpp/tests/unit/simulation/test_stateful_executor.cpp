@@ -68,7 +68,9 @@ TEST_CASE("stateful executor registry creates isolated instances and rejects bad
           "[unit][simulation][stateful][registry]") {
     simulation::StatefulExecutorFactoryRegistry registry;
     REQUIRE_FALSE(
-        registry.register_factory({}, [] { return std::make_unique<CountingExecutor>(); }).ok());
+        registry
+            .register_factory(std::string{}, [] { return std::make_unique<CountingExecutor>(); })
+            .ok());
     REQUIRE_FALSE(registry.register_factory("counter", {}).ok());
     REQUIRE(
         registry.register_factory("counter", [] { return std::make_unique<CountingExecutor>(); })

@@ -84,9 +84,8 @@ Result<ContextAddress> ContextAddress::child(ContextSegmentKind kind,
             invalid_context("ContextAddress child value is empty, oversized, or contains NUL"));
     }
     if (segments_.size() >= kMaxDepth) {
-        return Result<ContextAddress>::Error(
-            invalid_context("ContextAddress exceeds its address-segment budget of " +
-                                std::to_string(kMaxDepth)));
+        return Result<ContextAddress>::Error(invalid_context(
+            "ContextAddress exceeds its address-segment budget of " + std::to_string(kMaxDepth)));
     }
     auto next = segments_;
     next.push_back(ContextSegment{kind, std::move(value)});

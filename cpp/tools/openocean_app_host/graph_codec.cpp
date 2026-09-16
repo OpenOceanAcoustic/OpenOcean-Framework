@@ -1,5 +1,5 @@
-#include "host_internal.hpp"
 #include "command_receipts.hpp"
+#include "host_internal.hpp"
 
 namespace openocean::app_host {
 
@@ -155,7 +155,9 @@ namespace openocean::app_host {
     const auto build = openocean::product_build_facts();
     return Json{
         {"format", "openocean.app_host.control_contract"},
-        {"capabilities", Json::array({"structured_documents.v1", "field_path_segments.v1", "concurrent_commands.v1", "plugin_editor_description.v1", "independent_control.v1"})},
+        {"capabilities",
+         Json::array({"structured_documents.v1", "field_path_segments.v1", "concurrent_commands.v1",
+                      "plugin_editor_description.v1", "independent_control.v1"})},
         {"format_version", 1},
         {"contract_version", std::string(openocean::app::kApplicationControlContractVersion)},
         {"framework_version", build.product_version},
