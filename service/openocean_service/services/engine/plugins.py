@@ -114,7 +114,14 @@ class PluginsService:
 
 
     def editor_description(self, plugin_id: str, plugin_version: str) -> dict:
-        return self.host_documents._host_command({"command": "plugin_editor_description", "plugin_id": plugin_id, "plugin_version": plugin_version})
+        description = self.host_documents._host_command(
+            {
+                "command": "plugin_editor_description",
+                "plugin_id": plugin_id,
+                "plugin_version": plugin_version,
+            }
+        )
+        return {"ok": True, **description}
 
     def inspect_plugin(self, plugin_id: str, plugin_version: str) -> dict:
         registry = _read_json_file(self.config.plugin_store_root / "registry.json", "plugin store registry")
@@ -247,5 +254,4 @@ class PluginsService:
             "recommendation_count": int(command.get("recommendation_count", 0)),
             "recommendations": command.get("recommendations", []),
         }
-
 
