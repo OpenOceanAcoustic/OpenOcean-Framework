@@ -63,7 +63,7 @@ export function ScratchStudio() {
     const { connectionChoices, activateDocument, nodes, setNodes, onNodesChange, edges, setEdges, onEdgesChange, sessionId, setSessionId, graphRevision, setGraphRevision, executionModel, setExecutionModel, graphRevisionRef, authoringQueueRef, nodePayloadDrafts, setNodePayloadDrafts, recordGraphRevision, changeExecutionModel, applyRevisionedPatch, updateSelectedNodePayload, applySelectedNodePayload, persistNodePosition, connectFields, connectAllCompatibleFields, deleteConnections, reloadCurrentDocument, updateInlineField, deleteNode, updateNodeInstanceAlias } = useGraphEditing({ pluginMetadata, graphEditDisabled: Boolean(compositeView) || ownsRunAdmission(runQuery.data), appendLog, nodeTemplates: nodeTemplatesQuery.data?.templates, appendError, selectedNodeId: studioState.selectedNodeId, selectNode });
     const contractQuery = useQuery({ queryKey: ['contract'], queryFn: ({ signal }) => fetchContract(signal), retry: 1 });
     useStartupWorkspace({
-        ready: Boolean(contractQuery.data), projectRoot, openedProjectRoot: project?.root,
+        ready: Boolean(contractQuery.data && nodeTemplatesQuery.data), projectRoot, openedProjectRoot: project?.root,
         activeAssetId: studioState.activeAssetId, assets: projectAssetsQuery.data?.assets,
         assetsError: projectAssetsQuery.error,
         openProject: () => openProjectMutation.mutate(), openAsset: openProjectAsset, onError: appendError,
@@ -90,18 +90,25 @@ export function ScratchStudio() {
         if (!activeAsset || activeAsset.sessionId === sessionId)
             return;
         let canceled = false;
-        void getBlueprintDocument(activeAsset.sessionId)
-            .then((document) => {
-            if (canceled)
-                return;
-            const converted = activateDocument(activeAsset.sessionId, document);
-            selectNode(converted.nodes[0]?.id ?? '');
-            appendLog(`asset activated ${activeAsset.name}`);
-        })
-            .catch((error) => {
-            if (!canceled)
-                appendError(error);
-        });
+        void (async () => {
+            try {
+                const document = await getBlueprintDocument(activeAsset.sessionId);
+                const [metadata, templates] = await Promise.all([
+                    loadGraphPluginMetadata(document.graph, pluginMetadata),
+                    loadNodeTemplatesForActivation(),
+                ]);
+                if (canceled)
+                    return;
+                setPluginMetadata((known) => ({ ...known, ...metadata }));
+                const converted = activateDocument(activeAsset.sessionId, document, metadata, templates);
+                selectNode(converted.nodes[0]?.id ?? '');
+                appendLog(`asset activated ${activeAsset.name}`);
+            }
+            catch (error) {
+                if (!canceled)
+                    appendError(error);
+            }
+        })();
         return () => {
             canceled = true;
         };
@@ -325,11 +332,14 @@ export function ScratchStudio() {
             await createSession(assetSession);
             await bindSessionToAsset(assetSession, project.project_id, asset.asset_id);
             const document = await getBlueprintDocument(assetSession);
-            const metadata = await loadGraphPluginMetadata(document.graph, pluginMetadata);
+            const [metadata, templates] = await Promise.all([
+                loadGraphPluginMetadata(document.graph, pluginMetadata),
+                loadNodeTemplatesForActivation(),
+            ]);
             if (!isCurrent())
                 return;
             setPluginMetadata((known) => ({ ...known, ...metadata }));
-            const converted = activateDocument(assetSession, document, metadata);
+            const converted = activateDocument(assetSession, document, metadata, templates);
             dispatch({ type: 'asset/open', asset: {
                     assetId: asset.asset_id,
                     name: asset.display_name,
@@ -368,9 +378,15 @@ export function ScratchStudio() {
         if (!project || !sessionId || studioState.activeAssetId === 'scratch.local')
             return;
         const document = await getBlueprintDocument(sessionId);
+        const [metadata, templates] = await Promise.all([
+            loadGraphPluginMetadata(document.graph, pluginMetadata),
+            loadNodeTemplatesForActivation(),
+        ]);
         if (!isCurrent())
             return;
-        const converted = graphToReactFlow(document.graph, { sessionId, pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+        setPluginMetadata((known) => ({ ...known, ...metadata }));
+        const converted = graphToReactFlow(document.graph, { sessionId,
+            pluginMetadata: metadata, nodeTemplates: templates });
         setNodes(converted.nodes);
         setEdges(converted.edges);
         recordGraphRevision(document.graph_revision);
@@ -406,7 +422,8 @@ export function ScratchStudio() {
                 setPluginMetadata(nextMetadata);
                 if (!isCurrentNavigation())
                     return;
-                const converted = activateDocument(freshSession, graphResponse, nextMetadata);
+                const templates = await loadNodeTemplatesForActivation();
+                const converted = activateDocument(freshSession, graphResponse, nextMetadata, templates);
                 selectNode(converted.nodes[0]?.id ?? '');
                 appendLog(`loaded sample graph ${graphResponse.graph.id}`);
                 const validated = await validateGraph(freshSession);
@@ -418,6 +435,14 @@ export function ScratchStudio() {
                 appendError(error);
             }
         })();
+    }
+    async function loadNodeTemplatesForActivation() {
+        if (nodeTemplatesQuery.data)
+            return nodeTemplatesQuery.data.templates;
+        const refreshed = await nodeTemplatesQuery.refetch();
+        if (!refreshed.data)
+            throw new Error('节点模板目录尚未就绪，无法安全打开蓝图。');
+        return refreshed.data.templates;
     }
     return (<StudioShell commandBar={<Toolbar onValidate={() => validateMutation.mutate()} onRun={() => runMutation.mutate()} onDebug={() => debugRunMutation.mutate()} onDebugContinue={() => debugActionMutation.mutate('continue')} onStepInto={() => debugActionMutation.mutate('step-into')} onStepOver={() => debugActionMutation.mutate('step-over')} onStepEvent={() => debugActionMutation.mutate('step-event')} onPause={() => pauseMutation.mutate()} onCancel={() => cancelMutation.mutate()} onResume={() => resumeMutation.mutate()} onUndo={() => undoMutation.mutate()} onRedo={() => redoMutation.mutate()} validateDisabled={Boolean(compositeView) || !sessionId || validateMutation.isPending} runDisabled={graphEditDisabled || !sessionId || runMutation.isPending} debugDisabled={!sessionId || debugRunMutation.isPending || graphEditDisabled} debugControlDisabled={debugState !== 'paused' || debugActionMutation.isPending} pauseDisabled={run?.lifecycle !== 'running' || pauseMutation.isPending} cancelDisabled={!run || !ownsRunAdmission(run) || cancelMutation.isPending} resumeDisabled={needsReconciliation(run) || run?.lifecycle !== 'paused' || resumeMutation.isPending} undoDisabled={!project || graphEditDisabled || undoMutation.isPending} redoDisabled={!project || graphEditDisabled || redoMutation.isPending} workspaceLabel={project?.name ?? '临时工作区'}/>} projectExplorer={<ProjectExplorer projectRoot={projectRoot} project={project} assets={projectAssetsQuery.data?.assets ?? []} busy={isBusy || projectAssetsQuery.isLoading} onProjectRootChange={setProjectRoot} onCreateProject={(name) => createProjectMutation.mutate(name)} onOpenProject={() => openProjectMutation.mutate()} onCreateAsset={(name, type) => createAssetMutation.mutate({ name, type })} onOpenAsset={(asset) => void openProjectAsset(asset)} onPublishAsset={(asset) => {
                 setCompositeView(null);

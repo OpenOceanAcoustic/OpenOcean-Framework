@@ -60,9 +60,12 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
         if (isCurrent())
             updateNodePayloadDrafts(value);
     };
-    function activateDocument(nextSession: string, document: BlueprintDocumentResponse, metadata: Record<string, PluginInspectResponse> = pluginMetadata) {
+    function activateDocument(nextSession: string, document: BlueprintDocumentResponse,
+        metadata: Record<string, PluginInspectResponse> = pluginMetadata,
+        templates: NodeTemplateResponse['templates'] | undefined = nodeTemplates) {
         const payloads = document.blueprint_document.node_payloads as Record<string, Record<string, unknown>>;
-        const converted = graphToReactFlow(document.graph, { sessionId: nextSession, pluginMetadata: metadata, nodeTemplates, payloadDrafts: payloads });
+        const converted = graphToReactFlow(document.graph, { sessionId: nextSession,
+            pluginMetadata: metadata, nodeTemplates: templates, payloadDrafts: payloads });
         setSessionId(nextSession);
         updateNodes(converted.nodes);
         updateEdges(converted.edges);
