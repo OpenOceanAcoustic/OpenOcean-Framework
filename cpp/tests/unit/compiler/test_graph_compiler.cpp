@@ -358,7 +358,8 @@ TEST_CASE("GraphCompiler: writes M13 declarative field binding into ExecutionPla
     const auto& connection = result.plan->edges[0].connection;
     REQUIRE(connection.resolution == PlanConnectionResolution::kDeclarativeMapping);
     REQUIRE(connection.field_bindings.size() == 2);
-    REQUIRE(connection.field_bindings[0].target_field == "tensor_samples");
+    REQUIRE(connection.field_bindings[0].target_path.has_value());
+    REQUIRE(connection.field_bindings[0].target_path->legacy_dot().value() == "tensor_samples");
 
     const auto round_trip = ExecutionPlan::from_json(result.plan->to_json());
     REQUIRE(round_trip == *result.plan);
@@ -393,7 +394,8 @@ TEST_CASE("GraphCompiler: writes M16 edge field bindings into ExecutionPlan",
     const auto& connection = result.plan->edges[0].connection;
     REQUIRE(connection.resolution == PlanConnectionResolution::kDeclarativeMapping);
     REQUIRE(connection.field_bindings.size() == 2);
-    REQUIRE(connection.field_bindings[0].target_field == "tensor_samples");
+    REQUIRE(connection.field_bindings[0].target_path.has_value());
+    REQUIRE(connection.field_bindings[0].target_path->legacy_dot().value() == "tensor_samples");
     REQUIRE(connection.field_bindings[1].source.type == contracts::BindingSourceType::kFixedValue);
 }
 

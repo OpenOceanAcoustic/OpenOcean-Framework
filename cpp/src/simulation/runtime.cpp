@@ -77,8 +77,11 @@ Result<cache::CacheKey> activation_cache_key(const compiler::ExecutionPlan& plan
     builder.feed_param("node.configuration_digest", node.configuration_digest);
     builder.feed_param("simulation.time_ns", event.time.nanoseconds());
     builder.feed_param("simulation.priority", static_cast<std::int64_t>(event.priority));
-    builder.feed_param("simulation.event_payload_digest", event.payload_digest);
+    builder.feed_param("simulation.event_payload_digest",
+                       event.payload_digest.empty() ? payload_digest(event.payload)
+                                                    : event.payload_digest);
     for (const auto& input : node.inputs) {
+        if (input.schema_id.empty() || input.type_id.empty()) continue;
         const bool present =
             context.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id);
         builder.feed_param("input." + input.pin_id + ".present",
@@ -103,6 +106,7 @@ cache::CacheEntry activation_cache_entry(const compiler::PlanNode& node,
                                          runtime::RunContext& context) {
     nlohmann::json outputs = nlohmann::json::array();
     for (const auto& pin : node.outputs) {
+        if (pin.schema_id.empty() || pin.type_id.empty()) continue;
         if (!context.has_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id)) continue;
         outputs.push_back(
             {{"pin_id", pin.pin_id},
@@ -127,7 +131,8 @@ Status restore_activation_cache(const compiler::PlanNode& node, const cache::Cac
         for (const auto& item : outputs) {
             const auto pin_id = item.at("pin_id").get<std::string>();
             const auto* pin = find_pin(node.outputs, pin_id);
-            if (pin == nullptr || item.at("schema_id").get<std::string>() != pin->schema_id ||
+            if (pin == nullptr || pin->schema_id.empty() || pin->type_id.empty() ||
+                item.at("schema_id").get<std::string>() != pin->schema_id ||
                 item.at("type_id").get<std::string>() != pin->type_id) {
                 throw std::runtime_error("contract");
             }
@@ -545,7 +550,8 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
         std::vector<SimulationEvent> emitted;
         try {
             const auto* input = find_pin(node->inputs, event.target_pin_id);
-            if (input != nullptr && !event.payload.empty()) {
+            if (input != nullptr && !input->schema_id.empty() && !input->type_id.empty() &&
+                !event.payload.empty()) {
                 context.put_data(node->node_id, input->pin_id, input->schema_id, input->type_id,
                                  event.payload);
             }
@@ -600,6 +606,7 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
                         }
                         std::map<std::string, runtime::RunContext::DataPayload> inputs;
                         for (const auto& pin : node->inputs) {
+                            if (pin.schema_id.empty() || pin.type_id.empty()) continue;
                             if (context.has_data(node->node_id, pin.pin_id, pin.schema_id,
                                                  pin.type_id)) {
                                 inputs[pin.pin_id] = context.get_data(node->node_id, pin.pin_id,
@@ -612,6 +619,7 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
                             context);
                         if (!invoked.ok()) return fail_activation(invoked.status());
                         for (const auto& pin : node->outputs) {
+                            if (pin.schema_id.empty() || pin.type_id.empty()) continue;
                             const auto value = invoked.value().outputs.find(pin.pin_id);
                             if (value != invoked.value().outputs.end()) {
                                 context.put_data(node->node_id, pin.pin_id, pin.schema_id,
@@ -643,9 +651,11 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
                         edge.from_node_id != node->node_id)
                         continue;
                     const auto* output = find_pin(node->outputs, edge.from_pin_id);
-                    runtime::RunContext::DataPayload payload;
-                    if (output != nullptr && context.has_data(node->node_id, output->pin_id,
-                                                              output->schema_id, output->type_id)) {
+                    runtime::RunContext::DataPayload payload = event.payload;
+                    if (output != nullptr && !output->schema_id.empty() &&
+                        !output->type_id.empty() &&
+                        context.has_data(node->node_id, output->pin_id, output->schema_id,
+                                         output->type_id)) {
                         payload = context.get_data(node->node_id, output->pin_id, output->schema_id,
                                                    output->type_id);
                     }

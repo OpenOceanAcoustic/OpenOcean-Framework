@@ -51,35 +51,59 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     const auto invalid = [](std::string message) {
         return Result<Fingerprint>::Error(ErrorCode::kInvalidArgument, std::move(message));
     };
+    const auto invalid_field = [](std::string message, std::string field_path) {
+        return Status::Error(ErrorCode::kInvalidArgument, std::move(message),
+                             "execution_identity", {}, {}, std::move(field_path),
+                             "Compile a complete, typed ExecutionPlan before fingerprinting it.");
+    };
     if (plan.id.empty() || plan.graph_id.empty() || plan.nodes.empty() ||
         plan.topological_order.empty())
         return invalid("execution plan identity, nodes and order are required");
     auto normalized = plan;
-    auto sort_nodes = [&](auto& nodes) -> bool {
+    const auto sort_nodes = [&](auto& nodes, std::string_view prefix) -> Status {
         std::sort(nodes.begin(), nodes.end(),
                   [](const auto& a, const auto& b) { return a.node_id < b.node_id; });
         for (auto& node : nodes) {
-            if (node.node_id.empty() || node.manifest_node_id.empty() || node.plugin_id.empty() ||
-                node.contract_version == 0)
-                return false;
-            for (auto* pins : {&node.inputs, &node.outputs}) {
+            const auto node_path = std::string(prefix) + "." + node.node_id;
+            if (node.node_id.empty()) return invalid_field("plan node id is empty", node_path);
+            if (node.manifest_node_id.empty())
+                return invalid_field("plan manifest node id is empty",
+                                     node_path + ".manifest_node_id");
+            if (node.plugin_id.empty())
+                return invalid_field("plan plugin id is empty", node_path + ".plugin_id");
+            if (node.contract_version == 0)
+                return invalid_field("plan node contract version is zero",
+                                     node_path + ".contract_version");
+            for (const auto [pins, direction] :
+                 {std::pair{&node.inputs, std::string_view{"inputs"}},
+                  std::pair{&node.outputs, std::string_view{"outputs"}}}) {
                 std::sort(pins->begin(), pins->end(),
                           [](const auto& a, const auto& b) { return a.pin_id < b.pin_id; });
-                for (const auto& pin : *pins)
-                    if (pin.pin_id.empty() || (pin.kind == blueprint::PinKind::kData &&
-                                               (pin.schema_id.empty() || pin.type_id.empty() ||
-                                                pin.contract_version == 0)))
-                        return false;
+                for (const auto& pin : *pins) {
+                    const auto pin_path = node_path + "." + std::string(direction) + "." + pin.pin_id;
+                    if (pin.pin_id.empty())
+                        return invalid_field("plan pin id is empty", pin_path);
+                    if (pin.kind != blueprint::PinKind::kData) continue;
+                    if (pin.schema_id.empty())
+                        return invalid_field("plan data pin schema id is empty",
+                                             pin_path + ".schema_id");
+                    if (pin.type_id.empty())
+                        return invalid_field("plan data pin type id is empty",
+                                             pin_path + ".type_id");
+                    if (pin.contract_version == 0)
+                        return invalid_field("plan data pin contract version is zero",
+                                             pin_path + ".contract_version");
+                }
             }
         }
-        return true;
+        return Status::Ok();
     };
     auto sort_edges = [](auto& edges) {
         std::sort(edges.begin(), edges.end(),
                   [](const auto& a, const auto& b) { return a.edge_id < b.edge_id; });
     };
-    if (!sort_nodes(normalized.nodes))
-        return invalid("plan node or pin contract identity is incomplete");
+    if (auto status = sort_nodes(normalized.nodes, "nodes"); !status.ok())
+        return Result<Fingerprint>::Error(status);
     sort_edges(normalized.edges);
     for (const auto& edge : normalized.edges) {
         if (edge.edge_id.empty() || edge.from_node_id.empty() || edge.to_node_id.empty() ||
@@ -92,8 +116,9 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
                     [](const auto& id) { return id.empty(); }))
         return invalid("plan order contains an empty node identity");
     for (auto& callable : normalized.language.callables) {
-        if (!sort_nodes(callable.nodes))
-            return invalid("callable node contract identity is incomplete");
+        if (auto status = sort_nodes(callable.nodes, "language.callables." + callable.asset_id + ".nodes");
+            !status.ok())
+            return Result<Fingerprint>::Error(status);
         sort_edges(callable.edges);
     }
     std::sort(normalized.language.callables.begin(), normalized.language.callables.end(),

@@ -91,6 +91,8 @@ OrderedJson token_json(const ExecutionToken& token) {
                      {"source_exec_pin", token.source_exec_pin},
                      {"target_node_id", token.target_node_id},
                      {"target_exec_pin", token.target_exec_pin},
+                     {"parallel_group_id", token.parallel_group_id},
+                     {"parallel_branch_id", token.parallel_branch_id},
                      {"sequence", token.sequence},
                      {"priority", token.priority}};
     json["simulation_time_ns"] = token.simulation_time_ns.has_value()
@@ -110,6 +112,8 @@ Result<ExecutionToken> token_from_json(const OrderedJson& json) noexcept {
         token.source_exec_pin = json.value("source_exec_pin", "");
         token.target_node_id = json.value("target_node_id", "");
         token.target_exec_pin = json.value("target_exec_pin", "");
+        token.parallel_group_id = json.value("parallel_group_id", "");
+        token.parallel_branch_id = json.value("parallel_branch_id", "");
         token.sequence = json.value("sequence", std::uint64_t{0});
         token.priority = json.value("priority", std::int32_t{0});
         if (json.contains("simulation_time_ns") && !json["simulation_time_ns"].is_null()) {
@@ -141,6 +145,7 @@ OrderedJson payload_json(const HybridExecutionCheckpoint& checkpoint) {
                      {"processed_tokens", checkpoint.processed_tokens},
                      {"pending_tokens", OrderedJson::array()},
                      {"loops", OrderedJson::array()},
+                     {"parallel_joins", OrderedJson::array()},
                      {"scoped_data", OrderedJson::array()},
                      {"succeeded_nodes", checkpoint.succeeded_nodes},
                      {"handled_failure_nodes", checkpoint.handled_failure_nodes},
@@ -157,6 +162,11 @@ OrderedJson payload_json(const HybridExecutionCheckpoint& checkpoint) {
                                  {"items", loop.items},
                                  {"index", loop.index},
                                  {"elapsed_ms", loop.elapsed_ms}});
+    }
+    for (const auto& join : checkpoint.parallel_joins) {
+        json["parallel_joins"].push_back({{"group_id", join.group_id},
+                                          {"parent", context_json(join.parent)},
+                                          {"arrived_branch_ids", join.arrived_branch_ids}});
     }
     for (const auto& [key, bytes] : checkpoint.scoped_data) {
         json["scoped_data"].push_back({{"address", nlohmann::json(key)},
@@ -185,6 +195,7 @@ Status validate_checkpoint(const HybridExecutionCheckpoint& checkpoint) {
                                 "Hybrid checkpoint identity facts are incomplete");
     }
     if (checkpoint.pending_tokens.size() > 1'000'000U || checkpoint.loops.size() > kMaxLoopFrames ||
+        checkpoint.parallel_joins.size() > kMaxLoopFrames ||
         checkpoint.scoped_data.size() > kMaxScopedDataEntries) {
         return checkpoint_error(ErrorCode::kResourceExhausted,
                                 "Hybrid checkpoint exceeds structural limits");
@@ -213,6 +224,16 @@ Status validate_checkpoint(const HybridExecutionCheckpoint& checkpoint) {
             return checkpoint_error(
                 ErrorCode::kSchemaViolation,
                 "Hybrid checkpoint contains an invalid or duplicate loop frame");
+        }
+    }
+    std::set<std::pair<std::string, ContextAddress>> join_keys;
+    for (const auto& join : checkpoint.parallel_joins) {
+        std::set<std::string> branches(join.arrived_branch_ids.begin(),
+                                       join.arrived_branch_ids.end());
+        if (join.group_id.empty() || branches.size() != join.arrived_branch_ids.size() ||
+            !join_keys.emplace(join.group_id, join.parent).second) {
+            return checkpoint_error(ErrorCode::kSchemaViolation,
+                                    "Hybrid checkpoint contains an invalid parallel join state");
         }
     }
     return Status::Ok();
@@ -246,6 +267,14 @@ Result<std::string> serialize_hybrid_checkpoint(
         normalized.handled_failure_nodes.erase(std::unique(normalized.handled_failure_nodes.begin(),
                                                            normalized.handled_failure_nodes.end()),
                                                normalized.handled_failure_nodes.end());
+        for (auto& join : normalized.parallel_joins) {
+            std::sort(join.arrived_branch_ids.begin(), join.arrived_branch_ids.end());
+        }
+        std::sort(normalized.parallel_joins.begin(), normalized.parallel_joins.end(),
+                  [](const auto& lhs, const auto& rhs) {
+                      return std::tie(lhs.group_id, lhs.parent) <
+                             std::tie(rhs.group_id, rhs.parent);
+                  });
         const auto validation = validate_checkpoint(normalized);
         if (!validation.ok()) return Result<std::string>::Error(validation);
         auto json = payload_json(normalized);
@@ -339,6 +368,19 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(std::string_view json_
                                         nlohmann::json(item.at("items")),
                                         item.value("index", std::uint64_t{0}),
                                         item.value("elapsed_ms", std::uint64_t{0})});
+        }
+
+        const auto parallel_joins = json.value("parallel_joins", OrderedJson::array());
+        if (!parallel_joins.is_array() || parallel_joins.size() > kMaxLoopFrames) {
+            return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
+                ErrorCode::kResourceExhausted, "Hybrid checkpoint parallel join states are invalid"));
+        }
+        for (const auto& item : parallel_joins) {
+            auto parent = context_from_json(item.at("parent"));
+            if (!parent.ok()) return Result<HybridExecutionCheckpoint>::Error(parent.status());
+            checkpoint.parallel_joins.push_back({
+                item.value("group_id", ""), std::move(parent).value(),
+                item.value("arrived_branch_ids", std::vector<std::string>{})});
         }
 
         const auto& data = json.at("scoped_data");

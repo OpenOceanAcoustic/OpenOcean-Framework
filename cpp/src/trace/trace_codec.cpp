@@ -303,7 +303,8 @@ Result<TraceArtifact> decode_trace(std::string_view bytes, const std::filesystem
         body_offset += length.value();
         const auto json = io::parse_json(
             encoded, {.max_bytes = static_cast<std::size_t>(limits.max_event_bytes)});
-        if (!json.ok()) return Result<TraceArtifact>::Error(json.status());
+        if (!json.ok())
+            return Result<TraceArtifact>::Error(corrupt("Trace event JSON is malformed"));
         auto decoded = event_from_json(json.value(), limits);
         if (!decoded.ok()) return Result<TraceArtifact>::Error(decoded.status());
         if (decoded.value().sequence == 0 || decoded.value().sequence <= last_sequence) {

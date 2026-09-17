@@ -1,4 +1,6 @@
 #pragma once
+#include <cstdint>
+#include <map>
 #include <nlohmann/json.hpp>
 
 #include "openocean/app/openocean_engine.hpp"
@@ -15,6 +17,10 @@ using Json = nlohmann::ordered_json;
                                                 const fs::path& report_path);
 [[nodiscard]] Status append_resource_facts(const fs::path& snapshot_path,
                                            const resource::ResourceLedgerSummary& resources);
+[[nodiscard]] Status append_stage_timing_facts(
+    const fs::path& snapshot_path,
+    const std::map<std::string, std::uint64_t>& stage_timings_us,
+    bool compile_cache_hit);
 [[nodiscard]] Status append_debug_facts(const fs::path& snapshot_path,
                                         const debug::DebugController& controller);
 [[nodiscard]] Status append_failure_artifact_facts(const fs::path& snapshot_path,

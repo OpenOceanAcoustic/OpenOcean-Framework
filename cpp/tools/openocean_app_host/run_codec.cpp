@@ -45,6 +45,8 @@ namespace openocean::app_host {
          status.trace_summary.has_value() ? status.trace_summary->payload_digest : std::string{}},
         {"event_count", status.event_count},
         {"dropped_event_count", status.dropped_event_count},
+        {"stage_timings_us", status.stage_timings_us},
+        {"compile_cache_hit", status.compile_cache_hit},
         {"execution",
          Json{
              {"all_succeeded", status.execution.all_succeeded},

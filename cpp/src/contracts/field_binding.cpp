@@ -310,11 +310,15 @@ std::map<std::string, std::string> FieldBinding::to_snapshot_attributes(
     std::string_view prefix) const {
     const std::string p(prefix);
     std::map<std::string, std::string> attrs;
-    attrs[p + ".target_field"] = target_field;
+    const auto target_text = target_path ? target_path->legacy_dot() : Result<std::string>::Ok(target_field);
+    const auto source_text = source.path ? source.path->legacy_dot()
+                                         : Result<std::string>::Ok(source.field_path);
+    attrs[p + ".target_field"] = target_text.ok() ? target_text.value() : target_path->to_json().dump();
     attrs[p + ".source_type"] = std::string(to_string(source.type));
     attrs[p + ".source_node_id"] = source.node_id;
-    attrs[p + ".source_field_path"] = source.field_path;
-    attrs[p + ".fixed_value"] = source.value;
+    attrs[p + ".source_field_path"] =
+        source_text.ok() ? source_text.value() : source.path->to_json().dump();
+    attrs[p + ".fixed_value"] = source.literal ? source.literal->dump() : source.value;
     attrs[p + ".parameter_name"] = source.parameter_name;
     attrs[p + ".mapping_operation_count"] = std::to_string(mapping.operations.size());
     attrs[p + ".has_mapping"] = snapshot_bool(!mapping.operations.empty());
@@ -323,7 +327,14 @@ std::map<std::string, std::string> FieldBinding::to_snapshot_attributes(
         const auto& op = mapping.operations[i];
         const auto op_prefix = p + ".mapping." + std::to_string(i);
         attrs[op_prefix + ".kind"] = std::string(to_string(op.kind));
-        attrs[op_prefix + ".argument"] = op.argument;
+        if (op.path) {
+            const auto text = op.path->legacy_dot();
+            attrs[op_prefix + ".argument"] = text.ok() ? text.value() : op.path->to_json().dump();
+        } else if (op.argument_value) {
+            attrs[op_prefix + ".argument"] = op.argument_value->dump();
+        } else {
+            attrs[op_prefix + ".argument"] = op.argument;
+        }
     }
     return attrs;
 }

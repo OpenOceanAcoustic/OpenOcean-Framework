@@ -131,6 +131,63 @@ TEST_CASE("GraphCompiler emits ExecutionPlan v5 control successors", "[compiler]
     REQUIRE(result.plan->control_flow.successors.size() == 2);
 }
 
+TEST_CASE("GraphCompiler pairs structured parallel branches into ExecutionPlan v6",
+          "[compiler][hybrid][parallel]") {
+    Graph graph;
+    graph.id = "hybrid.parallel";
+    graph.execution_model = GraphExecutionModel::kHybridToken;
+    auto entry = flow_node("entry", ControlNodeKind::kEntry);
+    entry.outputs.push_back(exec_pin("out", PinDirection::kOutput));
+    auto fork = flow_node("fork", ControlNodeKind::kParallelFork);
+    fork.inputs.push_back(exec_pin("in", PinDirection::kInput));
+    fork.outputs = {exec_pin("branch_a", PinDirection::kOutput),
+                    exec_pin("branch_b", PinDirection::kOutput)};
+    auto branch_a = flow_node("a", ControlNodeKind::kSequence);
+    branch_a.inputs.push_back(exec_pin("in", PinDirection::kInput));
+    branch_a.outputs.push_back(exec_pin("out", PinDirection::kOutput));
+    auto branch_b = flow_node("b", ControlNodeKind::kSequence);
+    branch_b.inputs.push_back(exec_pin("in", PinDirection::kInput));
+    branch_b.outputs.push_back(exec_pin("out", PinDirection::kOutput));
+    auto join = flow_node("join", ControlNodeKind::kParallelJoin);
+    join.inputs = {exec_pin("branch_a", PinDirection::kInput),
+                   exec_pin("branch_b", PinDirection::kInput)};
+    join.outputs.push_back(exec_pin("completed", PinDirection::kOutput));
+    auto done = flow_node("return", ControlNodeKind::kReturn);
+    done.inputs.push_back(exec_pin("in", PinDirection::kInput));
+    graph.nodes = {entry, fork, branch_a, branch_b, join, done};
+    graph.edges = {
+        exec_edge("entry-fork", "entry", "out", "fork", "in"),
+        exec_edge("fork-a", "fork", "branch_a", "a", "in"),
+        exec_edge("fork-b", "fork", "branch_b", "b", "in"),
+        exec_edge("a-join", "a", "out", "join", "branch_a"),
+        exec_edge("b-join", "b", "out", "join", "branch_b"),
+        exec_edge("join-return", "join", "completed", "return", "in"),
+    };
+
+    GraphCompiler compiler;
+    const auto result = compiler.compile(graph, relaxed_options());
+    const auto diagnostic_message =
+        result.diagnostics.empty() ? std::string{} : result.diagnostics.front().message;
+    INFO(diagnostic_message);
+    REQUIRE(result.ok());
+    REQUIRE(result.plan->version == 6U);
+    REQUIRE(result.plan->control_flow.parallel_groups.size() == 1U);
+    CHECK(result.plan->control_flow.parallel_groups.front().branch_ids ==
+          std::vector<std::string>{"branch_a", "branch_b"});
+    CHECK(validate_execution_plan(*result.plan).empty());
+
+    graph.find_node("a")->language.kind = LanguageNodeKind::kStateWrite;
+    graph.find_node("a")->language.state_id = "shared-state";
+    graph.find_node("b")->language.kind = LanguageNodeKind::kStateWrite;
+    graph.find_node("b")->language.state_id = "shared-state";
+    const auto conflicting = compiler.compile(graph, relaxed_options());
+    REQUIRE_FALSE(conflicting.ok());
+    CHECK(std::any_of(conflicting.diagnostics.begin(), conflicting.diagnostics.end(),
+                      [](const auto& diagnostic) {
+                          return diagnostic.code == "OO-COMPILER-PARALLEL-005";
+                      }));
+}
+
 TEST_CASE("GraphCompiler v5 compiles default and explicit failure outcome routes",
           "[compiler][hybrid][outcome]") {
     auto graph = simple_hybrid_graph();

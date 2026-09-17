@@ -391,15 +391,25 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
         }
         if (callable_asset.language.callable.kind == blueprint::CallableKind::kPureFunction &&
             (!callable_asset.language.state_cells.empty() ||
+             callable_asset.document.graph.execution_model !=
+                 blueprint::GraphExecutionModel::kDataflow ||
+             std::any_of(callable_asset.document.graph.edges.begin(),
+                         callable_asset.document.graph.edges.end(), [](const auto& edge) {
+                             return edge.kind == blueprint::EdgeKind::kExec;
+                         }) ||
              std::any_of(callable_asset.document.graph.nodes.begin(),
                          callable_asset.document.graph.nodes.end(), [](const auto& node) {
-                             return node.language.kind == blueprint::LanguageNodeKind::kStateRead ||
+                             return (node.language.kind ==
+                                         blueprint::LanguageNodeKind::kNone &&
+                                     node.activation_mode !=
+                                         blueprint::NodeActivationMode::kPureData) ||
+                                    node.language.kind == blueprint::LanguageNodeKind::kStateRead ||
                                     node.language.kind ==
                                         blueprint::LanguageNodeKind::kStateWrite ||
                                     node.language.kind == blueprint::LanguageNodeKind::kEventEmit;
                          }))) {
             add_error(result, "OO-LANGUAGE-PURITY-002",
-                      "Pure function cannot use explicit state or events");
+                      "Pure function cannot use exec flow, effectful nodes, explicit state, or events");
             continue;
         }
         auto compiled = graph_compiler_.compile(callable_asset.document, options);

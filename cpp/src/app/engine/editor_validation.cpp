@@ -60,6 +60,14 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
             return invalid_runner_result(refreshed.message(), "blueprint_document.content_digest");
         }
     }
+    auto inspected_graph = preparation.inspect_compile_packages(document.graph, inspection);
+    if (!inspected_graph.ok()) {
+        api::RunnerResult failed;
+        failed.stage = api::RunnerStage::kRequestValidation;
+        failed.status = api::RunnerStatus::kInvalidRequest;
+        failed.diagnostics.push_back(diagnostics::Diagnostic::from_status(inspected_graph));
+        return failed;
+    }
 
     auto socket_diagnostics = preparation.validate_socket_graph(document.graph, payloads);
     if (!socket_diagnostics.empty()) {
@@ -135,7 +143,11 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
         auto attached = preparation.attach_composite_programs(
             *request.precompiled_plan, composites, catalog_value.types, request.compile_options);
         if (!attached.ok()) {
-            return invalid_runner_result(attached.message(), "language.composite_call_sites");
+            api::RunnerResult failed;
+            failed.stage = api::RunnerStage::kRequestValidation;
+            failed.status = api::RunnerStatus::kInvalidRequest;
+            failed.diagnostics.push_back(diagnostics::Diagnostic::from_status(attached));
+            return failed;
         }
     }
     api::Runner runner(catalog_value.types);

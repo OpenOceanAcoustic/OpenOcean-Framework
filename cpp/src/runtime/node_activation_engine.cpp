@@ -13,6 +13,7 @@
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/debug/watch_capture.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/hashing/sha256.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/dag_executor.hpp"
@@ -298,11 +299,21 @@ Status report_debug_boundary(const compiler::ExecutionPlan& plan, const compiler
     if (!captured.ok()) return captured;
 
     debug::DebugBoundary boundary;
+    const auto language = run_context.node_provenance_attributes(node.node_id);
+    const auto language_value = [&](std::string_view key) -> std::string {
+        const auto found = language.find(std::string(key));
+        return found == language.end() ? std::string{} : found->second;
+    };
     boundary.kind = kind;
-    boundary.asset_id =
-        plan.language.root_asset_id.empty() ? plan.graph_id : plan.language.root_asset_id;
-    boundary.call_site_path = context.canonical();
-    boundary.node_id = node.node_id;
+    boundary.asset_id = language_value("language.asset_id");
+    if (boundary.asset_id.empty()) {
+        boundary.asset_id =
+            plan.language.root_asset_id.empty() ? plan.graph_id : plan.language.root_asset_id;
+    }
+    boundary.call_site_path = language_value("language.call_site_path");
+    if (boundary.call_site_path.empty()) boundary.call_site_path = context.canonical();
+    boundary.node_id = language_value("language.source_node_id");
+    if (boundary.node_id.empty()) boundary.node_id = node.node_id;
     const auto status = controller->on_boundary(boundary);
     const auto debug_status = controller->status();
 
@@ -366,6 +377,18 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
     if (!materialized.ok()) {
         merge_child_facts(run_context, child);
         return materialized;
+    }
+    for (const auto& input : node.inputs) {
+        if (input.kind != blueprint::PinKind::kData ||
+            !child.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id)) {
+            continue;
+        }
+        const auto bytes = child.get_data(node.node_id, input.pin_id, input.schema_id,
+                                          input.type_id);
+        child.set_node_provenance_attribute(
+            node.node_id, "activation.input." + input.pin_id + ".digest",
+            hashing::sha256(std::string_view(reinterpret_cast<const char*>(bytes.data()),
+                                             bytes.size())));
     }
     std::optional<cache::CacheKey> cache_key;
     if (cache_eligible(node) && run_context.cache_store() != nullptr) {

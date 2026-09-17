@@ -160,7 +160,10 @@ Result<RunSnapshot> ProvenanceWriter::read_json(const std::filesystem::path& pat
         }
         if (!file.eof()) return read_error(ErrorCode::kIoError, "Snapshot read failed");
         auto parsed = io::parse_json(payload, {.max_bytes = 128U * 1024U * 1024U});
-        if (!parsed.ok()) return Result<RunSnapshot>::Error(parsed.status());
+        if (!parsed.ok()) {
+            return read_error(ErrorCode::kJsonSyntax,
+                              "Failed to read RunSnapshot JSON: " + parsed.status().message());
+        }
         auto json = std::move(parsed).value();
         if (!json.is_object()) {
             return read_error(ErrorCode::kParseError,

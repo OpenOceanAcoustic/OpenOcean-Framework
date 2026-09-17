@@ -24,7 +24,7 @@ TEST_CASE("SDK writer lock excludes independent handles without blocking inspect
           "[plugin][sdk][store-lock]") {
     resource::ScopedTempDir temporary("openocean-store-lock-");
     const auto root = std::filesystem::path(temporary.path());
-    const auto package = root / "package";
+    const auto package = root / "package.apkg";
     REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(), package).ok());
     PluginInstallOptions options;
     options.plugin_store_root = root / "store";

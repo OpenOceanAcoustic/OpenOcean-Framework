@@ -81,6 +81,8 @@ struct ExecutionToken {
     std::string source_exec_pin;
     std::string target_node_id;
     std::string target_exec_pin;
+    std::string parallel_group_id;
+    std::string parallel_branch_id;
     std::uint64_t sequence = 0;
     std::optional<std::int64_t> simulation_time_ns;
     std::int32_t priority = 0;

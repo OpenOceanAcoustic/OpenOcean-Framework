@@ -280,6 +280,18 @@ int run_interactive(const InteractiveOptions& options) {
         }
     };
     std::string pending;
+    const auto dispatch_frame = [&](std::string_view frame) {
+        auto decoded = io::parse_json(frame, {.max_bytes = kMaxScenarioBytes});
+        if (decoded.ok()) {
+            dispatch(Json(std::move(decoded).value()), false, frame.size());
+            return;
+        }
+        publish(interactive_failure(
+                    {}, {},
+                    host_status(ErrorCode::kJsonSyntax, decoded.status().message(), "request",
+                                "Send one valid JSON request object per NDJSON line.")),
+                false, Clock::now() + write_timeout);
+    };
     bool input_closed = false;
     while (!stopping) {
         if (control_ready && control_output->failed()) {
@@ -302,9 +314,7 @@ int run_interactive(const InteractiveOptions& options) {
             if (!count) continue;
             if (*count == 0) {
                 if (!pending.empty()) {
-                    auto decoded = io::parse_json(pending, {.max_bytes = kMaxScenarioBytes});
-                    dispatch(decoded.ok() ? Json(std::move(decoded).value()) : Json(), false,
-                             pending.size());
+                    dispatch_frame(pending);
                 }
                 if (control_ready) {
                     ordinary_fault = true;
@@ -314,9 +324,7 @@ int run_interactive(const InteractiveOptions& options) {
             }
             for (std::size_t i = 0; i < *count; ++i) {
                 if (buffer[i] == '\n') {
-                    auto decoded = io::parse_json(pending, {.max_bytes = kMaxScenarioBytes});
-                    dispatch(decoded.ok() ? Json(std::move(decoded).value()) : Json(), false,
-                             pending.size());
+                    dispatch_frame(pending);
                     pending.clear();
                     if (stopping || ordinary_fault) break;
                 } else {

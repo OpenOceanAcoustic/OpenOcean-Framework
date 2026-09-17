@@ -33,7 +33,9 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
             app_status(ErrorCode::kFieldMissing, "session_id and template_id are required",
                        "template_id", "Choose an installed node template for an active session."));
     }
-    auto templates = list_blueprint_node_templates();
+    auto templates = session_edit.project_binding
+                         ? list_blueprint_node_templates(session_edit.project_binding->project_id)
+                         : list_blueprint_node_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
     if (request.template_reference && !request.template_id.empty())
         return Result<GraphMutationResult>::Error(
@@ -89,6 +91,17 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
     node.abi_version = templ_it->abi_version;
     node.contract_version = 1;
     node.activation_mode = blueprint::node_activation_mode_from_string(templ_it->activation_mode);
+    if (!templ_it->language_node_kind.empty()) {
+        node.language.kind =
+            blueprint::language_node_kind_from_string(templ_it->language_node_kind);
+        if (node.language.kind == blueprint::LanguageNodeKind::kInterfaceCall ||
+            node.language.kind == blueprint::LanguageNodeKind::kEventEmit) {
+            node.language.interface_asset_id = templ_it->target_asset_id;
+            node.language.method_id = templ_it->interface_method_id;
+        } else {
+            node.language.target_asset_id = templ_it->target_asset_id;
+        }
+    }
     if (!templ_it->flow_node_kind.empty()) {
         node.control.kind = blueprint::control_node_kind_from_string(templ_it->flow_node_kind);
         if (node.control.kind == blueprint::ControlNodeKind::kIf) {

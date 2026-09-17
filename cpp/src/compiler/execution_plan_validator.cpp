@@ -93,25 +93,30 @@ void validate_mapping_binding(const PlanEdge& edge, const contracts::FieldBindin
                               std::vector<diagnostics::Diagnostic>& diagnostics) {
     const auto base =
         "edges." + edge.edge_id + ".connection.field_bindings[" + std::to_string(index) + "]";
-    if (!binding.target_path) {
+    bool incomplete = false;
+    if (!binding.target_path && binding.target_field.empty()) {
         diagnostics.push_back(plan_error(
-            "OO-PLAN-VALIDATION-060", "declarative mapping field binding requires target_field",
-            edge.to_node_id, edge.to_pin_id, base + ".target_field",
+            "OO-PLAN-VALIDATION-060", "declarative mapping field binding requires target_path",
+            edge.to_node_id, edge.to_pin_id, base + ".target_path",
             "Compile only complete M16 field bindings into ExecutionPlan."));
+        incomplete = true;
     }
     if (binding.source.type == contracts::BindingSourceType::kUnknown) {
         diagnostics.push_back(plan_error(
             "OO-PLAN-VALIDATION-061", "declarative mapping field binding has unknown source type",
             edge.to_node_id, edge.to_pin_id, base + ".source.type",
             "Use upstream_field, fixed_value, graph_param, runtime_param, or adapter_output."));
+        incomplete = true;
     }
     if (binding.source.type == contracts::BindingSourceType::kUpstreamField &&
-        (binding.source.node_id.empty() || !binding.source.path)) {
-        diagnostics.push_back(
-            plan_error("OO-PLAN-VALIDATION-062",
-                       "upstream declarative mapping requires source node and field path",
-                       edge.to_node_id, edge.to_pin_id, base + ".source",
-                       "Preserve the upstream node id and source field path."));
+        (binding.source.node_id.empty() ||
+         (!binding.source.path && binding.source.field_path.empty()))) {
+        diagnostics.push_back(plan_error(
+            "OO-PLAN-VALIDATION-062",
+            "upstream declarative mapping requires source node and field path",
+            edge.to_node_id, edge.to_pin_id, base + ".source",
+            "Preserve the upstream node id and source field path."));
+        incomplete = true;
     }
     if ((binding.source.type == contracts::BindingSourceType::kGraphParam ||
          binding.source.type == contracts::BindingSourceType::kRuntimeParam) &&
@@ -120,16 +125,27 @@ void validate_mapping_binding(const PlanEdge& edge, const contracts::FieldBindin
             "OO-PLAN-VALIDATION-063", "parameter declarative mapping requires parameter name",
             edge.to_node_id, edge.to_pin_id, base + ".source.parameter_name",
             "Preserve the graph or runtime parameter name."));
+        incomplete = true;
     }
     if (binding.source.type == contracts::BindingSourceType::kAdapterOutput &&
-        !binding.source.path) {
+        !binding.source.path && binding.source.field_path.empty()) {
         diagnostics.push_back(plan_error(
             "OO-PLAN-VALIDATION-064", "adapter-output declarative mapping requires field path",
             edge.to_node_id, edge.to_pin_id, base + ".source.field_path",
             "Preserve the adapter output field path."));
+        incomplete = true;
     }
-
-    auto mapping = binding.mapping.validate();
+    if (incomplete) return;
+    auto prepared = binding;
+    if (const auto status = contracts::prepare_binding_paths(prepared); !status.ok()) {
+        auto diagnostic = diagnostics::Diagnostic::from_status(status);
+        diagnostic.node_id = edge.to_node_id;
+        diagnostic.pin_id = edge.to_pin_id;
+        diagnostic.field_path = base + "." + status.field_path();
+        diagnostics.push_back(std::move(diagnostic));
+        return;
+    }
+    auto mapping = prepared.mapping.validate();
     for (auto diagnostic : mapping.diagnostics) {
         diagnostic.node_id = edge.to_node_id;
         diagnostic.pin_id = edge.to_pin_id;
@@ -151,18 +167,18 @@ void validate_hybrid_contracts(const ExecutionPlan& plan,
                                const std::unordered_map<std::string, const PlanNode*>& nodes,
                                std::vector<diagnostics::Diagnostic>& diagnostics) {
     if (plan.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
-        if (plan.version == 4U || plan.version == 5U) {
+        if (plan.version == 4U || plan.version == 5U || plan.version == 6U) {
             diagnostics.push_back(
                 plan_error("OO-PLAN-VALIDATION-081",
-                           "ExecutionPlan v4/v5 must declare hybrid_token execution_model", {}, {},
+                           "ExecutionPlan v4/v5/v6 must declare hybrid_token execution_model", {}, {},
                            "execution_model",
                            "Recompile the Blueprint graph using its explicit execution model."));
         }
         return;
     }
-    if (plan.version != 4U && plan.version != 5U) {
+    if (plan.version != 4U && plan.version != 5U && plan.version != 6U) {
         diagnostics.push_back(plan_error(
-            "OO-PLAN-VALIDATION-080", "hybrid_token ExecutionPlan must use plan version 4 or 5", {},
+            "OO-PLAN-VALIDATION-080", "hybrid_token ExecutionPlan must use plan version 4, 5, or 6", {},
             {}, "version", "Recompile the Blueprint graph with the current GraphCompiler."));
     }
     if (plan.context_schema_version != 1U) {
@@ -376,6 +392,35 @@ void validate_hybrid_contracts(const ExecutionPlan& plan,
         }
     }
 
+    std::set<std::string> parallel_nodes;
+    for (const auto& group : plan.control_flow.parallel_groups) {
+        const auto fork = nodes.find(group.fork_node_id);
+        const auto join = nodes.find(group.join_node_id);
+        std::set<std::string> branch_ids(group.branch_ids.begin(), group.branch_ids.end());
+        if (plan.version < 6U || group.group_id.empty() || group.branch_ids.size() < 2U ||
+            branch_ids.size() != group.branch_ids.size() || fork == nodes.end() ||
+            join == nodes.end() ||
+            fork->second->control.kind != blueprint::ControlNodeKind::kParallelFork ||
+            join->second->control.kind != blueprint::ControlNodeKind::kParallelJoin ||
+            !parallel_nodes.insert(group.fork_node_id).second ||
+            !parallel_nodes.insert(group.join_node_id).second) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-096", "parallel group descriptor is invalid or duplicated",
+                group.fork_node_id, {}, "control_flow.parallel_groups",
+                "Recompile the paired ParallelFork and ParallelJoin using ExecutionPlan v6."));
+        }
+    }
+    for (const auto& [node_id, node] : nodes) {
+        if ((node->control.kind == blueprint::ControlNodeKind::kParallelFork ||
+             node->control.kind == blueprint::ControlNodeKind::kParallelJoin) &&
+            !parallel_nodes.contains(node_id)) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-097", "parallel control node has no compiled group",
+                node_id, {}, "control_flow.parallel_groups",
+                "Pair every ParallelFork with one ParallelJoin."));
+        }
+    }
+
     const auto reachable_from_loop_body = [&](const CompiledLoop& loop,
                                               std::string_view target_node_id) {
         std::deque<std::string> pending;
@@ -517,7 +562,7 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                        "topological_order", "Regenerate the plan with GraphCompiler."));
     }
     if (plan.version == 2U ||
-        ((plan.version == 4U || plan.version == 5U) && plan.simulation.enabled)) {
+        ((plan.version == 4U || plan.version == 5U || plan.version == 6U) && plan.simulation.enabled)) {
         const auto simulation_status = plan.simulation.validate();
         if (!simulation_status.ok()) {
             diagnostics.push_back(plan_error("OO-PLAN-VALIDATION-070", simulation_status.message(),
@@ -583,7 +628,7 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                            "Compile the complete BlueprintDocument instead of a detached Graph."));
         }
         if (plan.version == 2U ||
-            ((plan.version == 4U || plan.version == 5U) && plan.simulation.enabled)) {
+            ((plan.version == 4U || plan.version == 5U || plan.version == 6U) && plan.simulation.enabled)) {
             const auto execution_status = node.execution.validate();
             if (!execution_status.ok()) {
                 diagnostics.push_back(

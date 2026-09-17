@@ -28,10 +28,18 @@ void check(bool ok, const std::string& message) {
 }
 template <class T>
 T require(Result<T> result) {
-    if (!result.ok()) throw std::runtime_error(result.status().message());
+    if (!result.ok())
+        throw std::runtime_error(result.status().message() +
+                                 (result.status().field_path().empty()
+                                      ? std::string{}
+                                      : " [" + result.status().field_path() + "]"));
     return std::move(result).value();
 }
-void require(const Status& result) { check(result.ok(), result.message()); }
+void require(const Status& result) {
+    check(result.ok(), result.message() +
+                           (result.field_path().empty() ? std::string{}
+                                                        : " [" + result.field_path() + "]"));
+}
 std::string digest(const Json& value) {
     return require(identity::fingerprint_value("openocean.acceptance.semantic.v3", value)).to_hex();
 }
@@ -115,11 +123,6 @@ struct Workload {
             require(engine.export_blueprint_document_json("template"))));
         prototype = *document.graph.find_node(mutation.created_node_id);
         prototype.id = "worker";
-        auto only_data = [](auto& pins) {
-            std::erase_if(pins, [](const auto& p) { return p.kind != blueprint::PinKind::kData; });
-        };
-        only_data(prototype.inputs);
-        only_data(prototype.outputs);
         require(engine.close_session("template"));
         project_id = require(engine.create_project(root / "project", "Acceptance")).project_id;
         auto leaf = callable(1, prototype);
@@ -172,17 +175,47 @@ struct Workload {
         entry.id = "entry";
         entry.manifest_node_id = "Builtin.Language";
         entry.language.kind = blueprint::LanguageNodeKind::kEntry;
-        entry.outputs = prototype.inputs;
+        entry.control.kind = blueprint::ControlNodeKind::kEntry;
+        entry.activation_mode = blueprint::NodeActivationMode::kExecAction;
+        std::copy_if(prototype.inputs.begin(), prototype.inputs.end(),
+                     std::back_inserter(entry.outputs),
+                     [](const auto& pin) { return pin.kind == blueprint::PinKind::kData; });
         for (auto& pin : entry.outputs) pin.direction = blueprint::PinDirection::kOutput;
+        blueprint::Pin entry_exec;
+        entry_exec.id = "out";
+        entry_exec.direction = blueprint::PinDirection::kOutput;
+        entry_exec.kind = blueprint::PinKind::kExec;
+        entry.outputs.push_back(std::move(entry_exec));
         blueprint::Node ret;
         ret.id = "return";
         ret.manifest_node_id = "Builtin.Language";
         ret.language.kind = blueprint::LanguageNodeKind::kReturn;
-        ret.inputs = prototype.outputs;
+        ret.control.kind = blueprint::ControlNodeKind::kReturn;
+        ret.activation_mode = blueprint::NodeActivationMode::kExecAction;
+        std::copy_if(prototype.outputs.begin(), prototype.outputs.end(),
+                     std::back_inserter(ret.inputs),
+                     [](const auto& pin) { return pin.kind == blueprint::PinKind::kData; });
         for (auto& pin : ret.inputs) pin.direction = blueprint::PinDirection::kInput;
+        blueprint::Pin return_exec;
+        return_exec.id = "in";
+        return_exec.direction = blueprint::PinDirection::kInput;
+        return_exec.kind = blueprint::PinKind::kExec;
+        ret.inputs.push_back(std::move(return_exec));
+        const auto success = std::find_if(action.outputs.begin(), action.outputs.end(),
+                                          [](const auto& pin) {
+                                              return pin.kind == blueprint::PinKind::kExec &&
+                                                     pin.exec.outcome_class ==
+                                                         blueprint::ExecOutcomeClass::kSuccess;
+                                          });
+        check(success != action.outputs.end(), "procedure action success route missing");
+        graph.execution_model = blueprint::GraphExecutionModel::kHybridToken;
         graph.nodes = {entry, action, ret};
         graph.edges = {link("request", "entry", "input", action.id, "input"),
-                       link("response", action.id, "output", "return", "output")};
+                       link("response", action.id, "output", "return", "output"),
+                       link("start", "entry", "out", action.id, "in"),
+                       link("finish", action.id, success->id, "return", "in")};
+        graph.edges[2].kind = blueprint::EdgeKind::kExec;
+        graph.edges[3].kind = blueprint::EdgeKind::kExec;
         project::BlueprintAsset asset;
         asset.asset_id = asset_id(id);
         asset.asset_type = "function_blueprint";
@@ -190,14 +223,18 @@ struct Workload {
         asset.document = require(blueprint::BlueprintDocument::from_graph(graph));
         asset.language.callable.kind = blueprint::CallableKind::kProcedure;
         asset.language.callable.signature_id = graph.id;
-        for (const auto& pin : prototype.inputs)
+        for (const auto& pin : prototype.inputs) {
+            if (pin.kind != blueprint::PinKind::kData) continue;
             asset.language.callable.parameters.push_back(
                 {pin.id, blueprint::FunctionParameterDirection::kInput, pin.schema_id, pin.type_id,
                  true, std::nullopt});
-        for (const auto& pin : prototype.outputs)
+        }
+        for (const auto& pin : prototype.outputs) {
+            if (pin.kind != blueprint::PinKind::kData) continue;
             asset.language.callable.parameters.push_back(
                 {pin.id, blueprint::FunctionParameterDirection::kOutput, pin.schema_id, pin.type_id,
                  true, std::nullopt});
+        }
         return asset;
     }
     void store(const project::BlueprintAsset& asset) {
@@ -213,6 +250,11 @@ struct Workload {
         op.payload = value;
         patch.operations.push_back(op);
         require(engine.apply_graph_patch(session(i), patch));
+        auto document = require(blueprint::BlueprintDocument::from_json(
+            require(engine.export_blueprint_document_json(session(i)))));
+        check(document.node_payloads.contains("call") &&
+                  document.node_payloads.at("call") == value,
+              "project-bound session did not publish its committed payload");
     }
 };
 struct Observer {
@@ -597,8 +639,15 @@ int run_acceptance(int argc, char** argv) {
                                              debug::DebugSessionState::kPaused;
                         observer.sample();
                         if (all) break;
-                        check(std::chrono::steady_clock::now() < deadline,
-                              "four nested runs did not overlap");
+                        if (std::chrono::steady_clock::now() >= deadline) {
+                            std::string states = "four nested runs did not overlap:";
+                            for (const auto& run : runs) {
+                                const auto state = require(engine.debug_status("debug-" + run));
+                                states += " " + run + "=" +
+                                          std::to_string(static_cast<int>(state.state));
+                            }
+                            throw std::runtime_error(states);
+                        }
                         std::this_thread::sleep_for(2ms);
                     }
                     auto fifth = engine.start_run(

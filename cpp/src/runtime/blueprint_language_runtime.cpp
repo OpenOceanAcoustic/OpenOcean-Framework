@@ -43,10 +43,11 @@ std::shared_ptr<const PreparedLanguageProgram> prepare_language_program(
         entry.callable = &callable;
         entry.plan.id = "language." + callable.asset_id;
         entry.plan.graph_id = callable.asset_id;
-        entry.plan.version =
-            callable.execution_model == blueprint::GraphExecutionModel::kHybridToken
-                ? (callable.control_flow.outcome_routes.empty() ? 4U : 5U)
-                : 3U;
+        entry.plan.version = callable.execution_model == blueprint::GraphExecutionModel::kHybridToken
+                                 ? (!callable.control_flow.parallel_groups.empty()
+                                        ? 6U
+                                        : (callable.control_flow.outcome_routes.empty() ? 4U : 5U))
+                                 : 3U;
         entry.plan.context_schema_version =
             callable.execution_model == blueprint::GraphExecutionModel::kHybridToken ? 1U : 0U;
         entry.plan.execution_model = callable.execution_model;
@@ -1312,12 +1313,53 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     public_inputs.emplace(
                         std::make_pair(binding.internal_node_id, binding.internal_pin_id), pin);
                 }
+                if (callable->public_bindings.empty()) {
+                    const bool has_inputs = std::any_of(
+                        callable->signature.parameters.begin(),
+                        callable->signature.parameters.end(), [](const auto& parameter) {
+                            return parameter.direction ==
+                                   blueprint::FunctionParameterDirection::kInput;
+                        });
+                    const auto entry = std::find_if(
+                        local.nodes.begin(), local.nodes.end(), [](const auto& node) {
+                            return node.language.kind == blueprint::LanguageNodeKind::kEntry ||
+                                   node.language.kind == blueprint::LanguageNodeKind::kEventEntry;
+                        });
+                    if (has_inputs && entry == local.nodes.end()) {
+                        return fail_frame(language_error(
+                            ErrorCode::kCacheCorrupt,
+                            "hybrid callable has no compiled language entry"));
+                    }
+                    for (const auto& parameter : callable->signature.parameters) {
+                        if (parameter.direction !=
+                            blueprint::FunctionParameterDirection::kInput) {
+                            continue;
+                        }
+                        const auto pin = std::find_if(
+                            entry->outputs.begin(), entry->outputs.end(), [&](const auto& item) {
+                                return item.kind == blueprint::PinKind::kData &&
+                                       item.pin_id == parameter.id;
+                            });
+                        if (pin == entry->outputs.end()) {
+                            return fail_frame(language_error(
+                                ErrorCode::kCacheCorrupt,
+                                "hybrid callable input has no matching entry pin"));
+                        }
+                        public_inputs.emplace(std::make_pair(entry->node_id, pin->pin_id), &*pin);
+                    }
+                }
                 for (const auto& [target, pin] : public_inputs) {
                     auto value =
                         materialize_bound_input(*callable, target.first, target.second, inputs);
                     if (value.is_error()) {
                         return fail_frame(value.status());
                     }
+                    context.set_node_provenance_attribute(
+                        frame_node_id(frame_id, target.first),
+                        "language.input." + target.second + ".digest",
+                        hashing::sha256(std::string_view(
+                            reinterpret_cast<const char*>(value.value().data()),
+                            value.value().size())));
                     context.put_data(frame_node_id(frame_id, target.first), target.second,
                                      pin->schema_id, pin->type_id, std::move(value).value());
                 }
@@ -1412,6 +1454,45 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                         return fail_frame(extracted.status());
                     }
                     output.outputs[binding.public_pin_id] = std::move(extracted).value();
+                }
+                if (callable->public_bindings.empty()) {
+                    const bool has_outputs = std::any_of(
+                        callable->signature.parameters.begin(),
+                        callable->signature.parameters.end(), [](const auto& parameter) {
+                            return parameter.direction ==
+                                   blueprint::FunctionParameterDirection::kOutput;
+                        });
+                    const auto returned = std::find_if(
+                        local.nodes.begin(), local.nodes.end(), [](const auto& node) {
+                            return node.language.kind == blueprint::LanguageNodeKind::kReturn;
+                        });
+                    if (has_outputs && returned == local.nodes.end()) {
+                        return fail_frame(language_error(
+                            ErrorCode::kCacheCorrupt,
+                            "hybrid callable has no compiled language return"));
+                    }
+                    for (const auto& parameter : callable->signature.parameters) {
+                        if (parameter.direction !=
+                            blueprint::FunctionParameterDirection::kOutput) {
+                            continue;
+                        }
+                        const auto pin = std::find_if(
+                            returned->inputs.begin(), returned->inputs.end(),
+                            [&](const auto& item) {
+                                return item.kind == blueprint::PinKind::kData &&
+                                       item.pin_id == parameter.id;
+                            });
+                        if (pin == returned->inputs.end()) {
+                            return fail_frame(language_error(
+                                ErrorCode::kCacheCorrupt,
+                                "hybrid callable output has no matching return pin"));
+                        }
+                        auto value = find_scoped_payload(
+                            context, local, returned->node_id,
+                            runtime_node_id(frame, returned->node_id), pin->pin_id);
+                        if (value.is_error()) return fail_frame(value.status());
+                        output.outputs[parameter.id] = std::move(value).value();
+                    }
                 }
                 frame.finished = true;
                 continue;

@@ -56,6 +56,8 @@ Object encode_status(const EngineRunStatus& value) {
     result["execution"] = value.execution;
     result["event_count"] = value.event_count;
     result["dropped_event_count"] = value.dropped_event_count;
+    result["stage_timings_us"] = value.stage_timings_us;
+    result["compile_cache_hit"] = value.compile_cache_hit;
     result["diagnostics"] = value.diagnostics;
     result["resources"] = value.resources;
     result["snapshot_path"] = value.snapshot_path.string();
@@ -104,6 +106,9 @@ EngineRunStatus decode_status(const Object& value) {
     value.at("execution").get_to(result.execution);
     value.at("event_count").get_to(result.event_count);
     value.at("dropped_event_count").get_to(result.dropped_event_count);
+    if (value.contains("stage_timings_us"))
+        value.at("stage_timings_us").get_to(result.stage_timings_us);
+    result.compile_cache_hit = value.value("compile_cache_hit", false);
     value.at("diagnostics").get_to(result.diagnostics);
     value.at("resources").get_to(result.resources);
     result.snapshot_path = value.at("snapshot_path").get<std::string>();

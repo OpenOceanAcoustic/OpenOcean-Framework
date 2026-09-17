@@ -904,12 +904,17 @@ Result<std::shared_ptr<const compiler::LanguageProgram>> CompositeCompilationSes
         },
         effective_options, external_call_targets);
     if (!compiled.ok() || !compiled.plan.has_value()) {
-        const auto message = compiled.diagnostics.empty()
-                                 ? std::string("composite Blueprint compilation failed")
-                                 : compiled.diagnostics.front().message;
-        return ProgramResult::Error(
-            resolver_status(ErrorCode::kSchemaViolation, message, "blueprint_program",
-                            "Fix the composite Blueprint before packaging it."));
+        if (!compiled.diagnostics.empty()) {
+            const auto& diagnostic = compiled.diagnostics.front();
+            return ProgramResult::Error(Status::Error(
+                ErrorCode::kSchemaViolation, diagnostic.message, "plugin_runtime_resolver",
+                diagnostic.node_id, diagnostic.pin_id, diagnostic.field_path,
+                diagnostic.suggestion.empty() ? "Fix the composite Blueprint before packaging it."
+                                              : diagnostic.suggestion));
+        }
+        return ProgramResult::Error(resolver_status(
+            ErrorCode::kSchemaViolation, "composite Blueprint compilation failed",
+            "blueprint_program", "Fix the composite Blueprint before packaging it."));
     }
 
     compiler::CompiledCallable callable;

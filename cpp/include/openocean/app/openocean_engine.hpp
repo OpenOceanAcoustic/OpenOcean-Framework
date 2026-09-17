@@ -278,6 +278,8 @@ struct EngineRunStatus {
     std::vector<diagnostics::Diagnostic> diagnostics;
     resource::ResourceLedgerSummary resources;
     std::optional<simulation::SimulationStatus> simulation;
+    std::map<std::string, std::uint64_t> stage_timings_us;
+    bool compile_cache_hit = false;
 
     [[nodiscard]] bool ok() const noexcept {
         return lifecycle == SessionLifecycle::kCompleted && status == api::RunnerStatus::kSucceeded;

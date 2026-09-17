@@ -58,8 +58,19 @@ Status mapping_status(ErrorCode code, std::string message, const compiler::PlanE
                       std::string suggestion);
 
 Status write_json_path(nlohmann::json& root, const core::FieldPath& path, nlohmann::json value,
-                       const compiler::PlanEdge&, const contracts::FieldBinding&) {
-    return path.assign(root, std::move(value), true);
+                       const compiler::PlanEdge& edge,
+                       const contracts::FieldBinding& binding) {
+    auto status = path.assign(root, std::move(value), true);
+    if (status.ok()) return status;
+    if (status.code() == ErrorCode::kTypeMismatch) {
+        return mapping_status(ErrorCode::kTypeMismatch,
+                              "M16 declarative mapping target path traversed a non-object value",
+                              edge, binding, ".target_path",
+                              "Write nested fields through JSON objects only.");
+    }
+    return mapping_status(ErrorCode::kInvalidArgument,
+                          "M16 declarative mapping target path is invalid", edge, binding,
+                          ".target_path", "Use a bounded structured target path.");
 }
 
 std::string binding_field_path(const compiler::PlanEdge& edge,
@@ -317,9 +328,21 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
                 "Provide a UTF-8 JSON object as the node default payload.");
         }
     }
-    for (const auto& binding : edge.connection.field_bindings) {
+    for (const auto& declared_binding : edge.connection.field_bindings) {
+        auto binding = declared_binding;
+        auto status = contracts::prepare_binding_paths(binding);
+        if (!status.ok()) {
+            if (!declared_binding.target_path &&
+                !core::FieldPath::parse_legacy_dot(declared_binding.target_field).ok()) {
+                return mapping_status(ErrorCode::kInvalidArgument,
+                                      "M16 declarative mapping target path is invalid", edge,
+                                      declared_binding, ".target_path",
+                                      "Use a non-empty path without empty segments.");
+            }
+            return status;
+        }
         MappingValue value;
-        auto status = resolve_binding_source(edge, binding, source_json, value);
+        status = resolve_binding_source(edge, binding, source_json, value);
         if (!status.ok()) return status;
         status = apply_mapping_operations(edge, binding, value);
         if (!status.ok()) return status;

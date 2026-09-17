@@ -386,6 +386,16 @@ TEST_CASE("OpenOceanEngine compiles composite calls from project-bound Blueprint
     INFO(diagnostic_text);
     REQUIRE(result.value().ok());
 
+    run.run_id = "composite-project-run-cached";
+    run.snapshot_path = temp.path / "composite-project-cached.snapshot.json";
+    auto cached_result = engine.run_blocking("composite.project", run);
+    REQUIRE(cached_result.ok());
+    REQUIRE(cached_result.value().ok());
+    CHECK(cached_result.value().compile_cache_hit);
+    auto cached_snapshot = provenance::ProvenanceWriter{}.read_json(run.snapshot_path);
+    REQUIRE(cached_snapshot.ok());
+    CHECK(cached_snapshot.value().attributes.at("compile.cache_hit") == "true");
+
     app::BuildCompositeRequest publish;
     publish.project_id = project_summary.project_id;
     publish.project_root_asset_id = asset.asset_id;
@@ -603,7 +613,10 @@ TEST_CASE("OpenOceanEngine manages sessions and graph patches", "[unit][app][fac
     REQUIRE(engine.create_session("ui.session").is_error());
     REQUIRE(engine.create_session("bad id with spaces").is_error());
 
-    REQUIRE(engine.set_graph_json("ui.session", minimal_graph().to_json()).ok());
+    const auto set_graph_status = engine.set_graph_json("ui.session", minimal_graph().to_json());
+    INFO(set_graph_status.message());
+    INFO(set_graph_status.field_path());
+    REQUIRE(set_graph_status.ok());
     auto exported = engine.export_graph_json("ui.session");
     REQUIRE(exported.ok());
     auto exported_json = nlohmann::json::parse(exported.value());
@@ -751,6 +764,7 @@ TEST_CASE("OpenOceanEngine invalidates cache when Blueprint node payload changes
 
     REQUIRE(set_payloads(9.0, 1).ok());
     auto changed = run("cache-document-nine");
+    INFO((changed.ok() ? "run returned" : changed.status().message()));
     REQUIRE(changed.ok());
     REQUIRE(changed.value().ok());
     REQUIRE(changed.value().execution.skipped_by_cache == 0);
@@ -759,6 +773,7 @@ TEST_CASE("OpenOceanEngine invalidates cache when Blueprint node payload changes
     REQUIRE(nlohmann::json::parse(read_text(changed_output)).at("value") == 9.0);
 
     auto repeated = run("cache-document-nine-repeat");
+    INFO((repeated.ok() ? "run returned" : repeated.status().message()));
     REQUIRE(repeated.ok());
     REQUIRE(repeated.value().ok());
     REQUIRE(repeated.value().execution.skipped_by_cache > 0);
@@ -914,12 +929,13 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
     REQUIRE(std::any_of(plugin_template->sockets.begin(), plugin_template->sockets.end(),
                         [](const app::BlueprintSocketDescriptor& socket) {
                             return socket.direction == app::SocketDirection::kInput &&
-                                   socket.socket_id == "input::lhs" && socket.widget == "number";
+                                   socket.pin_id == "input" && socket.field_path == "lhs" &&
+                                   socket.widget == "number";
                         }));
     REQUIRE(std::any_of(plugin_template->sockets.begin(), plugin_template->sockets.end(),
                         [](const app::BlueprintSocketDescriptor& socket) {
                             return socket.direction == app::SocketDirection::kOutput &&
-                                   socket.socket_id == "output::result";
+                                   socket.pin_id == "output" && socket.field_path == "result";
                         }));
     REQUIRE(plugin_template->activation_mode == "exec_action");
     REQUIRE(std::any_of(plugin_template->sockets.begin(), plugin_template->sockets.end(),
@@ -974,8 +990,10 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
                          return edge.at("id") == control.value().created_edge_id;
                      });
     REQUIRE(control_edge != graph_json.at("edges").end());
-    REQUIRE(control_edge->at("field_bindings").at(0).at("target_field") == "lhs");
-    REQUIRE(control_edge->at("field_bindings").at(0).at("source").at("field_path") == "value");
+    REQUIRE(control_edge->at("field_bindings").at(0).at("target_path") ==
+            nlohmann::json::array({"lhs"}));
+    REQUIRE(control_edge->at("field_bindings").at(0).at("source").at("path") ==
+            nlohmann::json::array({"value"}));
 
     REQUIRE(engine.create_value_control_for_socket(control_request).is_error());
 
@@ -1521,7 +1539,8 @@ TEST_CASE("OpenOceanEngine compatible field linking ignores exec sockets",
     REQUIRE(graph["edges"].size() == 1U);
     CHECK(graph["edges"][0]["kind"] == "data");
     REQUIRE(graph["edges"][0]["field_bindings"].size() == 1U);
-    CHECK(graph["edges"][0]["field_bindings"][0]["target_field"] == "mode");
+    CHECK(graph["edges"][0]["field_bindings"][0]["target_path"] ==
+          nlohmann::json::array({"mode"}));
 }
 
 TEST_CASE("OpenOceanEngine classifies and recommends adapters from canonical package facts",
@@ -1642,10 +1661,13 @@ TEST_CASE("OpenOceanEngine runs an installed declarative generic CLI package",
         editor, plugin::SdkExecutorKind::kCommandExecutable, OO_COMMAND_MOCK_TOOL_PATH);
     for (auto& descriptor : package.stubs.descriptors) {
         if (descriptor.target != plugin::PluginStubTarget::kCommandExecutable) continue;
-        auto body = nlohmann::ordered_json::parse(descriptor.body_json);
+        auto decoded_body = plugin::plugin_stub_body(descriptor);
+        REQUIRE(decoded_body.ok());
+        auto body = std::move(decoded_body).value();
         body["arguments"] = nlohmann::ordered_json::array({"success", "{input}", "{output}"});
         body["executable"] = "runtime/oo_command_mock_tool.exe";
-        descriptor.body_json = body.dump();
+        descriptor.body = std::move(body);
+        descriptor.body_json.clear();
     }
     plugin::PluginPackageSpec canonical;
     canonical.plugin = package;
@@ -1778,7 +1800,9 @@ TEST_CASE("Engine admits four overlapping runs and isolates cancellation and dra
     auto result = engine.run_blocking("session-4", fifth);
     REQUIRE(result.ok());
     REQUIRE(result.value().ok());
-    REQUIRE(engine.request_cancel(fifth.run_id).ok());
+    const auto late_cancel = engine.request_cancel(fifth.run_id);
+    INFO(late_cancel.message());
+    REQUIRE(late_cancel.ok());
     REQUIRE(engine.request_pause(fifth.run_id, "late pause").ok());
     REQUIRE(engine.run_status(fifth.run_id).value().lifecycle == app::SessionLifecycle::kCompleted);
 }
@@ -1979,7 +2003,10 @@ TEST_CASE("OpenOceanEngine cancels a paused checkpoint and releases the authorin
         std::this_thread::sleep_for(2ms);
     REQUIRE(engine.run_status("debug-engine-run").value().lifecycle ==
             app::SessionLifecycle::kPaused);
-    REQUIRE(engine.request_cancel("debug-engine-run").ok());
+    const auto checkpoint_cancel = engine.request_cancel("debug-engine-run");
+    INFO(checkpoint_cancel.message());
+    INFO(checkpoint_cancel.field_path());
+    REQUIRE(checkpoint_cancel.ok());
     const auto cancelled = engine.run_status("debug-engine-run").value();
     REQUIRE(cancelled.lifecycle == app::SessionLifecycle::kCancelled);
     REQUIRE(cancelled.status != api::RunnerStatus::kUnknown);

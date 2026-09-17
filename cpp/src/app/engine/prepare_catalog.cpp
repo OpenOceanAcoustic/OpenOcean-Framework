@@ -23,6 +23,7 @@
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/nodes/builtin_nodes.hpp"
 #include "openocean/process/process_pool.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
@@ -156,6 +157,13 @@ RunPreparation::build_compile_catalog(
                     return Result<std::shared_ptr<const ProductCompileCatalog>>::Error(
                         schema.status());
                 }
+                const auto canonical_payload_type =
+                    remember_type(schema.value().schema_id + ".payload",
+                                  schema.value().schema_id, true);
+                if (!canonical_payload_type.ok()) {
+                    return Result<std::shared_ptr<const ProductCompileCatalog>>::Error(
+                        canonical_payload_type);
+                }
                 if (schema_ids.insert(schema.value().schema_id).second) {
                     catalog.options.payload_schemas.push_back(std::move(schema).value());
                 }
@@ -205,17 +213,29 @@ Status RunPreparation::inspect_compile_packages(
                           "compile_catalog", "Create one inspection session per preparation.");
     std::shared_lock store_read(*store_gate);
     std::set<std::pair<std::string, std::string>> visited;
+    std::deque<std::pair<std::string, std::string>> pending;
     for (const auto& node : graph.nodes) {
         if (node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
-            node.plugin_id == "openocean.flow" || node.plugin_id == "openocean.language" ||
-            !visited.emplace(node.plugin_id, node.plugin_version).second) {
+            node.plugin_id == "openocean.flow" || node.plugin_id == "openocean.language") {
             continue;
+        }
+        pending.emplace_back(node.plugin_id, node.plugin_version);
+    }
+    while (!pending.empty()) {
+        auto [plugin_id, plugin_version] = std::move(pending.front());
+        pending.pop_front();
+        if (!visited.emplace(plugin_id, plugin_version).second) continue;
+        if (visited.size() > 256U) {
+            return app_status(ErrorCode::kResourceExhausted,
+                              "compile dependency closure exceeds 256 packages",
+                              "compile_catalog.packages",
+                              "Split the workflow into smaller immutable package closures.");
         }
         plugin::RuntimeResolveOptions options;
         options.inspection = inspection;
         options.plugin_store_root = config.plugin_store_root;
-        options.plugin_id = node.plugin_id;
-        options.plugin_version = node.plugin_version;
+        options.plugin_id = plugin_id;
+        options.plugin_version = plugin_version;
         auto kind = plugin::resolve_package_execution_kind(options);
         if (!kind.ok()) {
             // Legacy packages without PackageSpec are already present in the
@@ -226,6 +246,9 @@ Status RunPreparation::inspect_compile_packages(
         if (kind.value() == plugin::PackageExecutionKind::kBlueprintProgram) {
             auto composite = plugin::resolve_composite_package(options);
             if (!composite.ok()) return composite.status();
+            for (const auto& dependency : composite.value().dependencies) {
+                pending.emplace_back(dependency.plugin_id, dependency.plugin_version);
+            }
         }
     }
     return Status::Ok();
@@ -261,6 +284,8 @@ void RunPreparation::invalidate_catalog() {
     std::lock_guard lock(catalog_mutex);
     compile_identity = nlohmann::json();
     compile_catalog.reset();
+    std::lock_guard program_lock(program_cache_mutex);
+    program_cache.clear();
 }
 
 [[nodiscard]] std::vector<diagnostics::Diagnostic> RunPreparation::validate_socket_graph(
@@ -349,21 +374,151 @@ void RunPreparation::invalidate_catalog() {
         failed.diagnostics.push_back(diagnostics::Diagnostic::from_status(registry.status()));
         return failed;
     }
-    return compiler.compile(
+    nlohmann::json catalog_identity;
+    {
+        std::lock_guard catalog_lock(catalog_mutex);
+        catalog_identity = compile_identity;
+    }
+    std::vector<nlohmann::json> version_records;
+    std::deque<project::AssetId> pending{root.asset_id};
+    std::set<project::AssetId> visited;
+    while (!pending.empty()) {
+        auto current = std::move(pending.front());
+        pending.pop_front();
+        if (!visited.insert(current).second) continue;
+        const auto* entry = registry.value().find(current);
+        if (entry == nullptr || entry->deleted) continue;
+        version_records.push_back({{"asset_id", current.value()},
+                                   {"document_digest", entry->document_digest},
+                                   {"revision", entry->revision}});
+        for (const auto& dependency : entry->dependencies) pending.push_back(dependency);
+    }
+    std::ranges::sort(version_records, {}, [](const auto& record) {
+        return record.at("asset_id").template get<std::string>();
+    });
+    nlohmann::json version_lock = nlohmann::json::array();
+    for (auto& record : version_records) version_lock.push_back(std::move(record));
+    auto external = nlohmann::json::array();
+    for (const auto& target : external_call_targets) external.push_back(target);
+    const auto execution_digest = root.document.compute_execution_digest();
+    const auto cache_identity = execution_digest.ok()
+        ? identity::fingerprint_value(
+              "openocean.callable_compile_cache.v1",
+              nlohmann::json{{"execution_digest", execution_digest.value()},
+                             {"compile_catalog_identity", std::move(catalog_identity)},
+                             {"version_lock", std::move(version_lock)},
+                             {"compiler_version", "blueprint-program-compiler.v1"},
+                             {"external_call_targets", std::move(external)},
+                             {"options", {{"max_nodes", options.max_nodes},
+                                          {"max_edges", options.max_edges},
+                                          {"max_analysis_bytes", options.max_analysis_bytes},
+                                          {"timeout_ms", options.timeout_ms},
+                                          {"require_registered_pin_types", options.require_registered_pin_types},
+                                          {"require_external_input_adapters", options.require_external_input_adapters},
+                                          {"enforce_streaming_contracts", options.enforce_streaming_contracts},
+                                          {"enforce_payload_contracts", options.enforce_payload_contracts},
+                                          {"lossy_adapter_confirmed", options.lossy_adapter_confirmed},
+                                          {"plan_id_prefix", options.plan_id_prefix}}}})
+        : Result<hashing::Digest>::Error(execution_digest.status());
+    const bool cache_lookup_allowed =
+        !options.cancellation.is_cancelled() &&
+        (!options.analysis_deadline || std::chrono::steady_clock::now() < *options.analysis_deadline);
+    if (cache_identity.ok() && cache_lookup_allowed) {
+        const auto key = cache_identity.value().to_hex();
+        std::lock_guard cache_lock(program_cache_mutex);
+        const auto cached = std::find_if(program_cache.begin(), program_cache.end(),
+                                         [&](const auto& item) { return item.key == key; });
+        if (cached != program_cache.end()) {
+            compiler::ProgramCompileResult hit;
+            hit.plan = *cached->plan;
+            hit.diagnostics = cached->diagnostics;
+            hit.cache_hit = true;
+            return hit;
+        }
+    }
+    auto compiled = compiler.compile(
         root, registry.value(),
         [&](const project::AssetId& asset_id) { return workspace.load_working_asset(asset_id); },
         options, external_call_targets);
+    if (compiled.ok() && compiled.plan && cache_identity.ok()) {
+        auto cached = std::make_shared<const compiler::ExecutionPlan>(*compiled.plan);
+        std::lock_guard cache_lock(program_cache_mutex);
+        const auto key = cache_identity.value().to_hex();
+        std::erase_if(program_cache, [&](const auto& item) { return item.key == key; });
+        program_cache.push_front({key, std::move(cached), compiled.diagnostics});
+        while (program_cache.size() > 8U) program_cache.pop_back();
+    }
+    return compiled;
 }
 
 [[nodiscard]] Status RunPreparation::validate_edit(const blueprint::Graph& graph) const {
     auto inspection =
         std::make_shared<plugin::PackageInspectionSession>(config.performance.metadata_cache_bytes);
     auto inspected = inspect_compile_packages(graph, inspection);
-    if (!inspected.ok()) return inspected;
+    // Authoring must be able to preserve drafts that reference a package which
+    // is not installed on this machine. Runtime preparation remains strict.
+    if (!inspected.ok() && inspected.code() != ErrorCode::kFileNotFound &&
+        inspected.code() != ErrorCode::kPluginNotFound) {
+        return inspected;
+    }
     auto catalog = build_compile_catalog(inspection);
     if (!catalog.ok()) return catalog.status();
-    compiler::GraphCompiler compiler(catalog.value()->types);
-    for (const auto& diagnostic : compiler.validate_edit(graph, catalog.value()->options)) {
+    auto edit_types = catalog.value()->types;
+    for (const auto& node : graph.nodes) {
+        if (node.language.kind == blueprint::LanguageNodeKind::kNone) continue;
+        const auto register_boundary_types = [&](const auto& pins) -> Status {
+            for (const auto& pin : pins) {
+                if (pin.kind != blueprint::PinKind::kData || pin.type_id.empty()) {
+                    continue;
+                }
+                if (const auto* existing = edit_types.find_type(pin.type_id)) {
+                    if (existing->schema_id != pin.schema_id ||
+                        existing->contract_version != pin.contract_version) {
+                        return app_status(
+                            ErrorCode::kSchemaViolation,
+                            "language boundary pin conflicts with the registered type contract",
+                            "graph.nodes." + node.id + ".pins." + pin.id,
+                            "Use the canonical schema and contract version for this type id.");
+                    }
+                    continue;
+                }
+                types::PinType declared;
+                declared.id = pin.type_id;
+                declared.schema_id = pin.schema_id;
+                declared.contract_version = pin.contract_version;
+                auto registered = edit_types.register_type(std::move(declared));
+                if (!registered.ok()) {
+                    const auto& diagnostic = registered.diagnostics.front();
+                    return app_status(ErrorCode::kSchemaViolation, diagnostic.message,
+                                      "graph.nodes." + node.id + ".pins." + pin.id,
+                                      diagnostic.suggestion);
+                }
+            }
+            return Status::Ok();
+        };
+        auto registered = register_boundary_types(node.inputs);
+        if (!registered.ok()) return registered;
+        registered = register_boundary_types(node.outputs);
+        if (!registered.ok()) return registered;
+    }
+    auto edit_options = catalog.value()->options;
+    const auto schema_known = [&](std::string_view schema_id) {
+        return std::any_of(edit_options.payload_schemas.begin(), edit_options.payload_schemas.end(),
+                           [&](const auto& schema) { return schema.schema_id == schema_id; });
+    };
+    for (const auto& node : graph.nodes) {
+        const auto has_unknown_schema = [&](const auto& pins) {
+            return std::any_of(pins.begin(), pins.end(), [&](const auto& pin) {
+                return pin.kind == blueprint::PinKind::kData && !schema_known(pin.schema_id);
+            });
+        };
+        if (has_unknown_schema(node.inputs) || has_unknown_schema(node.outputs)) {
+            edit_options.enforce_payload_contracts = false;
+            break;
+        }
+    }
+    compiler::GraphCompiler compiler(std::move(edit_types));
+    for (const auto& diagnostic : compiler.validate_edit(graph, edit_options)) {
         if (diagnostic.severity != diagnostics::Severity::kError &&
             diagnostic.severity != diagnostics::Severity::kFatal)
             continue;

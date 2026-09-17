@@ -477,7 +477,9 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
 
     auto normalized = decode_payload(input_payload);
     if (normalized.is_error()) {
-        result.status = normalized.status();
+        result.status = protocol_error(
+            ErrorCode::kJsonSyntax, "protocol worker input payload is not valid JSON", "payload",
+            "Send a bounded UTF-8 JSON value or an Artifact descriptor payload.");
         return result;
     }
 

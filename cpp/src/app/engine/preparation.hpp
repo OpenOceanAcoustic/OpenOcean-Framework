@@ -1,4 +1,5 @@
 #pragma once
+#include <deque>
 #include <shared_mutex>
 
 #include "catalog.hpp"
@@ -77,6 +78,11 @@ public:
     void invalidate_catalog();
 
 private:
+    struct CachedProgram {
+        std::string key;
+        std::shared_ptr<const compiler::ExecutionPlan> plan;
+        std::vector<diagnostics::Diagnostic> diagnostics;
+    };
     Result<std::vector<BlueprintNodeTemplate>> list_templates_locked() const;
     mutable std::mutex catalog_mutex;
     mutable nlohmann::json compile_identity;
@@ -84,6 +90,8 @@ private:
     mutable std::mutex derived_mutex;
     mutable std::shared_ptr<const plugin::PackageCatalogSnapshot> derived_source;
     mutable std::vector<BlueprintNodeTemplate> derived_templates;
+    mutable std::mutex program_cache_mutex;
+    mutable std::deque<CachedProgram> program_cache;
     std::shared_ptr<std::shared_mutex> store_gate;
     const EngineConfig& config;
     std::shared_ptr<process::ProcessWorkerBudget> worker_budget;

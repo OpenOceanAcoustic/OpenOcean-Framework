@@ -1045,6 +1045,49 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
         }
     }
 
+    // Local language references are derived authoring facts. Keep them in the same
+    // transaction as the graph edit so deletion checks and closure compilation never
+    // observe a call node without its project dependency.
+    for (const auto& asset_id : touched) {
+        auto state = candidate.find(asset_id);
+        if (state == candidate.end() || state->second.deleted ||
+            !state->second.asset.has_value())
+            continue;
+        auto& asset = *state->second.asset;
+        std::map<AssetId, std::string> local_references;
+        const auto add_reference = [&](const std::string& text) {
+            if (text.empty()) return;
+            auto parsed = AssetId::parse(text);
+            if (!parsed.ok()) return;
+            const auto target = candidate.find(parsed.value());
+            if (target == candidate.end() || target->second.deleted ||
+                !target->second.asset.has_value())
+                return;
+            local_references.emplace(parsed.value(), target->second.asset->asset_type);
+        };
+        for (const auto& node : asset.document.graph.nodes) {
+            add_reference(node.language.target_asset_id);
+            add_reference(node.language.interface_asset_id);
+        }
+        for (const auto& binding : asset.language.interface_bindings) {
+            add_reference(binding.interface_asset_id);
+            add_reference(binding.implementation_asset_id);
+        }
+        for (const auto& [target_id, target_type] : local_references) {
+            const auto found = std::find_if(asset.dependencies.begin(), asset.dependencies.end(),
+                                            [&](const auto& reference) {
+                                                return reference.asset_id == target_id;
+                                            });
+            if (found == asset.dependencies.end()) {
+                asset.dependencies.push_back(AssetReference{
+                    .asset_id = target_id,
+                    .expected_type = target_type,
+                    .pinned_digest = std::nullopt,
+                });
+            }
+        }
+    }
+
     std::set<std::string> paths;
     for (const auto& [unused, state] : candidate) {
         (void)unused;

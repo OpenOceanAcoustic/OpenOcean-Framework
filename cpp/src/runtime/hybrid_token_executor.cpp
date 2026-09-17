@@ -125,6 +125,8 @@ public:
         snapshot.attributes["control.successor_count"] =
             std::to_string(plan_.control_flow.successors.size());
         snapshot.attributes["control.loop_count"] = std::to_string(plan_.control_flow.loops.size());
+        snapshot.attributes["control.parallel_group_count"] =
+            std::to_string(plan_.control_flow.parallel_groups.size());
         snapshot.attributes["control.outcome_route_count"] =
             std::to_string(plan_.control_flow.outcome_routes.size());
         snapshot.attributes["control.policy.version"] =
@@ -311,6 +313,24 @@ const compiler::CompiledOutcomeRoute* outcome_route_for(const compiler::Executio
             return route.source_node_id == node_id && route.source_pin_id == source_pin;
         });
     return it == plan.control_flow.outcome_routes.end() ? nullptr : &*it;
+}
+
+const compiler::CompiledParallelGroup* parallel_group_for_fork(
+    const compiler::ExecutionPlan& plan, std::string_view node_id) noexcept {
+    const auto it = std::find_if(plan.control_flow.parallel_groups.begin(),
+                                 plan.control_flow.parallel_groups.end(), [&](const auto& group) {
+        return group.fork_node_id == node_id;
+    });
+    return it == plan.control_flow.parallel_groups.end() ? nullptr : &*it;
+}
+
+const compiler::CompiledParallelGroup* parallel_group_for_join(
+    const compiler::ExecutionPlan& plan, std::string_view node_id) noexcept {
+    const auto it = std::find_if(plan.control_flow.parallel_groups.begin(),
+                                 plan.control_flow.parallel_groups.end(), [&](const auto& group) {
+        return group.join_node_id == node_id;
+    });
+    return it == plan.control_flow.parallel_groups.end() ? nullptr : &*it;
 }
 
 Status runtime_error(const compiler::PlanNode* node, std::string message) noexcept {
@@ -553,10 +573,11 @@ public:
             activate(token);
         }
         if (call_request_) return result_;
-        if (!fatal_error_ && !cancelled_run_ && !paused_run_ && !loop_states_.empty()) {
+        if (!fatal_error_ && !cancelled_run_ && !paused_run_ &&
+            (!loop_states_.empty() || !parallel_join_states_.empty())) {
             fail(nullptr, runtime_error(nullptr,
-                                        "Hybrid execution ended while a loop was waiting for "
-                                        "Continue, Break, or Return"));
+                                        "Hybrid execution ended while structured control was "
+                                        "waiting for a loop transfer or parallel branch"));
         }
         finalize_node_states();
         if (paused_run_) {
@@ -640,6 +661,12 @@ private:
                 mark_succeeded(*node);
                 return;
             }
+            case blueprint::ControlNodeKind::kParallelFork:
+                activate_parallel_fork(*node, token);
+                return;
+            case blueprint::ControlNodeKind::kParallelJoin:
+                activate_parallel_join(*node, token);
+                return;
             case blueprint::ControlNodeKind::kForEach:
             case blueprint::ControlNodeKind::kWhile:
                 activate_loop(*node, token);
@@ -755,6 +782,67 @@ private:
         if (node->activation_mode == blueprint::NodeActivationMode::kExecAction)
             enqueue_successors(*node, token.context, "failed");
         mark_succeeded(*node);
+    }
+
+    void activate_parallel_fork(const compiler::PlanNode& node, const ExecutionToken& token) {
+        const auto* group = parallel_group_for_fork(plan_, node.node_id);
+        if (group == nullptr || group->branch_ids.size() < 2U) {
+            fail(&node, runtime_error(&node, "Flow.ParallelFork has no compiled parallel group"));
+            return;
+        }
+        for (const auto& branch_id : group->branch_ids) {
+            const auto successors = successors_for(plan_, node.node_id, branch_id);
+            if (successors.size() != 1U) {
+                fail(&node, runtime_error(&node,
+                                          "Flow.ParallelFork branch has no unique successor"));
+                return;
+            }
+            const auto branch_context = token.context.child(
+                ContextSegmentKind::kBranch,
+                context_component_identity("parallel_branch", {runtime_node_id(node.node_id),
+                                                                branch_id}));
+            if (!branch_context.ok()) {
+                fail(&node, branch_context.status());
+                return;
+            }
+            ExecutionToken branch;
+            branch.activation_id = context_component_identity(
+                "activation", {context_.run_id(), std::to_string(next_activation_sequence_++),
+                               runtime_node_id(successors.front()->target_node_id)});
+            branch.context = branch_context.value();
+            branch.source_node_id = runtime_node_id(node.node_id);
+            branch.source_exec_pin = branch_id;
+            branch.target_node_id = runtime_node_id(successors.front()->target_node_id);
+            branch.target_exec_pin = successors.front()->target_pin_id;
+            branch.parallel_group_id = group->group_id;
+            branch.parallel_branch_id = branch_id;
+            branch.sequence = next_sequence_++;
+            queue_.push(std::move(branch));
+        }
+        mark_succeeded(node);
+    }
+
+    void activate_parallel_join(const compiler::PlanNode& node, const ExecutionToken& token) {
+        const auto* group = parallel_group_for_join(plan_, node.node_id);
+        const auto parent = token.context.parent();
+        if (group == nullptr || !parent.has_value() ||
+            token.parallel_group_id != group->group_id || token.parallel_branch_id.empty() ||
+            token.target_exec_pin != token.parallel_branch_id ||
+            std::find(group->branch_ids.begin(), group->branch_ids.end(),
+                      token.parallel_branch_id) == group->branch_ids.end()) {
+            fail(&node, runtime_error(&node, "Flow.ParallelJoin received an invalid branch token"));
+            return;
+        }
+        const ParallelJoinAddress key{group->group_id, *parent};
+        auto& state = parallel_join_states_[key];
+        if (!state.insert(token.parallel_branch_id).second) {
+            fail(&node, runtime_error(&node, "Flow.ParallelJoin received a duplicate branch token"));
+            return;
+        }
+        if (state.size() != group->branch_ids.size()) return;
+        parallel_join_states_.erase(key);
+        enqueue_successors(node, *parent);
+        mark_succeeded(node);
     }
 
     void activate_branch(const compiler::PlanNode& node, const ContextAddress& context,
@@ -1054,6 +1142,17 @@ private:
                 return runtime_error(nullptr, "Hybrid checkpoint contains duplicate loop state");
             }
         }
+        for (auto& join : checkpoint.parallel_joins) {
+            if (!parallel_join_states_
+                     .emplace(ParallelJoinAddress{std::move(join.group_id),
+                                                  std::move(join.parent)},
+                              std::set<std::string>(join.arrived_branch_ids.begin(),
+                                                    join.arrived_branch_ids.end()))
+                     .second) {
+                return runtime_error(nullptr,
+                                     "Hybrid checkpoint contains duplicate parallel join state");
+            }
+        }
         for (const auto& node_id : checkpoint.succeeded_nodes) {
             const auto* node = find_runtime_node(node_id);
             if (node == nullptr) {
@@ -1130,6 +1229,11 @@ private:
             checkpoint.loops.push_back(
                 {node_id, state.parent, state.items, state.index,
                  static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsed.count()))});
+        }
+        for (const auto& [key, branches] : parallel_join_states_) {
+            checkpoint.parallel_joins.push_back(
+                {key.first, key.second,
+                 std::vector<std::string>(branches.begin(), branches.end())});
         }
         checkpoint.pending_call = pending_call_;
         checkpoint.language_checkpoint_json = restored_language_checkpoint_;
@@ -1387,6 +1491,12 @@ private:
             token.source_exec_pin = successor->source_pin_id;
             token.target_node_id = runtime_node_id(successor->target_node_id);
             token.target_exec_pin = successor->target_pin_id;
+            if (current_token_.has_value() &&
+                node.control.kind != blueprint::ControlNodeKind::kParallelFork &&
+                node.control.kind != blueprint::ControlNodeKind::kParallelJoin) {
+                token.parallel_group_id = current_token_->parallel_group_id;
+                token.parallel_branch_id = current_token_->parallel_branch_id;
+            }
             token.sequence = next_sequence_++;
             queue_.push(std::move(token));
         }
@@ -1573,6 +1683,8 @@ private:
     std::priority_queue<ExecutionToken, std::vector<ExecutionToken>, TokenLater> queue_;
     std::map<LoopAddress, LoopState> loop_states_;
     std::map<LoopAddress, LoopState> activation_loop_snapshot_;
+    using ParallelJoinAddress = std::pair<std::string, ContextAddress>;
+    std::map<ParallelJoinAddress, std::set<std::string>> parallel_join_states_;
     ExecutionResult result_;
     std::uint64_t next_sequence_ = 0;
     std::uint64_t next_activation_sequence_ = 0;

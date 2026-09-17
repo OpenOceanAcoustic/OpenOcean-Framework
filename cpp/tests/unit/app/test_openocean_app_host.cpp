@@ -941,9 +941,21 @@ TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
     REQUIRE(result.at("commands").size() == 8);
     const auto templates = result.at("commands").at(3);
     REQUIRE(templates.at("template_count").get<std::size_t>() >= 10U);
-    const auto template_text = templates.at("templates").dump();
-    REQUIRE(template_text.find("input::lhs") != std::string::npos);
-    REQUIRE(template_text.find("output::result") != std::string::npos);
+    const auto& template_items = templates.at("templates");
+    const auto plugin_template = std::find_if(
+        template_items.begin(), template_items.end(), [](const auto& item) {
+            return item.value("plugin_id", "") == "openocean.example.core_chain";
+        });
+    REQUIRE(plugin_template != template_items.end());
+    const auto& sockets = plugin_template->at("sockets");
+    REQUIRE(std::any_of(sockets.begin(), sockets.end(), [](const auto& socket) {
+        return socket.value("pin_id", "") == "input" &&
+               socket.value("field_path", "") == "lhs";
+    }));
+    REQUIRE(std::any_of(sockets.begin(), sockets.end(), [](const auto& socket) {
+        return socket.value("pin_id", "") == "output" &&
+               socket.value("field_path", "") == "result";
+    }));
 
     const auto control = result.at("commands").at(4).at("mutation");
     REQUIRE_FALSE(control.at("created_node_id").get<std::string>().empty());

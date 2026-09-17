@@ -96,6 +96,16 @@ Result<std::vector<BlueprintNodeTemplate>> GraphEditor::list_blueprint_node_temp
             node.abi_version = "pbe05";
             node.language_node_kind = "call";
             node.target_asset_id = summary.asset_id.value();
+            const bool pure = asset.value().language.callable.kind ==
+                              blueprint::CallableKind::kPureFunction;
+            node.activation_mode = pure ? "pure_data" : "exec_action";
+            if (!pure) {
+                add_exec_socket(node, "in", SocketDirection::kInput, "In");
+                add_exec_socket(node, "completed", SocketDirection::kOutput, "Completed",
+                                blueprint::ExecOutcomeClass::kSuccess, true);
+                add_exec_socket(node, "failed", SocketDirection::kOutput, "Failed",
+                                blueprint::ExecOutcomeClass::kFailure, false);
+            }
             for (const auto& parameter : asset.value().language.callable.parameters) {
                 BlueprintSocketDescriptor socket;
                 socket.node_template_id = node.node_template_id;

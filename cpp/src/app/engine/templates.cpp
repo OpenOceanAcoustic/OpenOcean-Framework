@@ -270,6 +270,18 @@ void add_exec_socket(BlueprintNodeTemplate& node, std::string pin_id, SocketDire
     auto& flow_return = add_flow("Flow.Return", "Return", blueprint::ControlNodeKind::kReturn);
     add_exec_socket(flow_return, "in", SocketDirection::kInput, "In");
 
+    auto& parallel_fork =
+        add_flow("Flow.ParallelFork", "Parallel Fork", blueprint::ControlNodeKind::kParallelFork);
+    add_exec_socket(parallel_fork, "in", SocketDirection::kInput, "In");
+    add_exec_socket(parallel_fork, "branch_a", SocketDirection::kOutput, "Branch A");
+    add_exec_socket(parallel_fork, "branch_b", SocketDirection::kOutput, "Branch B");
+
+    auto& parallel_join =
+        add_flow("Flow.ParallelJoin", "Parallel Join", blueprint::ControlNodeKind::kParallelJoin);
+    add_exec_socket(parallel_join, "branch_a", SocketDirection::kInput, "Branch A");
+    add_exec_socket(parallel_join, "branch_b", SocketDirection::kInput, "Branch B");
+    add_exec_socket(parallel_join, "completed", SocketDirection::kOutput, "Completed");
+
     const auto add_language = [&](std::string manifest_node_id, std::string display_name,
                                   std::string language_kind) {
         BlueprintNodeTemplate node;

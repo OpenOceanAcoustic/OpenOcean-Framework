@@ -104,6 +104,20 @@ using Json = nlohmann::ordered_json;
     return writer.write_json(snapshot.value(), snapshot_path);
 }
 
+[[nodiscard]] Status append_stage_timing_facts(
+    const fs::path& snapshot_path,
+    const std::map<std::string, std::uint64_t>& stage_timings_us,
+    bool compile_cache_hit) {
+    if (snapshot_path.empty()) return Status::Ok();
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    if (!snapshot.ok()) return snapshot.status();
+    for (const auto& [stage, duration] : stage_timings_us)
+        snapshot.value().attributes["timing." + stage + ".us"] = std::to_string(duration);
+    snapshot.value().attributes["compile.cache_hit"] = compile_cache_hit ? "true" : "false";
+    return writer.write_json(snapshot.value(), snapshot_path);
+}
+
 [[nodiscard]] Status append_debug_facts(const fs::path& snapshot_path,
                                         const debug::DebugController& controller) {
     if (snapshot_path.empty()) return Status::Ok();

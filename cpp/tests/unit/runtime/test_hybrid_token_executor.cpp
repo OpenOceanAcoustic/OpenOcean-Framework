@@ -155,6 +155,79 @@ CompiledCallable identity_callable(std::string asset_id) {
 
 }  // namespace
 
+TEST_CASE("HybridTokenExecutor deterministically joins structured parallel branch contexts",
+          "[runtime][hybrid][parallel]") {
+    auto plan = hybrid_plan();
+    plan.version = 6;
+    auto entry = flow_node("entry", ControlNodeKind::kEntry);
+    entry.outputs.push_back(exec_pin("out"));
+    auto fork = flow_node("fork", ControlNodeKind::kParallelFork);
+    fork.inputs.push_back(exec_pin("in"));
+    fork.outputs = {exec_pin("branch_a"), exec_pin("branch_b")};
+    auto branch_a = flow_node("a", ControlNodeKind::kSequence);
+    branch_a.inputs.push_back(exec_pin("in"));
+    branch_a.outputs.push_back(exec_pin("out"));
+    auto branch_b = flow_node("b", ControlNodeKind::kSequence);
+    branch_b.inputs.push_back(exec_pin("in"));
+    branch_b.outputs.push_back(exec_pin("out"));
+    auto join = flow_node("join", ControlNodeKind::kParallelJoin);
+    join.inputs = {exec_pin("branch_a"), exec_pin("branch_b")};
+    join.outputs.push_back(exec_pin("completed"));
+    auto done = flow_node("return", ControlNodeKind::kReturn);
+    done.inputs.push_back(exec_pin("in"));
+    plan.nodes = {entry, fork, branch_a, branch_b, join, done};
+    plan.topological_order = {"entry", "fork", "a", "b", "join", "return"};
+    plan.control_flow.entry_node_id = "entry";
+    plan.control_flow.successors = {
+        successor("entry-fork", "entry", "out", "fork"),
+        successor("fork-a", "fork", "branch_a", "a"),
+        successor("fork-b", "fork", "branch_b", "b"),
+        successor("a-join", "a", "out", "join", "branch_a"),
+        successor("b-join", "b", "out", "join", "branch_b"),
+        successor("join-return", "join", "completed", "return"),
+    };
+    plan.control_flow.parallel_groups.push_back({
+        .group_id = "parallel:fork:join", .fork_node_id = "fork", .join_node_id = "join",
+        .branch_ids = {"branch_a", "branch_b"},
+    });
+
+    std::vector<std::pair<ExecutionEvent::Type, std::string>> baseline;
+    for (std::size_t replay = 0; replay < 100U; ++replay) {
+        std::vector<std::pair<ExecutionEvent::Type, std::string>> events;
+        RunContext context("hybrid-parallel", "workflow");
+        context.set_event_sink([&](const ExecutionEvent& event) {
+            events.emplace_back(event.type, event.node_id);
+        });
+        HybridTokenExecutor executor(nullptr, nullptr);
+        const auto result = executor.execute(plan, context);
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.failed == 0U);
+        REQUIRE(result.skipped_by_control == 0U);
+        if (replay == 0U)
+            baseline = events;
+        else
+            REQUIRE(events == baseline);
+    }
+
+    plan.nodes[2] = action_node("a", "Test.ParallelFailure");
+    plan.nodes[3] = action_node("b", "Test.MustBeCancelled");
+    std::size_t cancelled_branch_calls = 0;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor(
+        "Test.ParallelFailure",
+        [](const PlanNode&, RunContext&) { throw std::runtime_error("parallel failure"); }));
+    REQUIRE(registry.register_executor("Test.MustBeCancelled",
+                                       [&](const PlanNode&, RunContext&) {
+                                           ++cancelled_branch_calls;
+                                       }));
+    RunContext failed_context("hybrid-parallel-failed", "workflow");
+    HybridTokenExecutor failed_executor(&registry, nullptr);
+    const auto failed = failed_executor.execute(plan, failed_context);
+    REQUIRE_FALSE(failed.all_succeeded);
+    CHECK(failed.failed == 1U);
+    CHECK(cancelled_branch_calls == 0U);
+}
+
 TEST_CASE("HybridTokenExecutor lazily evaluates branch data and runs only selected path",
           "[runtime][hybrid][branch]") {
     auto plan = hybrid_plan();
@@ -510,6 +583,12 @@ TEST_CASE("Hybrid checkpoint preserves handled failures across resume",
     checkpoint.next_sequence = 3;
     checkpoint.next_activation_sequence = 4;
     checkpoint.handled_failure_nodes = {"writer", "compute", "writer"};
+    checkpoint.parallel_joins = {
+        {.group_id = "parallel:z", .parent = ContextAddress::root(),
+         .arrived_branch_ids = {"branch_b", "branch_a"}},
+        {.group_id = "parallel:a", .parent = ContextAddress::root(),
+         .arrived_branch_ids = {"branch_c"}},
+    };
 
     const auto encoded = serialize_hybrid_checkpoint(checkpoint);
     REQUIRE(encoded.ok());
@@ -517,6 +596,10 @@ TEST_CASE("Hybrid checkpoint preserves handled failures across resume",
     REQUIRE(decoded.ok());
     CHECK(decoded.value().version == kHybridCheckpointVersion);
     CHECK(decoded.value().handled_failure_nodes == std::vector<std::string>{"compute", "writer"});
+    REQUIRE(decoded.value().parallel_joins.size() == 2U);
+    CHECK(decoded.value().parallel_joins.front().group_id == "parallel:a");
+    CHECK(decoded.value().parallel_joins.back().arrived_branch_ids ==
+          std::vector<std::string>{"branch_a", "branch_b"});
 }
 
 TEST_CASE("Runner executes a typed Blueprint callable from a hybrid action",

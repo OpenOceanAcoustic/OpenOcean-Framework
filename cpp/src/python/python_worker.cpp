@@ -361,6 +361,24 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             throw std::runtime_error(status.message());
         }
 
+        const auto data_output_count = static_cast<std::size_t>(std::count_if(
+            node.outputs.begin(), node.outputs.end(), [](const auto& pin) {
+                return pin.kind == blueprint::PinKind::kData;
+            }));
+        const auto declared_output = std::find_if(
+            node.outputs.begin(), node.outputs.end(), [&](const auto& pin) {
+                return pin.kind == blueprint::PinKind::kData && pin.pin_id == spec->output_pin_id;
+            });
+        if (data_output_count == 1U && declared_output == node.outputs.end()) {
+            auto status = python_error(
+                ErrorCode::kInvalidArgument,
+                "Python worker output_pin_id is absent from the compiled plan node",
+                "output_pin_id",
+                "Regenerate the plan with the output pin declared by PythonWorkerSpec.");
+            emit_python_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+
         PythonWorkerRequest request;
         request.cancellation = context.cancellation_token();
         request.worker_budget = executor_options->worker_budget;

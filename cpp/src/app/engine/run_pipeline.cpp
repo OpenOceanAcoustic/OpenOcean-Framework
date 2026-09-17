@@ -1,5 +1,6 @@
 #include "run_pipeline.hpp"
 
+#include <chrono>
 #include <utility>
 
 #include "prepare_run.hpp"
@@ -20,9 +21,18 @@ api::RunnerResult execute_prepared_document(const EngineConfig& config,
     input.control = run->control;
     input.simulation_control = run->simulation_control;
     input.debug_controller = run->debug_controller;
+    const auto prepare_started = std::chrono::steady_clock::now();
     auto prepared =
         PreparedRunFactory::prepare(config, preparation, std::move(input), options, sinks);
-    if (auto* failure = std::get_if<api::RunnerResult>(&prepared)) return std::move(*failure);
-    return std::get<std::unique_ptr<PreparedRun>>(prepared)->execute();
+    const auto preparation_us = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - prepare_started).count());
+    if (auto* failure = std::get_if<api::RunnerResult>(&prepared)) {
+        failure->stage_timings_us["framework_preparation_total"] = preparation_us;
+        return std::move(*failure);
+    }
+    auto result = std::get<std::unique_ptr<PreparedRun>>(prepared)->execute();
+    result.stage_timings_us["framework_preparation_total"] = preparation_us;
+    return result;
 }
 }  // namespace openocean::app::engine

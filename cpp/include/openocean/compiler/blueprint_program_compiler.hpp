@@ -16,6 +16,7 @@ using ProjectAssetResolver =
 struct ProgramCompileResult {
     std::optional<ExecutionPlan> plan;
     std::vector<diagnostics::Diagnostic> diagnostics;
+    bool cache_hit = false;
     [[nodiscard]] bool ok() const noexcept;
 };
 

@@ -323,10 +323,25 @@ void from_json(const nlohmann::json& j, CompiledLoop& value) {
     value.completed_pin_id = j.value("completed_pin_id", "completed");
 }
 
+void to_json(nlohmann::json& j, const CompiledParallelGroup& value) {
+    j = {{"group_id", value.group_id},
+         {"fork_node_id", value.fork_node_id},
+         {"join_node_id", value.join_node_id},
+         {"branch_ids", value.branch_ids}};
+}
+
+void from_json(const nlohmann::json& j, CompiledParallelGroup& value) {
+    value.group_id = j.value("group_id", "");
+    value.fork_node_id = j.value("fork_node_id", "");
+    value.join_node_id = j.value("join_node_id", "");
+    value.branch_ids = j.value("branch_ids", std::vector<std::string>{});
+}
+
 void to_json(nlohmann::json& j, const CompiledControlFlow& value) {
     j = {{"entry_node_id", value.entry_node_id},
          {"successors", value.successors},
          {"loops", value.loops},
+         {"parallel_groups", value.parallel_groups},
          {"outcome_routes", value.outcome_routes}};
 }
 
@@ -334,6 +349,7 @@ void from_json(const nlohmann::json& j, CompiledControlFlow& value) {
     value.entry_node_id = j.value("entry_node_id", "");
     value.successors = j.value("successors", std::vector<CompiledControlSuccessor>{});
     value.loops = j.value("loops", std::vector<CompiledLoop>{});
+    value.parallel_groups = j.value("parallel_groups", std::vector<CompiledParallelGroup>{});
     value.outcome_routes = j.value("outcome_routes", std::vector<CompiledOutcomeRoute>{});
 }
 

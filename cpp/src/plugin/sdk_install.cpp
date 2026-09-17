@@ -378,7 +378,10 @@ struct CompositeInstallCandidate {
     auto text = read_text_file(registry_path, "registry.json");
     if (text.is_error()) return Result<OrderedJson>::Error(text.status());
     auto parsed_registry = io::parse_json(text.value());
-    if (!parsed_registry.ok()) return Result<OrderedJson>::Error(parsed_registry.status());
+    if (!parsed_registry.ok())
+        return Result<OrderedJson>::Error(
+            sdk_status(ErrorCode::kCacheCorrupt, "plugin store registry is malformed",
+                       "registry.json", "Repair the registry before installing packages."));
     OrderedJson registry = std::move(parsed_registry).value();
     if (!registry.is_object() || registry.value("format", "") != "openocean.plugin_store.v1" ||
         !registry.contains("packages") || !registry["packages"].is_array()) {

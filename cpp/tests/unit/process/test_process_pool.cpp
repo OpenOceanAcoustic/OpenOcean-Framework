@@ -1028,7 +1028,7 @@ TEST_CASE("Pool key ordering compares identity fields without delimiter collisio
     left.plugin_version = "1";
     right.plugin_id = "model";
     right.plugin_version = "provider|1";
-    REQUIRE(left.to_string() == right.to_string());
+    REQUIRE(left.to_string() != right.to_string());
     CHECK_FALSE(left == right);
     CHECK((left < right || right < left));
     std::map<ProcessPoolKey, int> identities;

@@ -27,6 +27,12 @@ struct HybridLoopCheckpoint {
     std::uint64_t elapsed_ms = 0;
 };
 
+struct HybridParallelJoinCheckpoint {
+    std::string group_id;
+    ContextAddress parent = ContextAddress::root();
+    std::vector<std::string> arrived_branch_ids;
+};
+
 struct HybridExecutionCheckpoint {
     std::string format = std::string(kHybridCheckpointFormat);
     std::uint32_t version = kHybridCheckpointVersion;
@@ -43,6 +49,7 @@ struct HybridExecutionCheckpoint {
     std::optional<ExecutionToken> pending_call;
     std::string language_checkpoint_json;
     std::vector<HybridLoopCheckpoint> loops;
+    std::vector<HybridParallelJoinCheckpoint> parallel_joins;
     std::map<DataAddress, std::vector<std::uint8_t>> scoped_data;
     std::vector<std::string> succeeded_nodes;
     std::vector<std::string> handled_failure_nodes;

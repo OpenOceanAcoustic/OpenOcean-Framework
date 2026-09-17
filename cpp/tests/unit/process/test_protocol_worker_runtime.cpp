@@ -122,6 +122,10 @@ ProtocolWorkerPayload payload(nlohmann::json json) {
     return ProtocolWorkerPayload(text.begin(), text.end());
 }
 
+nlohmann::json payload_json(const ProtocolWorkerPayload& value) {
+    return nlohmann::json::parse(value.begin(), value.end());
+}
+
 ProcessPoolPolicy test_policy() {
     ProcessPoolPolicy policy;
     policy.max_workers = 1;
@@ -263,7 +267,8 @@ TEST_CASE("v4 process worker installs as a StatefulExecutor factory",
     simulation::StatefulExecutorFactoryRegistry registry;
     const auto spec = make_v4_runtime_spec(temp.path);
     REQUIRE(install_protocol_worker_stateful_executor(registry, spec, pool, "stateful-run").ok());
-    auto executor = registry.create(spec.pool_key.manifest_node_id);
+    auto executor = registry.create(runtime::ExecutorKey::qualified(
+        spec.pool_key.plugin_id, spec.pool_key.plugin_version, spec.pool_key.manifest_node_id));
     REQUIRE(executor.ok());
     simulation::SimulationEvent event;
     event.event_id = "activate";
@@ -363,13 +368,13 @@ TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
     auto first =
         runtime.run(spec, payload({{"lhs", 1}, {"rhs", 1}}), "r1", "run-pooled", "worker", &pool);
     REQUIRE(first.ok());
-    REQUIRE(nlohmann::json::parse(first.process.payload_json).at("result") == 2);
+    REQUIRE(payload_json(first.output_payload).at("result") == 2);
     REQUIRE_FALSE(first.process.reused_worker);
 
     auto second =
         runtime.run(spec, payload({{"lhs", 2}, {"rhs", 3}}), "r2", "run-pooled", "worker", &pool);
     REQUIRE(second.ok());
-    REQUIRE(nlohmann::json::parse(second.process.payload_json).at("result") == 5);
+    REQUIRE(payload_json(second.output_payload).at("result") == 5);
     REQUIRE(second.process.reused_worker);
 
     auto attrs = protocol_worker_snapshot_attributes(spec, second.process, second.pooled);
@@ -383,7 +388,7 @@ TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
     auto one_shot = runtime.run(one_shot_spec, payload({{"lhs", 4}, {"rhs", 6}}), "one-shot",
                                 "run-one-shot", "worker", nullptr);
     REQUIRE(one_shot.ok());
-    REQUIRE(nlohmann::json::parse(one_shot.process.payload_json).at("result") == 10);
+    REQUIRE(payload_json(one_shot.output_payload).at("result") == 10);
     auto one_shot_attrs =
         protocol_worker_snapshot_attributes(one_shot_spec, one_shot.process, one_shot.pooled);
     REQUIRE(one_shot_attrs.at("process.pool.enabled") == "false");
@@ -824,7 +829,8 @@ TEST_CASE("Stateful factory propagates RunContext cancellation",
     spec.worker.run_timeout = 10s;
     simulation::StatefulExecutorFactoryRegistry registry;
     REQUIRE(install_protocol_worker_stateful_executor(registry, spec, pool, "run").ok());
-    auto executor = registry.create(spec.pool_key.manifest_node_id);
+    auto executor = registry.create(runtime::ExecutorKey::qualified(
+        spec.pool_key.plugin_id, spec.pool_key.plugin_version, spec.pool_key.manifest_node_id));
     REQUIRE(executor.ok());
     runtime::RunContext context("run", "simulation");
     simulation::SimulationEvent event;

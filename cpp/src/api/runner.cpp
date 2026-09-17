@@ -1,6 +1,7 @@
 #include "openocean/api/runner.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -26,6 +27,12 @@ namespace openocean {
 namespace api {
 
 namespace {
+
+[[nodiscard]] std::uint64_t elapsed_us(std::chrono::steady_clock::time_point started) {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                         std::chrono::steady_clock::now() - started)
+                                         .count());
+}
 
 [[nodiscard]] compiler::CompileResult compile_request(const compiler::GraphCompiler& compiler,
                                                       const RunnerRequest& request) {
@@ -474,6 +481,7 @@ void Runner::set_type_registry(types::TypeRegistry registry) {
 }
 
 RunnerResult Runner::compile(const RunnerRequest& request) const {
+    const auto started = std::chrono::steady_clock::now();
     RunnerResult result;
     result.stage = RunnerStage::kCompile;
     result.snapshot_path = request.snapshot_path;
@@ -493,22 +501,27 @@ RunnerResult Runner::compile(const RunnerRequest& request) const {
                         ? RunnerStatus::kSucceeded
                         : RunnerStatus::kCompileFailed;
     if (result.ok()) result.stage = RunnerStage::kComplete;
+    result.stage_timings_us["compile"] = elapsed_us(started);
     return result;
 }
 
 RunnerResult Runner::run(const RunnerRequest& request) const {
+    const auto validation_started = std::chrono::steady_clock::now();
     RunnerResult result;
     result.stage = RunnerStage::kRequestValidation;
     result.snapshot_path = request.snapshot_path;
 
     auto request_diagnostics = detail::validate_run_request(request);
+    const auto validation_elapsed = elapsed_us(validation_started);
     if (!request_diagnostics.empty()) {
         result.status = RunnerStatus::kInvalidRequest;
         result.diagnostics = std::move(request_diagnostics);
+        result.stage_timings_us["request_admission"] = validation_elapsed;
         return result;
     }
 
     result = compile(request);
+    result.stage_timings_us["request_admission"] = validation_elapsed;
     if (!result.ok()) return result;
     if (!result.plan.has_value()) {
         result.stage = RunnerStage::kCompile;
@@ -522,6 +535,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
 
     result.stage = RunnerStage::kRuntime;
     result.status = RunnerStatus::kRuntimeFailed;
+    const auto runtime_started = std::chrono::steady_clock::now();
 
     runtime::ResumeCheckpoint resume_checkpoint;
     auto resume_diagnostics = build_resume_checkpoint(request, plan, resume_checkpoint);
@@ -613,10 +627,13 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     } else {
         result.execution = executor.execute(plan, context);
     }
+    result.stage_timings_us["plugin_and_framework_execution"] = elapsed_us(runtime_started);
     append_diagnostics(result.diagnostics, context.diagnostic_sink().collect_all());
     result.snapshot_status = context.last_run_snapshot_status();
+    const auto trace_started = std::chrono::steady_clock::now();
     result.trace_status = context.finalize_trace();
     result.trace_summary = context.trace_summary();
+    result.stage_timings_us["trace_finalize"] = elapsed_us(trace_started);
 
     if (!result.execution.all_succeeded && !result.execution.completed_with_recovery) {
         result.stage = RunnerStage::kRuntime;
@@ -636,7 +653,9 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
             "Fix the trace path or capacity; audit-critical trace loss is not accepted."));
         return result;
     }
+    const auto snapshot_started = std::chrono::steady_clock::now();
     auto snapshot_diagnostics = validate_snapshot_consistency(request, plan, result.execution);
+    result.stage_timings_us["snapshot_validate"] = elapsed_us(snapshot_started);
     if (!snapshot_diagnostics.empty()) {
         result.stage = RunnerStage::kSnapshot;
         result.status = RunnerStatus::kSnapshotFailed;

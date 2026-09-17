@@ -559,6 +559,119 @@ CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& resu
         return false;
     };
 
+    std::set<std::string> paired_joins;
+    for (const auto& fork : graph.nodes) {
+        if (fork.control.kind != ControlNodeKind::kParallelFork) continue;
+        std::vector<std::pair<std::string, std::string>> branch_starts;
+        for (const auto& edge : graph.edges) {
+            if (edge.kind == EdgeKind::kExec && edge.from_node_id == fork.id) {
+                branch_starts.emplace_back(edge.from_pin_id, edge.to_node_id);
+            }
+        }
+        std::sort(branch_starts.begin(), branch_starts.end());
+        const bool stable_branches = branch_starts.size() >= 2U &&
+            std::adjacent_find(branch_starts.begin(), branch_starts.end(), [](const auto& lhs,
+                                                                             const auto& rhs) {
+                return lhs.first.empty() || lhs.first == rhs.first;
+            }) == branch_starts.end();
+        if (!stable_branches) {
+            result.add_error("OO-COMPILER-PARALLEL-001",
+                             "ParallelFork requires at least two unique connected branch outputs",
+                             fork.id, {}, "nodes." + fork.id + ".outputs",
+                             "Connect each stable branch id exactly once.");
+            continue;
+        }
+        std::vector<std::string> branch_ids;
+        for (const auto& [branch_id, unused] : branch_starts) {
+            (void)unused;
+            branch_ids.push_back(branch_id);
+        }
+        std::vector<const blueprint::Node*> joins;
+        for (const auto& candidate : graph.nodes) {
+            if (candidate.control.kind != ControlNodeKind::kParallelJoin) continue;
+            std::vector<std::string> join_branches;
+            for (const auto& edge : graph.edges) {
+                if (edge.kind == EdgeKind::kExec && edge.to_node_id == candidate.id)
+                    join_branches.push_back(edge.to_pin_id);
+            }
+            std::sort(join_branches.begin(), join_branches.end());
+            if (join_branches != branch_ids) continue;
+            const bool reachable = std::all_of(
+                branch_starts.begin(), branch_starts.end(), [&](const auto& branch) {
+                    return reachable_from(branch.second, candidate.id);
+                });
+            if (reachable) joins.push_back(&candidate);
+        }
+        if (joins.size() != 1U || paired_joins.contains(joins.front()->id)) {
+            result.add_error("OO-COMPILER-PARALLEL-002",
+                             "ParallelFork must have one reachable, unshared ParallelJoin with the same branch ids",
+                             fork.id, {}, "nodes." + fork.id + ".control",
+                             "Match fork outputs and join inputs by stable branch id.");
+            continue;
+        }
+        std::map<std::string, std::string> state_writer_branches;
+        bool branch_paths_valid = true;
+        for (const auto& [branch_id, branch_start] : branch_starts) {
+            std::deque<std::string> pending{branch_start};
+            std::unordered_set<std::string> visited;
+            bool reached_join = false;
+            while (!pending.empty()) {
+                auto current = std::move(pending.front());
+                pending.pop_front();
+                if (!visited.insert(current).second) continue;
+                if (current == joins.front()->id) {
+                    reached_join = true;
+                    continue;
+                }
+                const auto* branch_node = graph.find_node(current);
+                if (branch_node == nullptr) continue;
+                if (branch_node->language.kind == blueprint::LanguageNodeKind::kStateWrite &&
+                    !branch_node->language.state_id.empty()) {
+                    const auto [owner, inserted] = state_writer_branches.emplace(
+                        branch_node->language.state_id, branch_id);
+                    if (!inserted && owner->second != branch_id) {
+                        result.add_error(
+                            "OO-COMPILER-PARALLEL-005",
+                            "parallel branches cannot write the same StateCell before Join",
+                            branch_node->id, {}, "nodes." + branch_node->id + ".language.state_id",
+                            "Write branch-local values and merge explicitly after ParallelJoin.");
+                        branch_paths_valid = false;
+                    }
+                }
+                const auto successors = outgoing.find(current);
+                if (successors == outgoing.end() || successors->second.empty() ||
+                    branch_node->control.kind == ControlNodeKind::kReturn) {
+                    result.add_error(
+                        "OO-COMPILER-PARALLEL-004",
+                        "parallel branch has an unpaired exit before its ParallelJoin",
+                        branch_node->id, {}, "nodes." + branch_node->id + ".control",
+                        "Route every successful branch path to the paired ParallelJoin.");
+                    branch_paths_valid = false;
+                    continue;
+                }
+                for (const auto& successor : successors->second) pending.push_back(successor);
+            }
+            if (!reached_join) branch_paths_valid = false;
+        }
+        if (!branch_paths_valid) continue;
+        paired_joins.insert(joins.front()->id);
+        control_flow.parallel_groups.push_back(CompiledParallelGroup{
+            .group_id = "parallel:" + fork.id + ":" + joins.front()->id,
+            .fork_node_id = fork.id,
+            .join_node_id = joins.front()->id,
+            .branch_ids = std::move(branch_ids),
+        });
+    }
+    for (const auto& node : graph.nodes) {
+        if (node.control.kind == ControlNodeKind::kParallelJoin &&
+            !paired_joins.contains(node.id)) {
+            result.add_error("OO-COMPILER-PARALLEL-003",
+                             "ParallelJoin is not paired with a reachable ParallelFork", node.id,
+                             {}, "nodes." + node.id + ".control",
+                             "Use matching stable branch ids on one fork/join pair.");
+        }
+    }
+
     for (const auto& node : graph.nodes) {
         if (node.control.kind != ControlNodeKind::kContinue &&
             node.control.kind != ControlNodeKind::kBreak) {
@@ -833,6 +946,22 @@ void validate_streaming_edges(const Graph& graph, CompileResult& result) {
 
 void validate_type_edges(const Graph& graph, const types::TypeRegistry& registry,
                          const CompileOptions& options, CompileResult& result) {
+    if (options.require_registered_pin_types) {
+        for (const auto& node : graph.nodes) {
+            const auto validate_pins = [&](const auto& pins, std::string_view direction) {
+                for (const auto& pin : pins) {
+                    if (pin.kind != PinKind::kData || registry.find_type(pin.type_id) != nullptr)
+                        continue;
+                    result.add_error(
+                        "OO-COMPILER-TYPE-001", "data pin type is not registered", node.id,
+                        pin.id, "nodes." + node.id + "." + std::string(direction) + "." + pin.id,
+                        "Install the declaring package or register its canonical PinType.");
+                }
+            };
+            validate_pins(node.inputs, "inputs");
+            validate_pins(node.outputs, "outputs");
+        }
+    }
     for (const auto& edge : graph.edges) {
         if (edge.kind != EdgeKind::kData) continue;
         const bool has_option_binding =
@@ -1219,7 +1348,9 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
                                              : options.plan_id_prefix + "." + graph.id;
     plan.graph_id = graph.id;
     plan.execution_model = graph.execution_model;
-    plan.version = graph.execution_model == blueprint::GraphExecutionModel::kHybridToken ? 5U : 0U;
+    plan.version = graph.execution_model == blueprint::GraphExecutionModel::kHybridToken
+                       ? (control_flow.parallel_groups.empty() ? 5U : 6U)
+                       : 0U;
     plan.context_schema_version =
         graph.execution_model == blueprint::GraphExecutionModel::kHybridToken ? 1U : 0U;
     plan.control_flow = std::move(control_flow);
@@ -1441,8 +1572,9 @@ CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& documen
         document.graph.execution_model == blueprint::GraphExecutionModel::kHybridToken;
     result.plan->version = hybrid ? 5U : 2U;
     result.plan->context_schema_version = hybrid ? 1U : 0U;
+    if (hybrid && !result.plan->control_flow.parallel_groups.empty()) result.plan->version = 6U;
     result.plan->id = options.plan_id_prefix.empty()
-                          ? document.graph.id + (hybrid ? ".plan.v5" : ".plan.v2")
+                          ? document.graph.id + (hybrid ? (result.plan->version == 6U ? ".plan.v6" : ".plan.v5") : ".plan.v2")
                           : options.plan_id_prefix + "." + document.graph.id;
     result.plan->simulation = document.simulation;
     auto execution_digest = document.compute_execution_digest();

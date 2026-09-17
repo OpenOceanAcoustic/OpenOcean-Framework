@@ -2,7 +2,9 @@
 /// @file runner.hpp
 /// @brief Product-facing Runner API for compile + execute + cache + snapshot.
 
+#include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -76,6 +78,8 @@ struct RunnerResult {
     std::optional<trace::TraceSummary> trace_summary;
     Status trace_status = Status::Ok();
     std::optional<simulation::SimulationStatus> simulation_status;
+    std::map<std::string, std::uint64_t> stage_timings_us;
+    bool compile_cache_hit = false;
 
     [[nodiscard]] bool ok() const noexcept { return status == RunnerStatus::kSucceeded; }
 };

@@ -23,6 +23,8 @@ compiler::PlanPinContract event_pin(std::string id) {
     compiler::PlanPinContract pin;
     pin.pin_id = std::move(id);
     pin.kind = blueprint::PinKind::kEvent;
+    pin.schema_id = "simulation.event.v1";
+    pin.type_id = "simulation.EventPayload";
     return pin;
 }
 
@@ -351,6 +353,7 @@ TEST_CASE("simulation pause persists pending queue at an activation boundary",
     runtime.set_node_executor_registry(&registry);
 
     const auto result = runtime.execute(event_plan(), context, options);
+    INFO(result.status.message());
     REQUIRE(result.status.ok());
     CHECK(result.simulation.state == SimulationRunState::kPaused);
     REQUIRE(std::filesystem::exists(path));
@@ -405,7 +408,8 @@ TEST_CASE("stateless simulation cache key includes event time and payload identi
     REQUIRE(registry.register_executor(
         "test.event.first", [&](const compiler::PlanNode& node, runtime::RunContext& context) {
             ++activations;
-            context.put_data(node.node_id, "done", {}, {}, {42});
+            context.put_data(node.node_id, "done", "simulation.event.v1",
+                             "simulation.EventPayload", {42});
         }));
     REQUIRE(registry.register_executor("test.event.second",
                                        [](const compiler::PlanNode&, runtime::RunContext&) {}));
@@ -422,7 +426,9 @@ TEST_CASE("stateless simulation cache key includes event time and payload identi
         options.initial_events.push_back(std::move(event));
         return runtime.execute(plan, context, options);
     };
-    REQUIRE(run_once(5).status.ok());
+    const auto first = run_once(5);
+    INFO(first.status.message());
+    REQUIRE(first.status.ok());
     REQUIRE(run_once(5).status.ok());
     CHECK(activations == 1);
     REQUIRE(run_once(6).status.ok());
@@ -545,13 +551,15 @@ TEST_CASE("external event replay is identical across one hundred executions",
         runtime::NodeExecutorRegistry registry;
         REQUIRE(registry.register_executor(
             "test.event.first", [&](const compiler::PlanNode& node, runtime::RunContext& context) {
-                const auto bytes = context.get_data(node.node_id, "trigger", {}, {});
+                const auto bytes = context.get_data(node.node_id, "trigger", "simulation.event.v1",
+                                                    "simulation.EventPayload");
                 activations.push_back(node.node_id + ":" +
                                       std::to_string(bytes.empty() ? 0 : bytes.front()));
             }));
         REQUIRE(registry.register_executor(
             "test.event.second", [&](const compiler::PlanNode& node, runtime::RunContext& context) {
-                const auto bytes = context.get_data(node.node_id, "trigger", {}, {});
+                const auto bytes = context.get_data(node.node_id, "trigger", "simulation.event.v1",
+                                                    "simulation.EventPayload");
                 activations.push_back(node.node_id + ":" +
                                       std::to_string(bytes.empty() ? 0 : bytes.front()));
             }));
@@ -608,11 +616,13 @@ TEST_CASE("simulation event invokes a statically bound Blueprint event handler",
     entry.manifest_node_id = "Builtin.Language";
     entry.language.kind = blueprint::LanguageNodeKind::kEventEntry;
     entry.outputs.push_back(event_pin("trigger"));
+    entry.outputs.back().kind = blueprint::PinKind::kData;
     compiler::PlanNode ret;
     ret.node_id = "return";
     ret.manifest_node_id = "Builtin.Language";
     ret.language.kind = blueprint::LanguageNodeKind::kReturn;
     ret.inputs.push_back(event_pin("done"));
+    ret.inputs.back().kind = blueprint::PinKind::kData;
     compiler::PlanEdge pass;
     pass.edge_id = "pass";
     pass.from_node_id = "entry";
@@ -620,6 +630,11 @@ TEST_CASE("simulation event invokes a statically bound Blueprint event handler",
     pass.to_node_id = "return";
     pass.to_pin_id = "done";
     pass.kind = blueprint::EdgeKind::kData;
+    pass.schema_id = "simulation.event.v1";
+    pass.from_type_id = "simulation.EventPayload";
+    pass.to_type_id = "simulation.EventPayload";
+    pass.connection.upstream_schema_id = "simulation.event.v1";
+    pass.connection.downstream_schema_id = "simulation.event.v1";
     pass.connection.resolution = compiler::PlanConnectionResolution::kDirectBinding;
     handler.nodes = {entry, ret};
     handler.edges = {pass};
@@ -641,6 +656,7 @@ TEST_CASE("simulation event invokes a statically bound Blueprint event handler",
     SimulationRunOptions options;
     options.initial_events.push_back(event);
     const auto result = runtime.execute(plan, context, options);
+    INFO(result.status.message());
     REQUIRE(result.status.ok());
     CHECK(result.simulation.processed_events == 1);
 }

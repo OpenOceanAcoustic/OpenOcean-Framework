@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/provenance/run_snapshot_comparator.hpp"
 
 using namespace openocean;
@@ -140,7 +141,10 @@ TEST_CASE("RunSnapshotConsistency validates internal sources without adding them
     plan.language.callables.push_back(callable);
     auto snapshot = snapshot_fixture();
     NodeExecutionRecord internal;
-    internal.node_id = "frame::work";
+    const auto internal_identity = identity::fingerprint_value(
+        "openocean.frame_node.v2", nlohmann::json::array({"frame", "work"}));
+    REQUIRE(internal_identity.ok());
+    internal.node_id = "node." + internal_identity.value().to_hex();
     internal.manifest_node_id = source.manifest_node_id;
     internal.plugin_id = source.plugin_id;
     internal.started = true;

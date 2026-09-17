@@ -154,14 +154,24 @@ struct CompiledLoop {
     [[nodiscard]] bool operator==(const CompiledLoop&) const = default;
 };
 
+struct CompiledParallelGroup {
+    std::string group_id;
+    std::string fork_node_id;
+    std::string join_node_id;
+    std::vector<std::string> branch_ids;
+
+    [[nodiscard]] bool operator==(const CompiledParallelGroup&) const = default;
+};
+
 struct CompiledControlFlow {
     std::string entry_node_id;
     std::vector<CompiledControlSuccessor> successors;
     std::vector<CompiledLoop> loops;
+    std::vector<CompiledParallelGroup> parallel_groups;
     std::vector<CompiledOutcomeRoute> outcome_routes;
 
     [[nodiscard]] bool empty() const noexcept {
-        return entry_node_id.empty() && successors.empty() && loops.empty() &&
+        return entry_node_id.empty() && successors.empty() && loops.empty() && parallel_groups.empty() &&
                outcome_routes.empty();
     }
     [[nodiscard]] bool operator==(const CompiledControlFlow&) const = default;
@@ -289,6 +299,8 @@ void to_json(nlohmann::json& j, const CompiledOutcomeRoute& value);
 void from_json(const nlohmann::json& j, CompiledOutcomeRoute& value);
 void to_json(nlohmann::json& j, const CompiledLoop& value);
 void from_json(const nlohmann::json& j, CompiledLoop& value);
+void to_json(nlohmann::json& j, const CompiledParallelGroup& value);
+void from_json(const nlohmann::json& j, CompiledParallelGroup& value);
 void to_json(nlohmann::json& j, const CompiledControlFlow& value);
 void from_json(const nlohmann::json& j, CompiledControlFlow& value);
 void to_json(nlohmann::json& j, const CompiledCallable& value);

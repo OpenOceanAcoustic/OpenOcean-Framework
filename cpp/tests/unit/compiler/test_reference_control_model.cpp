@@ -504,6 +504,21 @@ TEST_CASE("Reference call graph mutations are refused before execution",
     }
 }
 
+TEST_CASE("Pure callable rejects an effectful plugin node",
+          "[compiler][reference][nested][purity]") {
+    auto assets = identity_assets(1);
+    auto& pure = assets.at(asset_id(2));
+    pure.document.graph.nodes.push_back(action("effect"));
+    REQUIRE(pure.document.refresh_content_digest().ok());
+    std::map<std::string, unsigned> loads;
+    const auto compiled = compile_assets(assets, loads);
+    REQUIRE_FALSE(compiled.ok());
+    CHECK(std::any_of(compiled.diagnostics.begin(), compiled.diagnostics.end(),
+                      [](const auto& diagnostic) {
+                          return diagnostic.code == "OO-LANGUAGE-PURITY-002";
+                      }));
+}
+
 TEST_CASE("Reference graph mutations reject undefined branches and malformed structure",
           "[compiler][reference][defensive]") {
     SECTION("mutually exclusive branches cannot exchange produced values") {

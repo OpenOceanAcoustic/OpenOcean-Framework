@@ -76,10 +76,13 @@ std::filesystem::path install_legacy_process_package(const TempRoot& temp) {
         [](const auto& item) { return item.target == PluginStubTarget::kProcessWorker; });
     REQUIRE(descriptor != package.stubs.descriptors.end());
     descriptor->protocol = "openocean.process_worker.v2";
-    auto body = nlohmann::ordered_json::parse(descriptor->body_json);
+    auto decoded_body = plugin_stub_body(*descriptor);
+    REQUIRE(decoded_body.ok());
+    auto body = std::move(decoded_body).value();
     body["protocol"] = descriptor->protocol;
     body["cache_identity_hint"] = "legacy-v2-package";
-    descriptor->body_json = body.dump();
+    descriptor->body = std::move(body);
+    descriptor->body_json.clear();
 
     const auto apkg_root = temp.path / "legacy-core-chain.apkg";
     auto built = build_apkg_package(package, apkg_root);
@@ -128,10 +131,11 @@ TEST_CASE("RuntimeResolver: registry listing and lookup are defensive",
                R"("ignored"]})");
     auto entries = list_installed_plugins(store);
     REQUIRE(entries.ok());
-    REQUIRE(entries.value().size() == 1);
+    REQUIRE(entries.value().size() == 2);
     REQUIRE(entries.value().front().plugin_id == "demo");
     REQUIRE(entries.value().front().install_root == store / "relative/install");
     REQUIRE(entries.value().front().generation == 1);
+    REQUIRE_FALSE(entries.value().back().discovery_status.ok());
 
     REQUIRE(find_installed_plugin(store, "demo").ok());
     REQUIRE(find_installed_plugin(store, "demo", "1.0.0").ok());
@@ -251,8 +255,8 @@ TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural fa
     REQUIRE(graph_with_node.nodes.front().plugin_id == "openocean.example.core_chain");
     REQUIRE(graph_with_node.nodes.front().inputs.size() == 1);
     REQUIRE(graph_with_node.nodes.front().outputs.size() == 1);
-    REQUIRE(graph_with_node.nodes.front().adapter_id.find("openocean.example.core_chain") !=
-            std::string::npos);
+    REQUIRE(graph_with_node.nodes.front().adapter_id ==
+            protocol_worker_effective_cache_identity(resolved.value().spec.pool_key));
 }
 
 TEST_CASE("RuntimeResolver: installed composite package resolves immutable blueprint facts",

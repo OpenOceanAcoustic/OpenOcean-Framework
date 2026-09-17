@@ -613,6 +613,11 @@ TEST_CASE("Runner API: run executes arithmetic payload graph end-to-end", "[unit
     REQUIRE(result.status == RunnerStatus::kSucceeded);
     REQUIRE(result.execution.all_succeeded);
     REQUIRE(observed_sum == 2);
+    CHECK(result.stage_timings_us.contains("request_admission"));
+    CHECK(result.stage_timings_us.contains("compile"));
+    CHECK(result.stage_timings_us.contains("plugin_and_framework_execution"));
+    CHECK(result.stage_timings_us.contains("trace_finalize"));
+    CHECK(result.stage_timings_us.contains("snapshot_validate"));
 }
 
 TEST_CASE("Runner API: runtime executor failure is returned as runtime failure",
@@ -1023,9 +1028,11 @@ TEST_CASE("Runner persists a paused nested DAG continuation without replaying si
     child.signature.signature_id = "child-void";
     compiler::PlanNode first;
     first.node_id = "first";
+    first.plugin_id = "test.language";
     first.manifest_node_id = "FirstEffect";
     compiler::PlanNode second;
     second.node_id = "second";
+    second.plugin_id = "test.language";
     second.manifest_node_id = "SecondEffect";
     child.nodes = {first, second};
     child.topological_order = {"first", "second"};
@@ -1230,6 +1237,11 @@ TEST_CASE("Prepared runs own frozen plans and executor lifetimes after preparati
     CHECK(infrastructure.worker_budget->stats().peak_workers == 0);
     const auto executed = executable->execute();
     REQUIRE(executed.ok());
+    CHECK(executed.stage_timings_us.contains("prepare.request_admission"));
+    CHECK(executed.stage_timings_us.contains("prepare.worker_startup"));
+    CHECK(executed.stage_timings_us.contains("prepare.compile_and_plan_freeze"));
+    CHECK(executed.stage_timings_us.contains("runner_total"));
+    CHECK_FALSE(executed.compile_cache_hit);
     REQUIRE(executed.plan.has_value());
     CHECK(executed.plan->to_json() == frozen);
     CHECK(executable->plan().to_json() == frozen);

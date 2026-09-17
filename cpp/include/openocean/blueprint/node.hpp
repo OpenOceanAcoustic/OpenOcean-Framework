@@ -47,6 +47,8 @@ enum class ControlNodeKind : std::uint8_t {
     kBreak,
     kPhi,
     kReturn,
+    kParallelFork,
+    kParallelJoin,
     kSubWorkflow,
     kOptimizer,
     kUnknown,

@@ -381,8 +381,10 @@ TEST_CASE("SDK installation preserves another transaction's staging and temp fil
           "[unit][plugin][sdk][stability]") {
     resource::ScopedTempDir temporary("openocean-sdk-isolation-");
     const auto root = std::filesystem::path(temporary.path());
-    const auto package_root = root / "package";
-    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(), package_root).ok());
+    const auto package_root = root / "package.apkg";
+    const auto built = build_apkg_package(build_arithmetic_example_plugin_package(), package_root);
+    INFO((built.ok() ? std::string{} : built.status().message()));
+    REQUIRE(built.ok());
     const auto store = root / "store";
     const auto sibling = store / ".staging" / "another-transaction" / "retained";
     std::filesystem::create_directories(sibling.parent_path());
@@ -417,8 +419,10 @@ TEST_CASE("SDK installation refuses a corrupt registry without replacing it",
           "[unit][plugin][sdk][stability]") {
     resource::ScopedTempDir temporary("openocean-sdk-corrupt-registry-");
     const auto root = std::filesystem::path(temporary.path());
-    const auto package_root = root / "package";
-    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(), package_root).ok());
+    const auto package_root = root / "package.apkg";
+    const auto built = build_apkg_package(build_arithmetic_example_plugin_package(), package_root);
+    INFO((built.ok() ? std::string{} : built.status().message()));
+    REQUIRE(built.ok());
     const auto store = root / "store";
     std::filesystem::create_directories(store);
     {
@@ -441,8 +445,10 @@ TEST_CASE("Preparation checks an exact package once and rechecks in the next run
           "[unit][plugin][performance]") {
     resource::ScopedTempDir temporary("openocean-preparation-inspection-");
     const auto root = std::filesystem::path(temporary.path());
-    const auto package_root = root / "package";
-    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(), package_root).ok());
+    const auto package_root = root / "package.apkg";
+    const auto built = build_apkg_package(build_arithmetic_example_plugin_package(), package_root);
+    INFO((built.ok() ? std::string{} : built.status().message()));
+    REQUIRE(built.ok());
     PluginInstallOptions options;
     options.plugin_store_root = root / "store";
     auto installed = install_apkg_package(package_root, options);
@@ -454,7 +460,7 @@ TEST_CASE("Preparation checks an exact package once and rechecks in the next run
     auto session = std::make_shared<PackageInspectionSession>(128U * 1024U * 1024U);
     REQUIRE(inspect_for_preparation(entry, session).ok());
     {
-        std::ofstream damaged(entry.install_root / "package-spec.json", std::ios::app);
+        std::ofstream damaged(entry.install_root / "manifest.json", std::ios::app);
         damaged << "broken";
     }
     // A preparation owns a fixed checked description under the store's read gate.

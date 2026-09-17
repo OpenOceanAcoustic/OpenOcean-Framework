@@ -1,5 +1,7 @@
 #include "prepare_run.hpp"
 
+#include <chrono>
+#include <map>
 #include <set>
 
 #include "../../api/runner_request_validation.hpp"
@@ -13,6 +15,14 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                                               const RunPreparation& preparation,
                                               RunPreparationInput input, const RunOptions& options,
                                               const RunExecutionSinks& sinks) {
+    const auto elapsed = [](std::chrono::steady_clock::time_point started) {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                             std::chrono::steady_clock::now() - started)
+                                             .count());
+    };
+    std::map<std::string, std::uint64_t> timings;
+    bool compile_cache_hit = false;
+    const auto admission_started = std::chrono::steady_clock::now();
     auto document = std::move(input.document);
     const auto run_id = options.run_id;
     auto graph = document.graph;
@@ -55,14 +65,17 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
         simulation::StatefulExecutorFactoryRegistry stateful_executors;
 
         auto socket_diagnostics = preparation.validate_socket_graph(graph, payloads);
+        timings["prepare.request_admission"] = elapsed(admission_started);
         if (!socket_diagnostics.empty()) {
             result.diagnostics = std::move(socket_diagnostics);
             result.status = api::RunnerStatus::kInvalidRequest;
             result.stage = api::RunnerStage::kRequestValidation;
         } else {
+            const auto worker_started = std::chrono::steady_clock::now();
             auto runtime_status = preparation.prepare_runtime(
                 run_id, graph, payloads, artifact_store, pool, executors, stateful_executors,
                 input.control->cancellation_token(), inspection);
+            timings["prepare.worker_startup"] = elapsed(worker_started);
             if (!runtime_status.ok()) {
                 result.diagnostics.push_back(diagnostics::Diagnostic::error(
                     "OO-APP-ENGINE-RUNTIME-001", runtime_status.message()));
@@ -77,7 +90,19 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                     result.status = api::RunnerStatus::kInvalidRequest;
                     result.stage = api::RunnerStage::kRequestValidation;
                 } else {
+                    const auto dependency_started = std::chrono::steady_clock::now();
                     std::optional<std::unique_lock<std::mutex>> project_lock;
+                    auto inspected_graph = preparation.inspect_compile_packages(graph, inspection);
+                    if (!inspected_graph.ok()) {
+                        result.diagnostics.push_back(
+                            diagnostics::Diagnostic::from_status(inspected_graph));
+                        result.status = api::RunnerStatus::kInvalidRequest;
+                        result.stage = api::RunnerStage::kRequestValidation;
+                        result.stage_timings_us = timings;
+                        result.stage_timings_us["prepare.dependency_check"] =
+                            elapsed(dependency_started);
+                        return result;
+                    }
                     if (project_binding.has_value() && project_handle) {
                         project_lock.emplace(project_handle->mutex);
                         auto inspected = preparation.inspect_project_packages(
@@ -87,10 +112,14 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                                 diagnostics::Diagnostic::from_status(inspected));
                             result.status = api::RunnerStatus::kInvalidRequest;
                             result.stage = api::RunnerStage::kRequestValidation;
+                            result.stage_timings_us = timings;
+                            result.stage_timings_us["prepare.dependency_check"] =
+                                elapsed(dependency_started);
                             return result;
                         }
                     }
                     auto catalog = preparation.build_compile_catalog(inspection);
+                    timings["prepare.dependency_check"] = elapsed(dependency_started);
                     if (catalog.is_error()) {
                         result.diagnostics.push_back(diagnostics::Diagnostic::error(
                             "OO-APP-ENGINE-CATALOG-001", catalog.status().message()));
@@ -137,6 +166,7 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                             request.simulation_options->status_sink = sinks.simulation;
                         }
 
+                        const auto compile_started = std::chrono::steady_clock::now();
                         bool language_compile_ok = true;
                         if (!project_binding.has_value() && !composites.empty()) {
                             compiler::GraphCompiler graph_compiler(catalog_value.types);
@@ -180,6 +210,7 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                                     auto program = preparation.compile_working_project(
                                         program_compiler, compile_root, project_handle->workspace,
                                         request.compile_options, external_call_targets);
+                                    compile_cache_hit = program.cache_hit;
                                     if (!program.ok() || !program.plan.has_value()) {
                                         result.diagnostics.insert(result.diagnostics.end(),
                                                                   program.diagnostics.begin(),
@@ -233,10 +264,19 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                                 result.status = api::RunnerStatus::kInvalidRequest;
                                 result.snapshot_path = request.snapshot_path;
                                 result.diagnostics = std::move(request_diagnostics);
+                                timings["prepare.compile_and_plan_freeze"] =
+                                    elapsed(compile_started);
+                                result.stage_timings_us = timings;
                                 return result;
                             }
                             auto compiled = runner.compile(request);
-                            if (!compiled.ok()) return compiled;
+                            timings["prepare.compile_and_plan_freeze"] =
+                                elapsed(compile_started);
+                            if (!compiled.ok()) {
+                                for (const auto& [stage, duration] : timings)
+                                    compiled.stage_timings_us[stage] = duration;
+                                return compiled;
+                            }
                             // Runner::compile appends plan-validation diagnostics. It
                             // will validate the frozen plan again during execution;
                             // retain only graph-compiler diagnostics to avoid duplicates.
@@ -249,7 +289,8 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
                             return std::unique_ptr<PreparedRun>(new PreparedRun(
                                 std::move(input.resources), std::move(runner), std::move(executors),
                                 std::move(stateful_executors), std::move(request),
-                                std::move(compile_diagnostics)));
+                                std::move(compile_diagnostics), std::move(timings),
+                                compile_cache_hit));
                         }
                     }
                 }
@@ -257,6 +298,7 @@ PreparedRunResult PreparedRunFactory::prepare(const EngineConfig& config,
         }
     }
 
+    result.stage_timings_us = std::move(timings);
     return result;
 }
 

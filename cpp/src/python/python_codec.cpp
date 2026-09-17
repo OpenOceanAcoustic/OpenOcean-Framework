@@ -558,16 +558,9 @@ Result<PythonWorkerRequest> python_worker_request_from_json(std::string_view jso
     const auto& parsed = decoded.value();
     if (!parsed.is_object()) {
         return Result<PythonWorkerRequest>::Error(
-            python_error(ErrorCode::kJsonSyntax, "PythonWorkerRequest JSON is malformed",
+            python_error(ErrorCode::kTypeMismatch, "PythonWorkerRequest must be a JSON object",
                          "python_worker_request", "Provide one NDJSON request object per line."));
     }
-    if (!parsed.is_object()) {
-        return Result<PythonWorkerRequest>::Error(python_error(
-            ErrorCode::kTypeMismatch, "PythonWorkerRequest must be a JSON object",
-            "python_worker_request",
-            "Provide an object with protocol, kind, request_id, node_id, and inputs."));
-    }
-
     PythonWorkerRequest request;
     try {
         request.protocol = parsed.value("protocol", "");
@@ -703,16 +696,9 @@ Result<PythonWorkerResponse> python_worker_response_from_json(std::string_view j
     const auto& parsed = decoded.value();
     if (!parsed.is_object()) {
         return Result<PythonWorkerResponse>::Error(python_error(
-            ErrorCode::kJsonSyntax, "PythonWorkerResponse JSON is malformed",
+            ErrorCode::kTypeMismatch, "PythonWorkerResponse must be a JSON object",
             "python_worker_response", "Worker must emit exactly one valid NDJSON response line."));
     }
-    if (!parsed.is_object()) {
-        return Result<PythonWorkerResponse>::Error(
-            python_error(ErrorCode::kTypeMismatch, "PythonWorkerResponse must be a JSON object",
-                         "python_worker_response",
-                         "Provide an object with protocol, kind, request_id, ok, and outputs."));
-    }
-
     PythonWorkerResponse response;
     try {
         response.protocol = parsed.value("protocol", "");

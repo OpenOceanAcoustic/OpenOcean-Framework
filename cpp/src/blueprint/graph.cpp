@@ -214,6 +214,10 @@ std::string_view to_string(ControlNodeKind kind) noexcept {
             return "phi";
         case ControlNodeKind::kReturn:
             return "return";
+        case ControlNodeKind::kParallelFork:
+            return "parallel_fork";
+        case ControlNodeKind::kParallelJoin:
+            return "parallel_join";
         case ControlNodeKind::kSubWorkflow:
             return "subworkflow";
         case ControlNodeKind::kOptimizer:
@@ -237,6 +241,8 @@ ControlNodeKind control_node_kind_from_string(std::string_view text) noexcept {
     if (text == "break") return ControlNodeKind::kBreak;
     if (text == "phi") return ControlNodeKind::kPhi;
     if (text == "return") return ControlNodeKind::kReturn;
+    if (text == "parallel_fork") return ControlNodeKind::kParallelFork;
+    if (text == "parallel_join") return ControlNodeKind::kParallelJoin;
     if (text == "subworkflow" || text == "sub_workflow") return ControlNodeKind::kSubWorkflow;
     if (text == "optimizer") return ControlNodeKind::kOptimizer;
     return ControlNodeKind::kUnknown;

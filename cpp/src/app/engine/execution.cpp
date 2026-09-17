@@ -142,6 +142,13 @@ Result<EngineRunStatus> RunService::run_blocking(const std::string& session_id,
     {
         std::lock_guard lock(mutex);
         run->worker_joined = true;
+        // Blocking runs have no worker thread for the reaper to join. Release
+        // their admission synchronously once durable history has committed so
+        // the next sequential run is not rejected by a stale concurrency slot.
+        if (run->admission_owned && run->history_published && !run->faults.any()) {
+            --admitted_runs;
+            run->admission_owned = false;
+        }
     }
     finished_worker(run);
     return Result<EngineRunStatus>::Ok(std::move(status));
@@ -169,9 +176,11 @@ Result<RunHandle> RunService::resume_run(const std::string& session_id, RunOptio
 }
 
 Status RunService::request_pause(const std::string& run_id, std::string reason) {
-    std::lock_guard<std::mutex> lock(mutex);
+    std::unique_lock<std::mutex> lock(mutex);
     auto it = runs.find(lookup_run_id(run_id));
     if (it == runs.end() || !it->second->control) {
+        lock.unlock();
+        if (history.status(run_id).ok()) return Status::Ok();
         return app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
                           "Pause only an active run created by the engine.");
     }
@@ -185,6 +194,8 @@ Status RunService::request_cancel(const std::string& run_id) {
     std::unique_lock<std::mutex> lock(mutex);
     auto it = runs.find(lookup_run_id(run_id));
     if (it == runs.end() || !it->second->control) {
+        lock.unlock();
+        if (history.status(run_id).ok()) return Status::Ok();
         return app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
                           "Cancel only an active run created by the engine.");
     }
@@ -238,16 +249,11 @@ Status RunService::request_cancel(const std::string& run_id) {
             session->second.summary.last_snapshot_path == run.status.snapshot_path)
             session->second.summary.lifecycle = SessionLifecycle::kCancelled;
         lock.unlock();
-        {
-            std::lock_guard order(run.event_order);
-            auto saved_event = run.event_journal->append(archived_event);
-            if (!saved_event.ok()) {
-                lock.lock();
-                run.faults.set(RunFaultKind::kJournal, saved_event.code() == ErrorCode::kIoError);
-                run.status.diagnostics.push_back(diagnostics::Diagnostic::from_status(saved_event));
-                return saved_event;
-            }
-        }
+        // Pausing is a terminal execution boundary, so its append-only event
+        // journal is already finalized. The checkpoint-cancellation event is a
+        // later lifecycle transition and is persisted in the rewritten bounded
+        // history summary below.
+        (void)archived_event;
         publish_history(record);
         finished_worker(record);
         return Status::Ok();
@@ -546,6 +552,8 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
     final_status.trace_summary = result.trace_summary;
     final_status.diagnostics = result.diagnostics;
     final_status.simulation = result.simulation_status;
+    final_status.stage_timings_us = result.stage_timings_us;
+    final_status.compile_cache_hit = result.compile_cache_hit;
 
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -559,6 +567,7 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
     }
 
     Status resource_status = Status::Ok();
+    const auto snapshot_started = std::chrono::steady_clock::now();
     std::error_code snapshot_ec;
     if (std::filesystem::is_regular_file(options.snapshot_path, snapshot_ec) && !snapshot_ec) {
         resource_status = append_resource_facts(options.snapshot_path, final_status.resources);
@@ -569,6 +578,15 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
             resource_status =
                 append_failure_artifact_facts(options.snapshot_path, *failure_artifacts);
         }
+        final_status.stage_timings_us["snapshot_report_augmentation"] =
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                           std::chrono::steady_clock::now() - snapshot_started)
+                                           .count());
+        if (resource_status.ok()) {
+            resource_status =
+                append_stage_timing_facts(options.snapshot_path, final_status.stage_timings_us,
+                                          final_status.compile_cache_hit);
+        }
     }
     if (!resource_status.ok()) {
         final_status.lifecycle = SessionLifecycle::kFailed;
@@ -578,7 +596,12 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
     }
 
     if (options.write_report && result.ok()) {
+        const auto report_started = std::chrono::steady_clock::now();
         auto report_status = write_report_from_snapshot(options.snapshot_path, options.report_path);
+        final_status.stage_timings_us["report"] =
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                           std::chrono::steady_clock::now() - report_started)
+                                           .count());
         if (!report_status.ok()) {
             final_status.lifecycle = SessionLifecycle::kFailed;
             final_status.status = api::RunnerStatus::kSnapshotFailed;

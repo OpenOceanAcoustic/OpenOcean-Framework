@@ -81,6 +81,8 @@ struct RunSampleOptions {
     out["stage"] = std::string(openocean::api::to_string(result.stage));
     out["status"] = std::string(openocean::api::to_string(result.status));
     out["snapshot_path"] = result.snapshot_path.string();
+    out["stage_timings_us"] = result.stage_timings_us;
+    out["compile_cache_hit"] = result.compile_cache_hit;
     out["diagnostics"] = std::move(diagnostics);
     out["execution"] = Json{
         {"all_succeeded", result.execution.all_succeeded},
@@ -228,7 +230,13 @@ bool parse_run_sample_args(int argc, const char* const* argv, RunSampleOptions& 
 int probe_store(const ProbeOptions& options) {
     auto entries = openocean::plugin::list_installed_plugins(options.store_root);
     if (entries.is_error()) {
-        std::cerr << entries.status().message() << "\n";
+        std::cerr << entries.status().message();
+        if (!entries.status().field_path().empty()) {
+            std::cerr << ": " << entries.status().field_path();
+        } else {
+            std::cerr << ": " << (options.store_root / "registry.json").string();
+        }
+        std::cerr << "\n";
         return 2;
     }
 

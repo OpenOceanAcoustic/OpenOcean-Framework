@@ -45,6 +45,15 @@ Result<core::FieldPath> resolve(std::string_view text, const PayloadSchema* sche
     }
     return core::FieldPath::from_segments(std::move(segments));
 }
+Result<core::FieldPath> resolve_legacy_select(std::string_view text) {
+    std::size_t index = 0;
+    const auto converted = std::from_chars(text.data(), text.data() + text.size(), index);
+    if (!text.empty() && converted.ec == std::errc{} &&
+        converted.ptr == text.data() + text.size()) {
+        return core::FieldPath::from_segments({core::FieldPathSegment::index(index)});
+    }
+    return resolve(text, nullptr);
+}
 }  // namespace
 Status prepare_binding_paths(FieldBinding& binding, const PayloadSchema* source,
                              const PayloadSchema* target) {
@@ -69,10 +78,16 @@ Status prepare_binding_paths(FieldBinding& binding, const PayloadSchema* source,
     for (auto& operation : candidate.mapping.operations) {
         if (!operation.argument_value && (operation.kind == MappingOperationKind::kDefaultValue ||
                                           operation.kind == MappingOperationKind::kScale ||
-                                          operation.kind == MappingOperationKind::kOffset)) {
+                                          operation.kind == MappingOperationKind::kOffset) &&
+            !operation.argument.empty()) {
             auto value = operation.kind == MappingOperationKind::kDefaultValue
                              ? legacy_literal(operation.argument)
                              : io::parse_json(operation.argument);
+            if (!value.ok() && (operation.kind == MappingOperationKind::kScale ||
+                                operation.kind == MappingOperationKind::kOffset)) {
+                return Status::Error(ErrorCode::kSchemaViolation,
+                                     "Numeric mapping argument must be a finite number");
+            }
             if (!value.ok()) return value.status();
             operation.argument_value = std::move(value).value();
         }
@@ -81,9 +96,9 @@ Status prepare_binding_paths(FieldBinding& binding, const PayloadSchema* source,
             (!operation.argument_value || !operation.argument_value->is_number() ||
              !std::isfinite(operation.argument_value->get<double>())))
             return Status::Error(ErrorCode::kSchemaViolation,
-                                 "Numeric mapping argument must be finite");
+                                 "Numeric mapping argument must be a finite number");
         if (operation.kind != MappingOperationKind::kSelect || operation.path) continue;
-        auto parsed = resolve(operation.argument, nullptr);
+        auto parsed = resolve_legacy_select(operation.argument);
         if (!parsed.ok()) return parsed.status();
         operation.path = std::move(parsed).value();
     }

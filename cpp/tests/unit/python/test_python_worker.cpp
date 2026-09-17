@@ -971,7 +971,7 @@ TEST_CASE("PythonWorkerBridge: rejects executor configuration and response contr
             spec,
             single_python_plan("python_missing_output", "external_python", spec.cache_identity));
         REQUIRE(result.failed == 1);
-        REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-SPEC-001"));
+        REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-RUNTIME-001"));
     }
 
     SECTION("worker output contract mismatches plan") {
@@ -1109,7 +1109,11 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
 
     INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
     REQUIRE(result.all_succeeded);
-    REQUIRE(std::filesystem::is_regular_file(temp.root / "artifact_output.npy"));
+    const auto artifact_root =
+        std::filesystem::path(ctx.node_provenance_attributes("artifact_python")
+                                  .at("python.artifact_root"));
+    const auto artifact_path = artifact_root / "artifact_output.npy";
+    REQUIRE(std::filesystem::is_regular_file(artifact_path));
     const auto payload = ctx.get_data("artifact_python", std::string(python::kPythonOutputPinId),
                                       "TensorField", "example.tensor_field");
     const auto descriptor = nlohmann::json::parse(text(payload));
@@ -1125,7 +1129,7 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     REQUIRE(artifact.at("digest").get<std::string>() ==
             "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     REQUIRE(artifact.at("size_bytes").get<std::uint64_t>() ==
-            std::filesystem::file_size(temp.root / "artifact_output.npy"));
+            std::filesystem::file_size(artifact_path));
     REQUIRE(artifact.at("producer_node_id").get<std::string>() == "artifact_python");
     REQUIRE(artifact.at("producer_plugin_id").get<std::string>() == python::kPythonPluginId);
     REQUIRE_FALSE(artifact.at("producer_plugin_version").get<std::string>().empty());
