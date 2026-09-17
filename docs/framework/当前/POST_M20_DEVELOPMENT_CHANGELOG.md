@@ -400,3 +400,12 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
   模型/跨平台门禁均在记录中单独列出。
 - 证据：[实施记录](后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_IMPLEMENTATION.md)、
   [修复计划](后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_PLAN.md)。
+
+# 2026-09-18 - 分层函数蓝图、控制流与性能实施
+
+- 状态：功能实现完成并通过本轮全量门禁；热运行性能和规模 P95 仍待修复/认证，不是 Production Closed。
+- 项目函数蓝图区分 pure function / procedure，自动 Entry/Return，事务式签名迁移；Studio 支持函数钻取、面包屑和独立视图状态。
+- ExecutionPlan v6 增加确定性 ParallelFork/Join、失败取消与 checkpoint；完整精确依赖闭包、callable 编译缓存、阶段计时和可选常驻 worker 同步落地。
+- 完整门禁：Release/Debug CTest 各 110/110，pytest 224 passed/2 skipped，Vitest 108/108，标准 Playwright 5/5，真实 AppHost Playwright 2/2，OpenAPI/模块/边界/结构化接口通过。
+- Release 基准：3 次预热、30 次热运行、10 次冷运行；冷 Framework P95 0.572 s 通过，热 Framework P95 0.820 s 未通过。
+- 证据：[实施记录](后M20开发日志/2026-09-18_FUNCTION_BLUEPRINT_CONTROL_PERFORMANCE.md)。

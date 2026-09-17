@@ -4,7 +4,7 @@
     "Framework": "9ee152c",
     "Domain-Marine": "c3976a0"
   },
-  "review": "Candidate inventory remains static review, not proof of absence. Focused generic infrastructure regressions were executed on 2026-09-16; full suites remain deferred. Domain-Marine work is paused. See the dated generic stability audit.",
+  "review": "Function blueprint, parallel-plan v6, stage timing, artifact preview and Studio view-state candidates reviewed on 2026-09-17. Framework Debug build and complete CTest passed 110/110 on 2026-09-17; this inventory remains a static boundary review, not proof of performance thresholds.",
   "entries": [
     {
       "id": "52ded762ed3ff6fac5809393c73b0ed15d16f0fde5e52dff19058121af6faec8",
@@ -10861,11 +10861,11 @@
         174,
         182
       ],
-      "classification": "protocol_boundary",
-      "occurrences": 2,
+      "classification": "replaced",
+      "occurrences": 0,
       "owner": "Process / AppHost transport",
-      "reason": "Bounded Foundation JSON decode at independent TCP and legacy NDJSON EOF boundaries; no internal text roundtrip.",
-      "evidence": "SA05 source review; service/tests/test_local_control_channel.py (6 focused regressions passed); native build/sa-control."
+      "reason": "源码签名或语句位置调整后扫描身份变更；由 d7845ea36c09544c6517c2ce0e6d8d088473a640d71b187befb06be5ee9be3af 接续审计，语义边界未改变。",
+      "evidence": "2026-09-17 逐项源码复核；Framework Debug 完整 CTest 110/110。"
     },
     {
       "id": "a2fd7295249959aee32a5719e0f27e9b2d92adab3d0c1dbd0cbb69880ac93ce3",
@@ -11137,6 +11137,336 @@
       "owner": "Service history index",
       "reason": "Replaced by bounded page() metadata decoding; the unbounded list comprehension was removed after final review.",
       "evidence": "2026-09-16 P07 final review follow-up; compatibility listing and reconciliation now use hard-bounded cursor pages."
+    },
+    {
+      "id": "1afd2915cf712ac21478c86a8a462594301e93f00292b5183d34c6fc2cbf7b1e",
+      "repository": "Framework",
+      "path": "cpp/include/openocean/api/runner.hpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::uint64_t> stage_timings_us;",
+      "lines": [
+        81
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Runner / performance observation",
+      "reason": "Stage names map to measured microsecond durations for status, history and snapshot reporting; keys are fixed named metrics and are not runtime object addresses.",
+      "evidence": "Runner and AppHost serialization source review; test_runner_api passed 415 assertions on 2026-09-17."
+    },
+    {
+      "id": "16a79a6e7983aa67060ad1fe4534b4bca9e9a12ebdca9f697a0868c1ed270ac4",
+      "repository": "Framework",
+      "path": "cpp/include/openocean/app/openocean_engine.hpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::uint64_t> stage_timings_us;",
+      "lines": [
+        281
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Runner / performance observation",
+      "reason": "Stage names map to measured microsecond durations for status, history and snapshot reporting; keys are fixed named metrics and are not runtime object addresses.",
+      "evidence": "Runner and AppHost serialization source review; test_runner_api passed 415 assertions on 2026-09-17."
+    },
+    {
+      "id": "74b5d1b40573e1b0c1dda4475f901dda93fc656ab4907c2df05b76f5fdd08ff8",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/prepare_run.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::uint64_t> timings;",
+      "lines": [
+        23
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Runner / performance observation",
+      "reason": "Stage names map to measured microsecond durations for status, history and snapshot reporting; keys are fixed named metrics and are not runtime object addresses.",
+      "evidence": "Runner and AppHost serialization source review; test_runner_api passed 415 assertions on 2026-09-17."
+    },
+    {
+      "id": "7303b047e9e04f876b43e6b8d021a754f0d9b84981c604740b1196acf2234ee5",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/prepared_run.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::uint64_t> preparation_timings)",
+      "lines": [
+        20
+      ],
+      "classification": "replaced",
+      "occurrences": 0,
+      "owner": "Runner / performance observation",
+      "reason": "源码签名或语句位置调整后扫描身份变更；由 654a6cafe9a8d83b8e6bcc9eb62133929deb87403fc00c3c5abcba36955c8ad0 接续审计，语义边界未改变。",
+      "evidence": "2026-09-17 逐项源码复核；Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "f63ee1076b7b16c8755b7aa0a169e308a73235a5da5d93264d8b740c454f86cb",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/prepared_run.hpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::uint64_t> preparation_timings);",
+      "lines": [
+        29
+      ],
+      "classification": "replaced",
+      "occurrences": 0,
+      "owner": "Runner / performance observation",
+      "reason": "源码签名或语句位置调整后扫描身份变更；由 558fd664d2b161d6be87347ec7aac2819990a66f03bac00c7f83791498f5ec35 接续审计，语义边界未改变。",
+      "evidence": "2026-09-17 逐项源码复核；Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "4d01f35a791ddcfec9a9766bfe093ad54d6b9c6319660621e307bebf35d128e5",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/prepared_run.hpp",
+      "kind": "string_registry",
+      "code": "const std::map<std::string, std::uint64_t> preparation_timings_;",
+      "lines": [
+        36
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Runner / performance observation",
+      "reason": "Stage names map to measured microsecond durations for status, history and snapshot reporting; keys are fixed named metrics and are not runtime object addresses.",
+      "evidence": "Runner and AppHost serialization source review; test_runner_api passed 415 assertions on 2026-09-17."
+    },
+    {
+      "id": "7b1300784c8fa23941429b46c19dbe53ca4395b18267f3092013f805ca9675a8",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/snapshot.cpp",
+      "kind": "string_registry",
+      "code": "const std::map<std::string, std::uint64_t>& stage_timings_us) {",
+      "lines": [
+        109
+      ],
+      "classification": "replaced",
+      "occurrences": 0,
+      "owner": "Runner / performance observation",
+      "reason": "源码签名或语句位置调整后扫描身份变更；由 11d3ecbee194e8566646b38b23e8c18ebdb54e3e82a881a409d8a9bd6f4880f3 接续审计，语义边界未改变。",
+      "evidence": "2026-09-17 逐项源码复核；Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "5d65ae4912b302044f477df1afbaaaa7db404a75c980a2d7e0abd9b118b30cb1",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/snapshot.hpp",
+      "kind": "string_registry",
+      "code": "const std::map<std::string, std::uint64_t>& stage_timings_us);",
+      "lines": [
+        22
+      ],
+      "classification": "replaced",
+      "occurrences": 0,
+      "owner": "Runner / performance observation",
+      "reason": "源码签名或语句位置调整后扫描身份变更；由 a16e74ccd6a32285d2f572e26f62320c911d8155174315828df40f94d44ef058 接续审计，语义边界未改变。",
+      "evidence": "2026-09-17 逐项源码复核；Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "44cee5f8a5c13ea46167b132a5670b472ffdf6e6bb4d4b5cd4792f40499249cc",
+      "repository": "Framework",
+      "path": "cpp/src/compiler/graph_compiler.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::string> state_writer_branches;",
+      "lines": [
+        612
+      ],
+      "classification": "explicit_exception",
+      "occurrences": 1,
+      "owner": "Compiler / structured parallel validation",
+      "reason": "Compiler-local bounded map relates already validated StateCell IDs to stable branch IDs while checking cross-branch write conflicts; it does not parse or concatenate an identity.",
+      "evidence": "cpp/src/compiler/graph_compiler.cpp structured parallel analysis; test_hybrid_control_compiler passed on 2026-09-17."
+    },
+    {
+      "id": "b40b3366fa9bb9393f6e07b313a65d64b05a418b79f220af4c9a2314d57bae51",
+      "repository": "Framework",
+      "path": "service/openocean_service/services/engine/observation.py",
+      "kind": "json_encode",
+      "code": "return len(json.dumps(value, ensure_ascii=False, separators=(\",\", \":\")).encode(\"utf-8\"))",
+      "lines": [
+        142
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Service / artifact preview observation",
+      "reason": "Bounded JSON encoding measures the outgoing scalar-grid preview at the REST response boundary before enforcing the 2 MiB response budget.",
+      "evidence": "service/tests/test_scalar_grid_preview.py focused suite passed on 2026-09-17."
+    },
+    {
+      "id": "ede2f6daf096f63f23d1fa5e2dadc0d7ce057c620a36ff4a1ccdb2e29e4bacb6",
+      "repository": "Framework",
+      "path": "service/openocean_service/services/engine_service.py",
+      "kind": "json_encode",
+      "code": "temporary.write_text(json.dumps(states, ensure_ascii=False, sort_keys=True), encoding=\"utf-8\")",
+      "lines": [
+        95
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Service / project view state",
+      "reason": "JSON encode/decode persists Studio-only view state in its dedicated service-owned file outside Blueprint revisions and execution identity.",
+      "evidence": "service/tests/test_project_view_state.py focused suite passed on 2026-09-17."
+    },
+    {
+      "id": "0fe35f5c70f6e4374476413ee67c420170396f1e94688c0a61b5114324e3f9fa",
+      "repository": "Framework",
+      "path": "service/openocean_service/services/engine_service.py",
+      "kind": "json_decode",
+      "code": "value = json.loads(path.read_text(encoding=\"utf-8\"))",
+      "lines": [
+        108
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Service / project view state",
+      "reason": "JSON encode/decode persists Studio-only view state in its dedicated service-owned file outside Blueprint revisions and execution identity.",
+      "evidence": "service/tests/test_project_view_state.py focused suite passed on 2026-09-17."
+    },
+    {
+      "id": "0145b725a420cd6ef5894a325ae61019542dc727cb1970cd9a721acf042ffe70",
+      "repository": "Framework",
+      "path": "studio/src/studio/project/FunctionContractEditor.tsx",
+      "kind": "json_encode",
+      "code": "return JSON.stringify(parameter.default_value);",
+      "lines": [
+        25
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Studio / function contract editor",
+      "reason": "JSON encode/decode is the explicit user-facing default-value text boundary; the typed FunctionParameter object remains structured internally.",
+      "evidence": "studio/src/studio/project/FunctionContractEditor.test.tsx passed in the 106-test Studio suite on 2026-09-17."
+    },
+    {
+      "id": "abaa522e9ca0d38ccb00cb019da03b9f1650fcda8a15ce78966980f606606d94",
+      "repository": "Framework",
+      "path": "studio/src/studio/project/FunctionContractEditor.tsx",
+      "kind": "json_decode",
+      "code": "try { return JSON.parse(text); } catch { return text; }",
+      "lines": [
+        30
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Studio / function contract editor",
+      "reason": "JSON encode/decode is the explicit user-facing default-value text boundary; the typed FunctionParameter object remains structured internally.",
+      "evidence": "studio/src/studio/project/FunctionContractEditor.test.tsx passed in the 106-test Studio suite on 2026-09-17."
+    },
+    {
+      "id": "654a6cafe9a8d83b8e6bcc9eb62133929deb87403fc00c3c5abcba36955c8ad0",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/prepared_run.cpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::uint64_t> preparation_timings,",
+      "lines": [
+        20
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Runner / performance observation",
+      "reason": "阶段名映射到测得的微秒耗时，用于状态、历史和 Snapshot 观察；键为固定指标名，不承担运行对象寻址。",
+      "evidence": "prepared_run.cpp 源码复核；2026-09-17 Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "558fd664d2b161d6be87347ec7aac2819990a66f03bac00c7f83791498f5ec35",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/prepared_run.hpp",
+      "kind": "string_registry",
+      "code": "std::map<std::string, std::uint64_t> preparation_timings,",
+      "lines": [
+        29
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Runner / performance observation",
+      "reason": "阶段名映射到测得的微秒耗时，用于状态、历史和 Snapshot 观察；键为固定指标名，不承担运行对象寻址。",
+      "evidence": "prepared_run.hpp 源码复核；2026-09-17 Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "11d3ecbee194e8566646b38b23e8c18ebdb54e3e82a881a409d8a9bd6f4880f3",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/snapshot.cpp",
+      "kind": "string_registry",
+      "code": "const std::map<std::string, std::uint64_t>& stage_timings_us,",
+      "lines": [
+        109
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Runner / performance observation",
+      "reason": "阶段名映射到测得的微秒耗时并写入 Snapshot 观察属性；键不参与执行寻址或缓存身份。",
+      "evidence": "snapshot.cpp 源码复核；2026-09-17 Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "a16e74ccd6a32285d2f572e26f62320c911d8155174315828df40f94d44ef058",
+      "repository": "Framework",
+      "path": "cpp/src/app/engine/snapshot.hpp",
+      "kind": "string_registry",
+      "code": "const std::map<std::string, std::uint64_t>& stage_timings_us,",
+      "lines": [
+        22
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Runner / performance observation",
+      "reason": "阶段名映射到测得的微秒耗时并写入 Snapshot 观察属性；键不参与执行寻址或缓存身份。",
+      "evidence": "snapshot.hpp 源码复核；2026-09-17 Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "142d35ffa3a12cc2b54f4d7113b9a27d88487136bf42ef2a4d21c5a6ee968f9d",
+      "repository": "Framework",
+      "path": "cpp/src/contracts/field_binding.cpp",
+      "kind": "json_encode",
+      "code": "attrs[p + \".target_field\"] = target_text.ok() ? target_text.value() : target_path->to_json().dump();",
+      "lines": [
+        316
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Contracts / provenance",
+      "reason": "Snapshot 展示属性优先使用兼容点路径；无法无损降级时保存结构化 FieldPath JSON。该文本仅用于观察和报告，不参与运行寻址。",
+      "evidence": "field_binding.cpp:309-335 源码复核；2026-09-17 Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "54f91e014d903b987cc76022c9ed4e84c1bfdf03787877ca91a8462fca261947",
+      "repository": "Framework",
+      "path": "cpp/src/contracts/field_binding.cpp",
+      "kind": "json_encode",
+      "code": "source_text.ok() ? source_text.value() : source.path->to_json().dump();",
+      "lines": [
+        320
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Contracts / provenance",
+      "reason": "Snapshot 展示属性优先使用兼容点路径；无法无损降级时保存结构化 FieldPath JSON。该文本仅用于观察和报告，不参与运行寻址。",
+      "evidence": "field_binding.cpp:309-335 源码复核；2026-09-17 Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "c7500694585ab46f28cae1f7506764a5caaa40516e5757913a3139b3d232c197",
+      "repository": "Framework",
+      "path": "cpp/src/contracts/field_binding.cpp",
+      "kind": "json_encode",
+      "code": "attrs[op_prefix + \".argument\"] = text.ok() ? text.value() : op.path->to_json().dump();",
+      "lines": [
+        332
+      ],
+      "classification": "standard_format",
+      "occurrences": 1,
+      "owner": "Contracts / provenance",
+      "reason": "Snapshot 展示属性优先使用兼容点路径；无法无损降级时保存结构化 FieldPath JSON。该文本仅用于观察和报告，不参与运行寻址。",
+      "evidence": "field_binding.cpp:309-335 源码复核；2026-09-17 Framework Debug 完整 CTest 110/110。"
+    },
+    {
+      "id": "d7845ea36c09544c6517c2ce0e6d8d088473a640d71b187befb06be5ee9be3af",
+      "repository": "Framework",
+      "path": "cpp/tools/openocean_app_host/run_interactive.cpp",
+      "kind": "json_decode",
+      "code": "auto decoded = io::parse_json(frame, {.max_bytes = kMaxScenarioBytes});",
+      "lines": [
+        284
+      ],
+      "classification": "protocol_boundary",
+      "occurrences": 1,
+      "owner": "Process / AppHost transport",
+      "reason": "AppHost 在独立 NDJSON 帧边界执行有界 JSON 解码；命令分发使用结构化对象，内部没有文本往返。",
+      "evidence": "run_interactive.cpp:282-294 源码复核；2026-09-17 Framework Debug 完整 CTest 110/110。"
     }
   ]
 }

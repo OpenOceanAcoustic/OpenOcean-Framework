@@ -2,10 +2,10 @@
 
 ## 当前任务与结论
 
-通用蓝图基础设施仍处于 **Implementing**；2026-09-16 性能审计的 P01—P10 已实施并完成
-受影响范围的聚焦验证，但整个 Framework 未达到 Production Closed。
-产品 0.0.2-alpha.1；集成分支 feat/structured-interfaces，HEAD f30770e8 之外存在保留的工作树改动。
-独立 worktree 的实现提交通过 patch 集成，因此 HEAD 不能单独代表当前源码。
+通用蓝图基础设施仍处于 **Implementing**；2026-09-18 分层函数蓝图、确定性控制流、
+Studio 分层导航和运行性能切片已完成实现，并执行 Release/Debug CTest、pytest、Vitest、
+标准与真实浏览器 E2E 全量门禁。部分性能目标未通过，整个 Framework 未达到 Production Closed。
+产品 0.0.2-alpha.1；集成分支 `feat/structured-interfaces`，并入现有 PR #1。
 Domain-Marine、模型算法和插件市场暂停；不改物理参数，不删除历史来缓解资源问题。
 
 ## 架构与语义
@@ -20,6 +20,10 @@ Payload／Artifact／State → Snapshot／Trace／Report。
 即时数据 DAG 无环；控制流允许显式有界循环；嵌套调用允许复用、拒绝递归。
 `PreparedLanguageProgram` 现在共享不可变 callable 运行计划、节点索引、按目标节点的入边索引和预编码固定载荷；
 调用帧投影实例地址与局部状态，不再逐帧复制完整 ExecutionPlan，也不逐激活扫描全边集。
+
+项目函数资产区分 `pure_function` 和 `procedure`，创建时生成唯一 Entry/Return；签名更新在事务内迁移调用点。
+ExecutionPlan v6 支持确定性 ParallelFork/Join、失败取消和 checkpoint；v4/v5 保持可读。
+Studio 以函数公开引脚作为父图边界，支持双击钻取、面包屑和每资产视图状态；视图状态不进入执行身份。
 
 ## 已有实现及当前证据
 
@@ -40,6 +44,10 @@ Payload／Artifact／State → Snapshot／Trace／Report。
 - 回收 join 失败保留线程句柄、准入与故障；有界自动重试和显式重试。
 - 常规 Service cleanup 不再删除结果、场景与历史，拒绝旧候选及伪造 cache 标签。
   Service 暂不执行任何资源删除；Storage 租约回收及显式历史删除尚未接入。
+- callable 编译缓存按 execution digest、目录身份、版本锁和 compiler version 建键；准备期遍历完整精确依赖闭包。
+- 项目函数签名使用稳定参数 ID；删除或修改已连接参数时返回资产、节点、引脚和边诊断并回滚。
+- Studio 保持紧凑节点卡和所有真实 Handle；Munk 12 节点/15 连线夹具、独立 PlotPanel 和 500/1000 功能回归均保留。
+- 可选常驻 worker 使用完整 pool identity；reset/health、协议、超时失败立即销毁并回退 one-shot。
 
 最新实现与命令证据见
 [基础设施实施记录](docs/framework/当前/后M20开发日志/2026-09-16_INFRASTRUCTURE_COMPLETION.md)。
@@ -65,10 +73,14 @@ GA01／GA02 已有修复与聚焦证据；SA01—SA08 不得标记全部关闭�
 
 ## 验证规则与演示
 
-本轮实际执行了受影响 C++ 目标构建、聚焦 C++/Service/Studio 回归、Studio 生产构建、
-OpenAPI 锁、模块和结构化接口门禁。没有执行全量测试、模型求解、真实浏览器产品 E2E、
-压力、长时、sanitizer、覆盖率或跨平台生产认证。
-通过结果按实现批次记录，不能再笼统标记“全部测试未运行”，也不能宣称长期稳定。
+本轮实际执行：GCC Release/Debug 完整构建与 CTest 各 110/110；Python 224 passed、2 skipped；
+Studio Vitest 108/108 和生产构建；标准 Playwright 5/5；真实 Service/AppHost Playwright 2/2；
+OpenAPI lock/生成、12 模块归属与边界、688 个结构化接口候选均 0 违规。
+
+Release Munk 基准执行 3 次预热、30 次热运行和 10 次冷运行。冷 Framework P95 0.572 s
+通过 ≤1 s；热 Framework P95 0.820 s 未达到 ≤0.350 s。Munk/Bellhop 相对旧单样本分别
+1.120×/1.117×，10% 回退门禁保留为失败。500/1000 只有功能验证，规定的交互 P95 未采集；
+10000/50000 编译 P95、压力、长时、sanitizer、覆盖率和跨平台生产认证仍未执行。
 
 前端 50002；后端仅本地 8765。进程与备份信息位于 `build/demo-50002/services.json`。
 运行中进程不会自动加载新原生二进制；替换前检查活动、暂停、未知占用并备份 workspace。
