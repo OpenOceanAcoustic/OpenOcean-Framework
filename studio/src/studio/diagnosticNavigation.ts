@@ -20,5 +20,8 @@ export function diagnosticProblems(result: Record<string, unknown> | null | unde
 }
 
 export function frameSourceLocation(frame: StudioCallFrame): CompositeLocation {
-  return { assetId: frame.assetId, callSite: frame.callSite, nodeId: frame.nodeId };
+  const prefix = `${frame.id}::`;
+  const nodeId = frame.nodeId ?? '';
+  return { assetId: frame.assetId, callSite: frame.callSite,
+    nodeId: nodeId.startsWith(prefix) ? nodeId.slice(prefix.length) : nodeId };
 }

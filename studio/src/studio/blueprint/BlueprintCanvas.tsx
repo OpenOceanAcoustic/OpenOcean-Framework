@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
   Background,
@@ -12,6 +12,8 @@ import {
   type NodeTypes,
   type OnEdgesChange,
   type OnNodesChange,
+  type ReactFlowInstance,
+  type Viewport,
 } from '@xyflow/react';
 
 export function BlueprintCanvas({
@@ -28,6 +30,8 @@ export function BlueprintCanvas({
   edgeDeletionDisabled = false,
   onTemplateDrop,
   readOnly = false,
+  initialViewport,
+  onViewportChange,
 }: {
   readOnly?: boolean;
   nodes: Node[];
@@ -42,16 +46,23 @@ export function BlueprintCanvas({
   onEdgesDelete?: (edges: Edge[]) => void;
   edgeDeletionDisabled?: boolean;
   onTemplateDrop?: (templateId: string, position: { x: number; y: number }) => void;
+  initialViewport?: Viewport;
+  onViewportChange?: (viewport: Viewport) => void;
 }) {
   const [edgeMenu, setEdgeMenu] = useState<{
     edge: Edge;
     position: { x: number; y: number };
   } | null>(null);
+  const [flow, setFlow] = useState<ReactFlowInstance<Node, Edge> | null>(null);
+  useEffect(() => {
+    if (flow && initialViewport) void flow.setViewport(initialViewport, { duration: 0 });
+  }, [flow, initialViewport]);
   return (
     <section className="canvas-region" aria-label="蓝图画布">
       <ReactFlow
         nodes={nodes}
         edges={edges}
+        onInit={setFlow}
         nodeTypes={nodeTypes}
         zoomOnDoubleClick={!readOnly && !onNodeDoubleClick}
         nodesDraggable={!readOnly}
@@ -70,6 +81,7 @@ export function BlueprintCanvas({
         }}
         onPaneClick={() => setEdgeMenu(null)}
         onMoveStart={() => setEdgeMenu(null)}
+        onMoveEnd={(_, viewport) => onViewportChange?.(viewport)}
         deleteKeyCode={readOnly || edgeDeletionDisabled ? null : ['Backspace', 'Delete']}
         onDragOver={(event) => {
           if (!readOnly && event.dataTransfer.types.includes('application/openocean-node-template')) {
@@ -85,7 +97,9 @@ export function BlueprintCanvas({
           const rect = event.currentTarget.getBoundingClientRect();
           onTemplateDrop?.(templateId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
         }}
-        fitView
+        onlyRenderVisibleElements={nodes.length > 100}
+        defaultViewport={initialViewport}
+        fitView={!initialViewport}
         minZoom={0.35}
         maxZoom={1.8}
       >

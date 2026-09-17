@@ -51,7 +51,8 @@ function FlowSocketColumn({ direction, sockets, node }: {
   return <div className={`flow-socket-column ${direction}`}>
     {sockets.map((socket) => {
       const isExec = (socket.socket_kind ?? 'data') === 'exec';
-      const handleId = socket.handle_id ?? '' ;
+      const handleId = socket.handle_id || ((socket.socket_kind ?? 'data') === 'exec'
+        ? socket.pin_id : `${socket.pin_id}::${socket.field_path}`);
       const connected = node.connectedHandles?.includes(handleId) ?? false;
       return <div className={`flow-socket-row ${isExec ? 'exec' : 'data'}`} key={socket.socket_id}>
         <Handle
@@ -59,6 +60,7 @@ function FlowSocketColumn({ direction, sockets, node }: {
           type={direction === 'input' ? 'target' : 'source'}
           position={direction === 'input' ? Position.Left : Position.Right}
           id={handleId}
+          data-handleid={handleId}
         />
         <span>{socket.display_name || socket.field_path || socket.pin_id}</span>
         {!isExec && direction === 'input' && !connected
@@ -94,7 +96,8 @@ function FlowFieldEditor({ node, socket }: {
       checked={Boolean(current)} disabled={node.disabled}
       onChange={(event) => commit(event.target.checked)} />;
   }
-  return <ValidatedFieldInput field={field} current={current} disabled={node.disabled} commit={commit} />;
+  return <ValidatedFieldInput field={field} current={current} disabled={node.disabled}
+    commit={commit} ariaLabel={label} />;
 }
 
 function socketField(socket: BlueprintSocketDescriptor): PortFieldView {

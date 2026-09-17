@@ -103,7 +103,7 @@ describe('ScratchNodeLibrary', () => {
       onExecutionModelChange={noop}
     />);
 
-    expect(screen.getAllByText('第三方 OOB 工具包').length).toBeGreaterThan(0);
+    expect(screen.getByRole('option', { name: /第三方 OOB 工具包/ })).toBeInTheDocument();
     expect(screen.getByText('OOB 数据源')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '数据源' })).toBeInTheDocument();
     expect(screen.queryByText('Entry')).not.toBeInTheDocument();

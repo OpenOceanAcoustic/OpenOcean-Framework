@@ -12,9 +12,9 @@ import { useGraphEditing } from './scratch/useGraphEditing';
 import { loadGraphPluginMetadata } from '../blueprint/loadPluginMetadata';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { type Node } from '@xyflow/react';
+import { type Node, type Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { bindSessionToAsset, createSession, createNodeFromTemplate, updatePluginReference, createFlowNode, fetchContract, getBlueprintDocument, inspectPlugin, installPlugin, listPlugins, loadInstalledSample, startDebugRun, startRun, validateGraph, type PluginInspectResponse, type ProjectAssetEntry } from '../api/client';
+import { bindSessionToAsset, createSession, createNodeFromTemplate, updatePluginReference, createFlowNode, fetchContract, getBlueprintDocument, getProjectAssetViewState, putProjectAssetViewState, inspectPlugin, installPlugin, listPlugins, loadInstalledSample, startDebugRun, startRun, validateGraph, type PluginInspectResponse, type ProjectAssetEntry, type ProjectAssetViewState } from '../api/client';
 import { payloadDraftsForNodes } from '../blueprint/schemaInterpreter';
 import { graphToReactFlow, pluginKey } from '../blueprint/toReactFlow';
 import { preflightBlueprint } from './blueprint/preflight';
@@ -55,6 +55,12 @@ export function ScratchStudio() {
     useEffect(() => () => navigationRequests.invalidate(), [navigationRequests]);
     const [pluginMetadata, setPluginMetadata] = useState<Record<string, PluginInspectResponse>>({});
     const [validationProblems, setValidationProblems] = useState<StudioProblem[]>([]);
+    const [localCallTrail, setLocalCallTrail] = useState<ProjectAssetEntry[]>([]);
+    const [assetViewStates, setAssetViewStates] = useState<Record<string, ProjectAssetViewState>>({});
+    const viewportSaveTimers = useRef<Record<string, number>>({});
+    useEffect(() => () => {
+        Object.values(viewportSaveTimers.current).forEach((timer) => window.clearTimeout(timer));
+    }, []);
     const { operationLog, setOperationLog, appendLog, appendError } = useOperationLog({});
     const { apkgPath, setApkgPath, selectedPluginId, setSelectedPluginId, selectedPluginVersion, setSelectedPluginVersion, pluginsQuery, nodeTemplatesQuery, selectedPlugin, installMutation, uploadMutation } = usePluginLibrary({ appendLog, appendError });
     const { activeRunId, setActiveRunId, eventSequence, setEventSequence, events, setEvents, snapshot, setSnapshot, report, setReport, previewMode, setPreviewMode, autoLoadedRunId, setAutoLoadedRunId, consoleLoadedRunId, setConsoleLoadedRunId, runQuery, eventsQuery, simulationQuery, traceQuery, pauseMutation, cancelMutation, resumeMutation, snapshotMutation, reportMutation, beginRun } = useRunObservation({ appendLog, dispatch, appendError });
@@ -84,6 +90,19 @@ export function ScratchStudio() {
         });
     }, [dispatch, graphRevision, project, sessionId]);
     useEffect(() => {
+        const assetId = studioState.activeAssetId;
+        if (!project || !assetId || assetId === 'scratch.local')
+            return;
+        setAssetViewStates((known) => {
+            const current = known[assetId];
+            if (!current || current.selected_node_id === studioState.selectedNodeId)
+                return known;
+            const next = { ...current, selected_node_id: studioState.selectedNodeId };
+            void putProjectAssetViewState(project.project_id, assetId, next).catch(appendError);
+            return { ...known, [assetId]: next };
+        });
+    }, [appendError, project, studioState.activeAssetId, studioState.selectedNodeId]);
+    useEffect(() => {
         if (!project || !studioState.activeAssetId || studioState.activeAssetId === 'scratch.local')
             return;
         const activeAsset = studioState.openAssets.find((asset) => asset.assetId === studioState.activeAssetId);
@@ -93,15 +112,18 @@ export function ScratchStudio() {
         void (async () => {
             try {
                 const document = await getBlueprintDocument(activeAsset.sessionId);
-                const [metadata, templates] = await Promise.all([
+                const [metadata, templates, viewState] = await Promise.all([
                     loadGraphPluginMetadata(document.graph, pluginMetadata),
                     loadNodeTemplatesForActivation(),
+                    getProjectAssetViewState(project.project_id, activeAsset.assetId),
                 ]);
                 if (canceled)
                     return;
                 setPluginMetadata((known) => ({ ...known, ...metadata }));
+                setAssetViewStates((known) => ({ ...known, [activeAsset.assetId]: viewState }));
                 const converted = activateDocument(activeAsset.sessionId, document, metadata, templates);
-                selectNode(converted.nodes[0]?.id ?? '');
+                selectNode(converted.nodes.some((node) => node.id === viewState.selected_node_id)
+                    ? viewState.selected_node_id : converted.nodes[0]?.id ?? '');
                 appendLog(`asset activated ${activeAsset.name}`);
             }
             catch (error) {
@@ -321,7 +343,7 @@ export function ScratchStudio() {
     function selectNode(nodeId: string) {
         dispatch({ type: 'node/select', nodeId });
     }
-    async function openProjectAsset(asset: ProjectAssetEntry) {
+    async function openProjectAsset(asset: ProjectAssetEntry, preserveCallTrail = false) {
         const isCurrent = navigationRequests.next();
         if (!project)
             return;
@@ -332,13 +354,15 @@ export function ScratchStudio() {
             await createSession(assetSession);
             await bindSessionToAsset(assetSession, project.project_id, asset.asset_id);
             const document = await getBlueprintDocument(assetSession);
-            const [metadata, templates] = await Promise.all([
+            const [metadata, templates, viewState] = await Promise.all([
                 loadGraphPluginMetadata(document.graph, pluginMetadata),
                 loadNodeTemplatesForActivation(),
+                getProjectAssetViewState(project.project_id, asset.asset_id),
             ]);
             if (!isCurrent())
                 return;
             setPluginMetadata((known) => ({ ...known, ...metadata }));
+            setAssetViewStates((known) => ({ ...known, [asset.asset_id]: viewState }));
             const converted = activateDocument(assetSession, document, metadata, templates);
             dispatch({ type: 'asset/open', asset: {
                     assetId: asset.asset_id,
@@ -348,12 +372,53 @@ export function ScratchStudio() {
                     revision: asset.revision,
                     digest: asset.content_digest,
                 } });
-            selectNode(converted.nodes[0]?.id ?? '');
+            selectNode(converted.nodes.some((node) => node.id === viewState.selected_node_id)
+                ? viewState.selected_node_id : converted.nodes[0]?.id ?? '');
+            if (!preserveCallTrail)
+                setLocalCallTrail([asset]);
             appendLog(`asset opened ${asset.display_name}`);
         }
         catch (error) {
             appendError(error);
         }
+    }
+    async function openLocalFunction(nodeId: string) {
+        const node = nodes.find((candidate) => candidate.id === nodeId);
+        const targetAssetId = String((node?.data as Partial<PluginNodeData> | undefined)?.targetAssetId ?? '');
+        const target = projectAssetsQuery.data?.assets.find((asset) => asset.asset_id === targetAssetId);
+        if (!target || target.asset_type !== 'function_blueprint')
+            return;
+        const current = projectAssetsQuery.data?.assets.find((asset) => asset.asset_id === studioState.activeAssetId);
+        setLocalCallTrail((trail) => {
+            const base = trail.length && trail.at(-1)?.asset_id === current?.asset_id
+                ? trail : current ? [current] : [];
+            return [...base, target];
+        });
+        await openProjectAsset(target, true);
+    }
+    async function openCallBreadcrumb(asset: ProjectAssetEntry, index: number) {
+        setLocalCallTrail((trail) => trail.slice(0, index + 1));
+        await openProjectAsset(asset, true);
+    }
+    function persistViewport(viewport: Viewport) {
+        if (!project || !studioState.activeAssetId || studioState.activeAssetId === 'scratch.local')
+            return;
+        const assetId = studioState.activeAssetId;
+        const current = assetViewStates[assetId] ?? {
+            viewport: { x: 0, y: 0, zoom: 1 }, collapsed_groups: [], expanded_nodes: [], selected_node_id: '',
+        };
+        if (Math.abs(current.viewport.x - viewport.x) < 0.001
+            && Math.abs(current.viewport.y - viewport.y) < 0.001
+            && Math.abs(current.viewport.zoom - viewport.zoom) < 0.0001
+            && current.selected_node_id === studioState.selectedNodeId)
+            return;
+        const next = { ...current, viewport, selected_node_id: studioState.selectedNodeId };
+        setAssetViewStates((known) => ({ ...known, [assetId]: next }));
+        window.clearTimeout(viewportSaveTimers.current[assetId]);
+        viewportSaveTimers.current[assetId] = window.setTimeout(() => {
+            delete viewportSaveTimers.current[assetId];
+            void putProjectAssetViewState(project.project_id, assetId, next).catch(appendError);
+        }, 150);
     }
     async function navigateToLocation(location: CompositeLocation) {
         const target = projectAssetsQuery.data?.assets.find((asset) => asset.asset_id === location.assetId);
@@ -447,8 +512,19 @@ export function ScratchStudio() {
     return (<StudioShell commandBar={<Toolbar onValidate={() => validateMutation.mutate()} onRun={() => runMutation.mutate()} onDebug={() => debugRunMutation.mutate()} onDebugContinue={() => debugActionMutation.mutate('continue')} onStepInto={() => debugActionMutation.mutate('step-into')} onStepOver={() => debugActionMutation.mutate('step-over')} onStepEvent={() => debugActionMutation.mutate('step-event')} onPause={() => pauseMutation.mutate()} onCancel={() => cancelMutation.mutate()} onResume={() => resumeMutation.mutate()} onUndo={() => undoMutation.mutate()} onRedo={() => redoMutation.mutate()} validateDisabled={Boolean(compositeView) || !sessionId || validateMutation.isPending} runDisabled={graphEditDisabled || !sessionId || runMutation.isPending} debugDisabled={!sessionId || debugRunMutation.isPending || graphEditDisabled} debugControlDisabled={debugState !== 'paused' || debugActionMutation.isPending} pauseDisabled={run?.lifecycle !== 'running' || pauseMutation.isPending} cancelDisabled={!run || !ownsRunAdmission(run) || cancelMutation.isPending} resumeDisabled={needsReconciliation(run) || run?.lifecycle !== 'paused' || resumeMutation.isPending} undoDisabled={!project || graphEditDisabled || undoMutation.isPending} redoDisabled={!project || graphEditDisabled || redoMutation.isPending} workspaceLabel={project?.name ?? '临时工作区'}/>} projectExplorer={<ProjectExplorer projectRoot={projectRoot} project={project} assets={projectAssetsQuery.data?.assets ?? []} busy={isBusy || projectAssetsQuery.isLoading} onProjectRootChange={setProjectRoot} onCreateProject={(name) => createProjectMutation.mutate(name)} onOpenProject={() => openProjectMutation.mutate()} onCreateAsset={(name, type) => createAssetMutation.mutate({ name, type })} onOpenAsset={(asset) => void openProjectAsset(asset)} onPublishAsset={(asset) => {
                 setCompositeView(null);
                 setCompositePublishAsset(asset);
+            }} onFunctionContractUpdated={async () => {
+                await Promise.all([projectAssetsQuery.refetch(), nodeTemplatesQuery.refetch(), projectHistoryQuery.refetch()]);
+                await refreshProjectAssetDocument();
             }}/>} nodeLibrary={<ScratchNodeLibrary apkgPath={apkgPath} sessionId={sessionId} plugins={pluginsQuery.data?.packages ?? []} templates={nodeTemplatesQuery.data?.templates.filter((item) => item.category !== 'compatibility') ?? []} selectedPluginKey={pluginKey(selectedPluginId, selectedPluginVersion)} busy={isBusy || Boolean(compositeView)} graphEditDisabled={graphEditDisabled} executionModel={executionModel} onApkgPathChange={setApkgPath} onSessionIdChange={setSessionId} onPluginSelect={(pluginId, pluginVersion) => { setSelectedPluginId(pluginId); setSelectedPluginVersion(pluginVersion); }} onUpload={(files) => uploadMutation.mutate(files)} onInstall={() => installMutation.mutate()} onCreateSession={() => sessionMutation.mutate()} onLoadSample={() => loadSampleMutation.mutate()} onReload={() => void reloadCurrentDocument()} onTemplateAdd={(templateId) => createTemplateNodeMutation.mutate({ templateId, x: 160, y: 140 })} onValidate={() => validateMutation.mutate()} onRunAll={runAll} onExecutionModelChange={(value) => void changeExecutionModel(value)}/>} editor={<div className="studio-canvas-stack">
-          {compositeView ? <CompositeExplorer key={`${compositeView.inspection.plugin_id}@${compositeView.inspection.plugin_version}`} initial={compositeView} nodeTypes={nodeTypes} nodeTemplates={nodeTemplatesQuery.data?.templates ?? []} pluginMetadata={pluginMetadata} projectAvailable={Boolean(project)} busy={isBusy} location={compositeLocation} onClose={() => setCompositeView(null)} onDerive={(inspection) => deriveCompositeMutation.mutate(inspection)} onBuild={(inspection, draft) => buildCompositeMutation.mutate({ inspection, draft })}/> : <BlueprintCanvas nodes={flowNodes} readOnly={graphEditDisabled} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeSelect={selectNode} onNodeDragStop={(node) => void persistNodePosition(node)} onConnect={(connection) => void connectFields(connection)} onEdgesDelete={(deletedEdges) => void deleteConnections(deletedEdges)} edgeDeletionDisabled={graphEditDisabled} onTemplateDrop={(templateId, position) => createTemplateNodeMutation.mutate({ templateId, ...position })}/>}
+          {!compositeView && localCallTrail.length > 0 ? <nav className="local-call-breadcrumbs" aria-label="函数调用路径">
+            {localCallTrail.map((asset, index) => <span key={`${asset.asset_id}:${index}`}>
+              {index > 0 ? <span aria-hidden="true">/</span> : null}
+              <button type="button" disabled={asset.asset_id === studioState.activeAssetId}
+                onClick={() => void openCallBreadcrumb(asset, index)}>{asset.display_name}</button>
+            </span>)}
+            {localCallTrail.length >= 16 ? <strong role="status">调用导航已达 16 层；运行时上限为 64 层</strong> : null}
+          </nav> : null}
+          {compositeView ? <CompositeExplorer key={`${compositeView.inspection.plugin_id}@${compositeView.inspection.plugin_version}`} initial={compositeView} nodeTypes={nodeTypes} nodeTemplates={nodeTemplatesQuery.data?.templates ?? []} pluginMetadata={pluginMetadata} projectAvailable={Boolean(project)} busy={isBusy} location={compositeLocation} onClose={() => setCompositeView(null)} onDerive={(inspection) => deriveCompositeMutation.mutate(inspection)} onBuild={(inspection, draft) => buildCompositeMutation.mutate({ inspection, draft })}/> : <BlueprintCanvas key={studioState.activeAssetId} nodes={flowNodes} readOnly={graphEditDisabled} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeSelect={selectNode} onNodeDoubleClick={(nodeId) => void openLocalFunction(nodeId)} onNodeDragStop={(node) => void persistNodePosition(node)} onConnect={(connection) => void connectFields(connection)} onEdgesDelete={(deletedEdges) => void deleteConnections(deletedEdges)} edgeDeletionDisabled={graphEditDisabled} initialViewport={assetViewStates[studioState.activeAssetId]?.viewport} onViewportChange={persistViewport} onTemplateDrop={(templateId, position) => createTemplateNodeMutation.mutate({ templateId, ...position })}/>}
           {compositePublishAsset ? <CompositePublishPanel asset={compositePublishAsset} publicPortCandidates={compositePublicPortCandidates(nodes, compositePublishAsset.asset_id)} busy={isBusy} onClose={() => setCompositePublishAsset(null)} onPublish={(draft) => publishCompositeMutation.mutate(draft)}/> : null}
         </div>} inspector={<>
         {selectedNode && typeof selectedNode.data.pluginId === 'string' ? <PluginReferencePanel key={selectedNode.id} nodeId={selectedNode.id} pluginId={selectedNode.data.pluginId} version={String(selectedNode.data.pluginVersion ?? '')} templates={nodeTemplatesQuery.data?.templates ?? []} connectionCount={edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id).length} disabled={graphEditDisabled || updateReferenceMutation.isPending} onUpdate={(templateId) => updateReferenceMutation.mutate(templateId)}/> : null}

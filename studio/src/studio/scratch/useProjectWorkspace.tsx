@@ -52,7 +52,7 @@ export function useProjectWorkspace({ refreshProjectAssetDocument, dispatch, app
             const request: {
                 asset_type: ProjectAssetEntry['asset_type'];
                 display_name: string;
-                language?: Record<string, unknown>;
+                language?: import('../../api/client').BlueprintLanguageContract;
             } = {
                 asset_type: type,
                 display_name: name,

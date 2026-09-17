@@ -9,6 +9,7 @@ import type { NodeRuntimeState } from '../studio/runtimeStatus';
 import { fieldLabel, groupLabel, runtimeStateLabel } from '../i18n/zh-CN';
 import { NodeDeleteButton, type NodeDeleteAction } from './NodeDeleteButton';
 import type { BlueprintSocketDescriptor } from '../api/client';
+import { useState } from 'react';
 
 export interface PortFieldView {
   form?: ParameterForm;
@@ -67,6 +68,7 @@ export interface PluginNodeData extends NodeDeleteAction {
   pluginId?: string;
   pluginVersion?: string;
   packageExecutionKind?: string;
+  targetAssetId?: string;
   inputs: PortView[];
   outputs: PortView[];
   parameters?: PortView[];
@@ -82,6 +84,7 @@ export interface PluginNodeData extends NodeDeleteAction {
 
 export function PluginNode({ data, selected }: NodeProps) {
   const node = data as unknown as PluginNodeData;
+  const [parametersOpen, setParametersOpen] = useState(false);
   return (
     <div className={selected ? 'plugin-node selected' : 'plugin-node'}
       onDoubleClick={(event) => {
@@ -109,9 +112,12 @@ export function PluginNode({ data, selected }: NodeProps) {
         <PortColumn direction="output" node={node} ports={node.outputs ?? []} />
       </div>
       <CommonParameters node={node} />
-      {node.parameters?.length ? <details className="node-parameters nodrag" onDoubleClick={event => event.stopPropagation()}>
-        <summary>{node.cardParameters ? '高级设置' : '参数设置'}</summary>
-        {node.parameters.map((port) => <FieldGroups key={port.id} direction="input" node={node} port={port} startOpen />)}
+      {node.parameters?.length ? <details className="node-parameters nodrag" open={parametersOpen}
+        onDoubleClick={event => event.stopPropagation()}>
+        <summary onClick={(event) => { event.preventDefault(); setParametersOpen((open) => !open); }}>
+          {node.cardParameters ? '高级设置' : '参数设置'}
+        </summary>
+        {parametersOpen ? node.parameters.map((port) => <FieldGroups key={port.id} direction="input" node={node} port={port} startOpen />) : null}
       </details> : null}
       {node.manifestNodeId ? <div className="plugin-node-foot">{node.manifestNodeId}</div> : null}
     </div>
@@ -136,14 +142,15 @@ function ExecSocketGroup({ direction, sockets, connectedHandles }: {
 }) {
   return <div className={`plugin-exec-group ${direction}`}>
     {sockets.map((socket) => {
-      const connected = connectedHandles.has(socket.handle_id ?? '');
+      const handleId = socket.handle_id || socket.pin_id;
+      const connected = connectedHandles.has(handleId);
       const failure = direction === 'output' && socket.outcome_class === 'failure';
       return <div className={`plugin-exec-socket${failure ? ' failure-outcome' : ''}${connected ? ' connected' : ''}`}
         key={socket.socket_id}>
       <Handle className="exec-handle"
         type={direction === 'input' ? 'target' : 'source'}
         position={direction === 'input' ? Position.Left : Position.Right}
-        id={socket.handle_id} />
+        id={handleId} data-handleid={handleId} />
       <span>{socket.display_name || socket.pin_id}</span>
       {failure ? <small className="failure-route-badge">
         {connected ? '失败 → 已连接' : '默认失败路由 → 图失败'}
@@ -161,19 +168,28 @@ function PortColumn({ direction, node, ports }: {
       {ports.length === 0 ? <div className="port-empty">无</div> : ports.map((port, index) => (
         <div className="port-row" key={port.id}>
           <div className="port-label">
-            {port.wholeObject ? <Handle className="contract-port-handle" aria-label={`${direction} ${port.id}`}
+          {port.wholeObject ? <Handle className="contract-port-handle" aria-label={`${direction} ${port.id}`}
               type={direction === "input" ? "target" : "source"}
-              position={direction === "input" ? Position.Left : Position.Right} id={port.handleId} /> : null}
+              position={direction === "input" ? Position.Left : Position.Right} id={port.handleId}
+              data-handleid={port.handleId} /> : null}
             <strong>{port.label}</strong><span>{port.schemaId}</span>
           </div>
-          {port.wholeObject ? node.cardParameters ? null : <details className="contract-port-fields nodrag">
-            <summary>查看契约字段</summary>
-            <FieldGroups direction={direction} node={node} port={port} startOpen={false} />
-          </details> : <FieldGroups direction={direction} node={node} port={port} startOpen={index === 0} />}
+          {port.wholeObject ? node.cardParameters ? null : <CollapsedPortFields direction={direction} node={node} port={port} />
+            : <FieldGroups direction={direction} node={node} port={port} startOpen={index === 0} />}
         </div>
       ))}
     </div>
   );
+}
+
+function CollapsedPortFields({ direction, node, port }: {
+  direction: 'input' | 'output'; node: PluginNodeData; port: PortView;
+}) {
+  const [open, setOpen] = useState(false);
+  return <details className="contract-port-fields nodrag" open={open}>
+    <summary onClick={(event) => { event.preventDefault(); setOpen((value) => !value); }}>查看契约字段</summary>
+    {open ? <FieldGroups direction={direction} node={node} port={port} startOpen={false} /> : null}
+  </details>;
 }
 
 function FieldGroups({ direction, node, port, startOpen }: {
@@ -252,12 +268,13 @@ function FieldRows({ direction, node, port, fields }: {
   direction: 'input' | 'output'; node: PluginNodeData; port: PortView; fields: PortFieldView[];
 }) {
   return <div className="field-rows">{fields.map((field) => {
-    const connected = node.connectedHandles?.includes(field.handleId ?? '') ?? false;
+    const handleId = field.handleId || `${port.id}::${field.id}`;
+    const connected = node.connectedHandles?.includes(handleId) ?? false;
     return <div className={fieldRowClass(field, connected)} key={`${port.id}:${field.id}`}>
       {field.connectable ? <Handle className="field-handle"
         type={direction === 'input' ? 'target' : 'source'}
         position={direction === 'input' ? Position.Left : Position.Right}
-        id={field.handleId ?? ''} /> : null}
+        id={handleId} data-handleid={handleId} /> : null}
       <span title={field.description || field.id}>
         {fieldLabel(field.id) === field.id ? field.label : fieldLabel(field.id)}
       </span>

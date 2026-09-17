@@ -44,6 +44,7 @@ test('real Service preserves nested package identities through browsing, derivat
   const derivedSession = await page.getByLabel('会话', { exact: true }).inputValue();
   const sum = page.getByTestId('rf__node-Example.CoreChain.Sum');
   await page.locator('.react-flow__controls-fitview').click();
+  await sum.locator('.node-title-line > strong').click();
   await editField(page, sum, 'lhs', '41');
   await editField(page, sum, 'rhs', '1');
   const saved = await api(page, 'GET', `/projects/${project.project_id}/assets/${fixtures.cAsset}`);
@@ -234,9 +235,14 @@ async function seedPackages(page: Page) {
   const cAsset = randomUUID(); const bAsset = randomUUID(); const aAsset = randomUUID();
   let dependency = await template(page, 'openocean.example.core_chain', '1.0.0', 'Example.CoreChain.Sum');
   for (const [asset, pluginId, name] of [[cAsset, cId, 'Nested C'], [bAsset, bId, 'Nested B'], [aAsset, aId, 'Nested A']]) {
+    const dependencyOutput = dependency.sockets.find((socket: any) =>
+      socket.pin_id === 'output' && socket.socket_kind === 'data' && socket.field_path === 'result');
+    if (pluginId === cId && !dependencyOutput) throw new Error('CoreChain output socket is missing');
     await api(page, 'POST', `/projects/${project.project_id}/assets`, {
       asset_id: asset, asset_type: pluginId === cId ? 'function_blueprint' : 'workflow_blueprint', display_name: name,
-      ...(pluginId === cId ? { language: { callable: { kind: 'procedure', signature_id: 'e2e.nested.c', version: 1, parameters: [] },
+      ...(pluginId === cId ? { language: { callable: { kind: 'procedure', signature_id: 'e2e.nested.c', version: 1,
+        parameters: [{ id: 'result', direction: 'output', schema_id: dependencyOutput.schema_id,
+          type_id: dependencyOutput.type_id, required: false }] },
         state_cells: [], interface_methods: [], interface_bindings: [] } } : {}),
     });
     const session = `seed.${asset}`;
@@ -246,14 +252,15 @@ async function seedPackages(page: Page) {
     const nodeId = created.created_node_id;
     if (pluginId === cId) {
       for (const [field, value] of [['lhs', 20], ['rhs', 22]]) await api(page, 'PUT', `/sessions/${session}/graph/nodes/${nodeId}/fields`, { pin_id: 'input', field_path: field, value });
-      const outputPin = created.graph_json.nodes.find((n: any) => n.id === nodeId).outputs.find((p: any) => p.id === 'output');
       const current = await api(page, 'GET', `/sessions/${session}/graph`);
       await api(page, 'PATCH', `/sessions/${session}/graph`, { expected_revision: current.graph_revision, operations: [
-        { kind: 'add_node', node: { id: 'Function.Return', manifest_node_id: 'Builtin.Language', display_name: 'Return',
-          language: { kind: 'return' }, inputs: [{ ...outputPin, id: 'result', direction: 'input' }], outputs: [],
-          metadata: { position_x: 650, position_y: 100 } } },
+        { kind: 'remove_edge', edge_id: 'language.default-flow' },
         { kind: 'add_edge', edge: { id: 'sum.to.return', from_node_id: nodeId, from_pin_id: 'output',
-          to_node_id: 'Function.Return', to_pin_id: 'result', kind: 'data' } },
+          to_node_id: 'language.return', to_pin_id: 'result', kind: 'data' } },
+        { kind: 'add_edge', edge: { id: 'entry.to.sum', from_node_id: 'language.entry', from_pin_id: 'out',
+          to_node_id: nodeId, to_pin_id: 'in', kind: 'exec' } },
+        { kind: 'add_edge', edge: { id: 'sum.to.exit', from_node_id: nodeId, from_pin_id: 'done',
+          to_node_id: 'language.return', to_pin_id: 'in', kind: 'exec' } },
       ] });
     }
     if (pluginId === bId) await api(page, 'POST', `/sessions/${session}/graph/socket-sink`, {
@@ -263,7 +270,7 @@ async function seedPackages(page: Page) {
       public_pin_id: 'output', direction: 'output', kind: 'data',
       schema_id: dependency.sockets.find((s: any) => s.pin_id === 'output').schema_id,
       type_id: created.graph_json.nodes.find((n: any) => n.id === nodeId).outputs.find((p: any) => p.id === 'output').type_id,
-      internal_asset_id: asset, internal_node_id: 'Function.Return', internal_pin_id: 'result', field_path: '',
+      internal_asset_id: asset, internal_node_id: 'language.return', internal_pin_id: 'result', field_path: '',
     }] : [];
     const archive = await publish(page, project.project_id, asset, pluginId, '1.0.0', name, bindings);
     await api(page, 'POST', '/plugins/install', { apkg_path: archive });
@@ -302,7 +309,7 @@ async function openComposite(page: Page, name: string, pluginId: string) {
     .getByRole('button', { name: new RegExp(`${pluginId.replaceAll('.', '\\.')}@1.0.0`) })).toHaveAttribute('aria-current', 'page');
 }
 async function editField(page: Page, node: ReturnType<Page['locator']>, field: string, value: string) {
-  const input = node.locator(`[data-handleid="input::${field}"]`).locator('..').locator('input');
+  const input = node.getByRole('spinbutton', { name: field });
   await input.fill(value); await input.press('Tab');
   await expect(output(page)).toContainText(`field updated Example.CoreChain.Sum.${field}`);
 }

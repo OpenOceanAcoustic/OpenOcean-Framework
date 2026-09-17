@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { parseJsonInput } from '../blueprint/jsonInput';
 import type { PortFieldView } from './PluginNode';
 
-export function ValidatedFieldInput({ field, current, disabled, commit }: {
+export function ValidatedFieldInput({ field, current, disabled, commit, ariaLabel }: {
   field: PortFieldView; current: unknown; disabled?: boolean; commit: (value: unknown) => void;
+  ariaLabel?: string;
 }) {
   const display = (value: unknown) => typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
   const [text, setText] = useState(display(current));
@@ -29,7 +30,7 @@ export function ValidatedFieldInput({ field, current, disabled, commit }: {
       setError(''); commit(value);
     } catch (reason) { setError(reason instanceof Error ? reason.message : '输入无效'); }
   };
-  return <div><input className="node-field-editor nodrag" aria-label={field.id}
+  return <div><input className="node-field-editor nodrag" aria-label={ariaLabel ?? field.id}
     type={field.widget === 'number' || ['float64', 'int64'].includes(field.type) ? 'number' : 'text'}
     min={field.min ?? undefined} max={field.max ?? undefined} step={field.type === 'int64' ? 1 : 'any'}
     aria-invalid={!!error} value={text} disabled={disabled}

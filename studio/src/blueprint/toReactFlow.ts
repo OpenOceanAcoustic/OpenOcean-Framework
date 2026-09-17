@@ -123,7 +123,7 @@ export function graphToReactFlow(
         targetHandle: targetPin ? handles.register(targetPin, []) : undefined,
         label: sourcePin && targetPin ? `${sourcePin} -> ${targetPin}` : undefined,
         className: edgeKind === 'exec' ? 'exec-edge' : undefined,
-        animated: edgeKind !== 'exec',
+        animated: false,
         data: { backendEdgeId, edgeKind },
       });
       return;
@@ -142,7 +142,7 @@ export function graphToReactFlow(
         label: sourceField && targetField
           ? `${sourceField} -> ${targetField}`
           : sourcePin && targetPin ? `${sourcePin} -> ${targetPin}` : undefined,
-        animated: true,
+        animated: false,
         data: { backendEdgeId },
       });
     });
@@ -192,6 +192,7 @@ function pluginNodeData(
     pluginId: node.plugin_id,
     pluginVersion: node.plugin_version,
     packageExecutionKind: template?.package_execution_kind,
+    targetAssetId: (node.language as { target_asset_id?: string } | undefined)?.target_asset_id,
     inputs: portsWithFields(node.inputs ?? [], metadata, template?.sockets),
     outputs: portsWithFields(node.outputs ?? [], metadata, template?.sockets),
     parameters: [...new Set(template?.sockets.filter(s => s.socket_kind === "parameter").map(s => s.pin_id))]

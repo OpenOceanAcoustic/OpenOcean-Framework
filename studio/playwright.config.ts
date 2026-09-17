@@ -19,5 +19,10 @@ export default defineConfig({
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: !process.env.OPENOCEAN_STUDIO_E2E_PORT && !process.env.CI,
     timeout: 120_000,
+    env: {
+      VITE_OPENOCEAN_STARTUP_PROJECT: '',
+      VITE_OPENOCEAN_STARTUP_PROJECT_ID: '',
+      VITE_OPENOCEAN_STARTUP_ASSET: '',
+    },
   },
 });

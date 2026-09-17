@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { graphToReactFlow } from './toReactFlow';
 import type { SocketHandleRegistry } from './fieldPath';
-import type { BlueprintNodeTemplate } from '../api/client';
+import type { BlueprintNodeTemplate, OpenOceanGraph } from '../api/client';
+import munkRegression from '../fixtures/munk-12-node-15-edge.blueprint.json';
 
 describe('graphToReactFlow', () => {
   it('represents an empty Blueprint as an empty canvas', () => {
@@ -193,5 +194,46 @@ describe('graphToReactFlow', () => {
     expect(converted.nodes).toHaveLength(96);
     expect(converted.nodes[95]?.data).toMatchObject({ typeLabel: 'Node 95' });
     expect(identityReads).toBeLessThan(1500);
+  });
+
+  it('converts one active 500-node and 1000-edge asset within the interaction budget', () => {
+    const nodes = Array.from({ length: 500 }, (_, index) => ({
+      id: `node-${index}`,
+      manifest_node_id: 'Test.Node',
+      plugin_id: 'test.plugin',
+      plugin_version: '1',
+      inputs: [{ id: 'in' }],
+      outputs: [{ id: 'out' }],
+    }));
+    const edges = Array.from({ length: 1000 }, (_, index) => ({
+      id: `edge-${index}`,
+      from_node_id: `node-${index % 500}`,
+      from_pin_id: 'out',
+      to_node_id: `node-${(index * 17 + 1) % 500}`,
+      to_pin_id: 'in',
+      kind: 'data',
+    }));
+
+    const started = performance.now();
+    const converted = graphToReactFlow({ id: 'large-active-asset', nodes, edges });
+    const elapsed = performance.now() - started;
+
+    expect(converted.nodes).toHaveLength(500);
+    expect(converted.edges).toHaveLength(1000);
+    expect(converted.edges.every((edge) => edge.animated === false)).toBe(true);
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
+  it('preserves the 12-node/15-edge Munk regression graph and every whole-port wire', () => {
+    const converted = graphToReactFlow(munkRegression.graph as OpenOceanGraph);
+
+    expect(converted.nodes).toHaveLength(12);
+    expect(converted.edges).toHaveLength(15);
+    expect(converted.edges.every((edge) => edge.animated === false)).toBe(true);
+    expect(converted.edges.every((edge) => Boolean(edge.sourceHandle) && Boolean(edge.targetHandle)))
+      .toBe(true);
+    expect(converted.nodes.find((node) => node.id === 'view')?.data).toMatchObject({
+      manifestNodeId: 'marine.view.transmission_loss',
+    });
   });
 });

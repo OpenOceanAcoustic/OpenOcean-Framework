@@ -58,7 +58,7 @@ export function preflightBlueprint(nodes: Node[], edges: Edge[]): BlueprintPrefl
       const payload = isRecord(data.payload) ? data.payload : {};
       for (const socket of data.sockets ?? []) {
         if (socket.direction !== 'input' || (socket.socket_kind ?? 'data') === 'exec') continue;
-        const handleId = socket.handle_id ?? '';
+        const handleId = socket.handle_id || socketHandleId(socket);
         const connected = targetCounts.get(node.id)?.has(handleId) ?? false;
         const value = readPath(payload, socket.path ?? legacyFieldPath(socket.field_path));
         if (socket.required && !connected && !hasValue(value) && !socket.has_default && !socket.default_value) {
@@ -84,7 +84,7 @@ export function preflightBlueprint(nodes: Node[], edges: Edge[]): BlueprintPrefl
     const payload = isRecord(data.payload) ? data.payload : {};
     for (const port of data.inputs) {
       for (const field of port.fields) {
-        const connected = targetCounts.get(node.id)?.has(field.handleId ?? '') ?? false;
+        const connected = targetCounts.get(node.id)?.has(field.handleId || `${port.id}::${field.id}`) ?? false;
         const value = readPath(payload, field.path ?? legacyFieldPath(field.id));
         if (field.required && !connected && !hasValue(value) && !hasSchemaDefault(field)) {
           problems.push({
@@ -116,7 +116,7 @@ function socketIds(node: Node, direction: 'input' | 'output'): Set<string> {
   if (Array.isArray(data.sockets)) {
     return new Set(data.sockets
       .filter((socket) => socket.direction === direction)
-      .map((socket) => socket.handle_id ?? ''));
+      .map(socketHandleId));
   }
   const ports = (direction === 'input' ? data.inputs : data.outputs) as PortView[] | undefined;
   const ids = new Set<string>();
@@ -128,7 +128,7 @@ function socketIds(node: Node, direction: 'input' | 'output'): Set<string> {
   }
   for (const port of ports ?? []) {
     if (port.handleId) ids.add(port.handleId);
-    for (const field of port.fields) if (field.handleId) ids.add(field.handleId);
+    for (const field of port.fields) ids.add(field.handleId || `${port.id}::${field.id}`);
   }
   return ids;
 }
@@ -138,7 +138,14 @@ function hasValue(value: unknown): boolean {
 }
 
 function hasSchemaDefault(field: PortFieldView): boolean {
-  return field.defaultData !== undefined;
+  return field.defaultData !== undefined
+    || (field.defaultValue !== undefined && field.defaultValue !== '');
+}
+
+function socketHandleId(socket: FlowNodeData['sockets'][number]): string {
+  if (socket.handle_id) return socket.handle_id;
+  return (socket.socket_kind ?? 'data') === 'exec'
+    ? socket.pin_id : `${socket.pin_id}::${socket.field_path}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
