@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import field_validator, BaseModel, ConfigDict, Field
 
@@ -28,7 +28,77 @@ class AssetListResponse(BaseModel):
 
 class AssetResponse(BaseModel):
     ok: bool = True
-    asset: dict[str, Any]
+    asset: "BlueprintAssetPayload"
+
+
+class FunctionParameterModel(BaseModel):
+    id: str = Field(min_length=1)
+    direction: Literal["input", "output"] = "input"
+    schema_id: str = Field(min_length=1)
+    type_id: str = Field(min_length=1)
+    required: bool = False
+    default_value: Any | None = None
+
+
+class FunctionSignatureModel(BaseModel):
+    kind: Literal["none", "pure_function", "procedure", "event_handler"] = "none"
+    signature_id: str = ""
+    version: int = Field(default=1, ge=1)
+    parameters: list[FunctionParameterModel] = Field(default_factory=list)
+
+
+class StateCellModel(BaseModel):
+    id: str = Field(min_length=1)
+    schema_id: str = Field(min_length=1)
+    type_id: str = Field(min_length=1)
+    default_value: Any
+    max_bytes: int = Field(default=1024 * 1024, ge=1, le=1024 * 1024)
+
+
+class InterfaceMethodModel(BaseModel):
+    method_id: str = Field(min_length=1)
+    kind: Literal["function", "event"] = "function"
+    signature: FunctionSignatureModel
+
+
+class InterfaceBindingModel(BaseModel):
+    interface_asset_id: str = Field(min_length=1)
+    method_id: str = Field(min_length=1)
+    implementation_asset_id: str = Field(min_length=1)
+
+
+class BlueprintLanguageContractModel(BaseModel):
+    callable: FunctionSignatureModel = Field(default_factory=FunctionSignatureModel)
+    state_cells: list[StateCellModel] = Field(default_factory=list)
+    interface_methods: list[InterfaceMethodModel] = Field(default_factory=list)
+    interface_bindings: list[InterfaceBindingModel] = Field(default_factory=list)
+
+
+class BlueprintAssetPayload(BaseModel):
+    asset_id: str
+    asset_type: Literal["workflow_blueprint", "function_blueprint", "blueprint_interface"]
+    display_name: str
+    document: dict[str, Any]
+    language: BlueprintLanguageContractModel
+    dependencies: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CanvasViewportModel(BaseModel):
+    x: float = 0.0
+    y: float = 0.0
+    zoom: float = Field(default=1.0, ge=0.05, le=8.0)
+
+
+class ProjectAssetViewStateModel(BaseModel):
+    viewport: CanvasViewportModel = Field(default_factory=CanvasViewportModel)
+    collapsed_groups: list[str] = Field(default_factory=list)
+    expanded_nodes: list[str] = Field(default_factory=list)
+    selected_node_id: str = ""
+
+
+class ProjectAssetViewStateResponse(BaseModel):
+    ok: bool = True
+    state: ProjectAssetViewStateModel
 
 
 class CreateBlueprintAssetRequest(BaseModel):
@@ -36,7 +106,7 @@ class CreateBlueprintAssetRequest(BaseModel):
     asset_type: str = Field(pattern="^(workflow_blueprint|function_blueprint|blueprint_interface)$")
     display_name: str = Field(min_length=1)
     relative_path: str | None = None
-    language: dict[str, Any] | None = None
+    language: BlueprintLanguageContractModel | None = None
     author: str = "fastapi"
     expected_sequence: int | None = Field(default=None, ge=0)
 
@@ -49,7 +119,7 @@ class UpdateBlueprintAssetRequest(BaseModel):
 
 
 class UpdateBlueprintLanguageRequest(BaseModel):
-    language: dict[str, Any]
+    language: BlueprintLanguageContractModel
     author: str = "fastapi"
     expected_revision: int | None = Field(default=None, ge=0)
 

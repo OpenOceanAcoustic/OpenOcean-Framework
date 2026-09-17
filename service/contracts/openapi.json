@@ -231,9 +231,7 @@
       "AssetResponse": {
         "properties": {
           "asset": {
-            "additionalProperties": true,
-            "title": "Asset",
-            "type": "object"
+            "$ref": "#/components/schemas/BlueprintAssetPayload"
           },
           "ok": {
             "default": true,
@@ -256,6 +254,52 @@
           }
         },
         "title": "AuthorRequest",
+        "type": "object"
+      },
+      "BlueprintAssetPayload": {
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "asset_type": {
+            "enum": [
+              "workflow_blueprint",
+              "function_blueprint",
+              "blueprint_interface"
+            ],
+            "title": "Asset Type",
+            "type": "string"
+          },
+          "dependencies": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "document": {
+            "additionalProperties": true,
+            "title": "Document",
+            "type": "object"
+          },
+          "language": {
+            "$ref": "#/components/schemas/BlueprintLanguageContractModel"
+          }
+        },
+        "required": [
+          "asset_id",
+          "asset_type",
+          "display_name",
+          "document",
+          "language"
+        ],
+        "title": "BlueprintAssetPayload",
         "type": "object"
       },
       "BlueprintDocumentResponse": {
@@ -307,6 +351,36 @@
           "graph_json"
         ],
         "title": "BlueprintDocumentResponse",
+        "type": "object"
+      },
+      "BlueprintLanguageContractModel": {
+        "properties": {
+          "callable": {
+            "$ref": "#/components/schemas/FunctionSignatureModel"
+          },
+          "interface_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/InterfaceBindingModel"
+            },
+            "title": "Interface Bindings",
+            "type": "array"
+          },
+          "interface_methods": {
+            "items": {
+              "$ref": "#/components/schemas/InterfaceMethodModel"
+            },
+            "title": "Interface Methods",
+            "type": "array"
+          },
+          "state_cells": {
+            "items": {
+              "$ref": "#/components/schemas/StateCellModel"
+            },
+            "title": "State Cells",
+            "type": "array"
+          }
+        },
+        "title": "BlueprintLanguageContractModel",
         "type": "object"
       },
       "BlueprintNodeTemplate": {
@@ -797,6 +871,29 @@
           "package_path"
         ],
         "title": "BuildPluginResponse",
+        "type": "object"
+      },
+      "CanvasViewportModel": {
+        "properties": {
+          "x": {
+            "default": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "default": 0.0,
+            "title": "Y",
+            "type": "number"
+          },
+          "zoom": {
+            "default": 1.0,
+            "maximum": 8.0,
+            "minimum": 0.05,
+            "title": "Zoom",
+            "type": "number"
+          }
+        },
+        "title": "CanvasViewportModel",
         "type": "object"
       },
       "CatalogDiagnostic": {
@@ -1534,14 +1631,12 @@
           "language": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/BlueprintLanguageContractModel"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Language"
+            ]
           },
           "relative_path": {
             "anyOf": [
@@ -2073,6 +2168,90 @@
         "title": "FileContentResponse",
         "type": "object"
       },
+      "FunctionParameterModel": {
+        "properties": {
+          "default_value": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Value"
+          },
+          "direction": {
+            "default": "input",
+            "enum": [
+              "input",
+              "output"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "schema_id": {
+            "minLength": 1,
+            "title": "Schema Id",
+            "type": "string"
+          },
+          "type_id": {
+            "minLength": 1,
+            "title": "Type Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "schema_id",
+          "type_id"
+        ],
+        "title": "FunctionParameterModel",
+        "type": "object"
+      },
+      "FunctionSignatureModel": {
+        "properties": {
+          "kind": {
+            "default": "none",
+            "enum": [
+              "none",
+              "pure_function",
+              "procedure",
+              "event_handler"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/FunctionParameterModel"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "signature_id": {
+            "default": "",
+            "title": "Signature Id",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "title": "FunctionSignatureModel",
+        "type": "object"
+      },
       "GraphMutationResponse": {
         "properties": {
           "affected_binding_count": {
@@ -2300,6 +2479,59 @@
           "apkg_path"
         ],
         "title": "InstallPluginRequest",
+        "type": "object"
+      },
+      "InterfaceBindingModel": {
+        "properties": {
+          "implementation_asset_id": {
+            "minLength": 1,
+            "title": "Implementation Asset Id",
+            "type": "string"
+          },
+          "interface_asset_id": {
+            "minLength": 1,
+            "title": "Interface Asset Id",
+            "type": "string"
+          },
+          "method_id": {
+            "minLength": 1,
+            "title": "Method Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interface_asset_id",
+          "method_id",
+          "implementation_asset_id"
+        ],
+        "title": "InterfaceBindingModel",
+        "type": "object"
+      },
+      "InterfaceMethodModel": {
+        "properties": {
+          "kind": {
+            "default": "function",
+            "enum": [
+              "function",
+              "event"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "method_id": {
+            "minLength": 1,
+            "title": "Method Id",
+            "type": "string"
+          },
+          "signature": {
+            "$ref": "#/components/schemas/FunctionSignatureModel"
+          }
+        },
+        "required": [
+          "method_id",
+          "signature"
+        ],
+        "title": "InterfaceMethodModel",
         "type": "object"
       },
       "LoadInstalledSampleRequest": {
@@ -3093,6 +3325,51 @@
           "generation"
         ],
         "title": "PluginRemovalResponse",
+        "type": "object"
+      },
+      "ProjectAssetViewStateModel": {
+        "properties": {
+          "collapsed_groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collapsed Groups",
+            "type": "array"
+          },
+          "expanded_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Expanded Nodes",
+            "type": "array"
+          },
+          "selected_node_id": {
+            "default": "",
+            "title": "Selected Node Id",
+            "type": "string"
+          },
+          "viewport": {
+            "$ref": "#/components/schemas/CanvasViewportModel"
+          }
+        },
+        "title": "ProjectAssetViewStateModel",
+        "type": "object"
+      },
+      "ProjectAssetViewStateResponse": {
+        "properties": {
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProjectAssetViewStateModel"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ProjectAssetViewStateResponse",
         "type": "object"
       },
       "ProjectResponse": {
@@ -3949,6 +4226,43 @@
         "title": "SocketSinkRequest",
         "type": "object"
       },
+      "StateCellModel": {
+        "properties": {
+          "default_value": {
+            "title": "Default Value"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 1048576,
+            "maximum": 1048576.0,
+            "minimum": 1.0,
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "schema_id": {
+            "minLength": 1,
+            "title": "Schema Id",
+            "type": "string"
+          },
+          "type_id": {
+            "minLength": 1,
+            "title": "Type Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "schema_id",
+          "type_id",
+          "default_value"
+        ],
+        "title": "StateCellModel",
+        "type": "object"
+      },
       "StatusPayload": {
         "example": {
           "code": "InvalidArgument",
@@ -4182,9 +4496,7 @@
             "title": "Expected Revision"
           },
           "language": {
-            "additionalProperties": true,
-            "title": "Language",
-            "type": "object"
+            "$ref": "#/components/schemas/BlueprintLanguageContractModel"
           }
         },
         "required": [
@@ -6742,6 +7054,116 @@
           }
         },
         "summary": "Validate Asset",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/projects/{project_id}/assets/{asset_id}/view-state": {
+      "get": {
+        "operationId": "get_view_state_projects__project_id__assets__asset_id__view_state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAssetViewStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get View State",
+        "tags": [
+          "projects"
+        ]
+      },
+      "put": {
+        "operationId": "put_view_state_projects__project_id__assets__asset_id__view_state_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectAssetViewStateModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAssetViewStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put View State",
         "tags": [
           "projects"
         ]

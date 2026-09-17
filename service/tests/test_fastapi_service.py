@@ -904,7 +904,7 @@ def test_session_edit_and_validation_are_atomic_without_blocking_other_sessions(
     host_mutated = Event()
     release_persist = Event()
     validate_started = Event()
-    original_save = service._save_graph_mutation
+    original_save = service.host_documents._save_graph_mutation
 
     def delayed_save(record, command):
         if record.session_id == "editing":
@@ -916,7 +916,7 @@ def test_session_edit_and_validation_are_atomic_without_blocking_other_sessions(
         validate_started.set()
         return service.validate_graph("editing")
 
-    monkeypatch.setattr(service, "_save_graph_mutation", delayed_save)
+    monkeypatch.setattr(service.host_documents, "_save_graph_mutation", delayed_save)
     with ThreadPoolExecutor(max_workers=3) as pool:
         mutation = pool.submit(service.create_flow_node, "editing", "entry", 0, 0)
         try:
@@ -933,8 +933,8 @@ def test_session_edit_and_validation_are_atomic_without_blocking_other_sessions(
         result = validation.result(timeout=5)
     assert result["ok"]
     document = service.get_graph("editing")
-    assert len(document["graph_json"]["nodes"]) == 1
-    assert document["graph_json"]["nodes"][0]["id"] == edited["created_node_id"]
+    assert len(document["graph"]["nodes"]) == 1
+    assert document["graph"]["nodes"][0]["id"] == edited["created_node_id"]
 
 
 def test_unknown_socket_kinds_cannot_mutate_graph(client: TestClient) -> None:

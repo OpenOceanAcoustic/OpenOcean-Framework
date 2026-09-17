@@ -106,9 +106,11 @@ def test_ops_runs_filter_and_reconcile(client: TestClient) -> None:
 
     applied = client.post("/ops/runs/reconcile", json={"dry_run": False, "stuck_seconds": 1})
     assert applied.status_code == 200
-    assert applied.json()["reconciled"] == ["ops-stuck-run"]
-    assert service.store.get_run("ops-stuck-run").lifecycle == "failed"
-    assert service.store.get_session("ops.reconcile.session").active_run_id == ""
+    assert applied.json()["reconciled"] == []
+    uncertain = service.store.get_run("ops-stuck-run")
+    assert uncertain.lifecycle == "running"
+    assert uncertain.needs_reconciliation
+    assert service.store.get_session("ops.reconcile.session").active_run_id == "ops-stuck-run"
 
 
 def test_ops_cleanup_dry_run_apply_boundaries(client: TestClient) -> None:

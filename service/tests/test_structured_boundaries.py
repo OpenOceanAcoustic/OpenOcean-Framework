@@ -46,7 +46,7 @@ def test_versioned_session_migration_is_atomic(service_config, monkeypatch):
     path.write_text(json.dumps(old), encoding="utf-8")
     migrated = store.get_session(record.session_id)
     assert migrated.graph == {"id": "legacy"}
-    assert json.loads(path.read_text())["state_version"] == 2
+    assert json.loads(path.read_text())["state_version"] == 3
     old["graph_json"] = '{broken'
     original = json.dumps(old)
     path.write_text(original, encoding="utf-8")

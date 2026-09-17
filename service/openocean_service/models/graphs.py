@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 from .structured import StructuredRequest, validate_path
 
 
@@ -255,7 +255,10 @@ class GraphMutationResponse(BaseModel):
     updated_node_id: str = Field(default="", description="Existing call site explicitly updated by the backend.")
     affected_binding_count: int = Field(default=0, description="Number of connections created atomically.")
     connection_candidates: list[ConnectionCandidate] = Field(default_factory=list)
-    graph: dict[str, Any] = Field(description="Updated structured Blueprint graph.")
+    graph: dict[str, Any] = Field(
+        validation_alias=AliasChoices("graph", "graph_json"),
+        description="Updated structured Blueprint graph.",
+    )
 
     @computed_field(deprecated=True)
     @property

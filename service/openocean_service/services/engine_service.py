@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import logging
+import hashlib
+import json
+import os
 from pathlib import Path
+import threading
 from typing import Any
 
 from openocean_service.adapters.app_host import AppHostAdapter
@@ -45,6 +49,7 @@ class EngineService:
         self.graph_editing = GraphEditingService(host_documents=self.host_documents, sessions=self.sessions, store=self.store, transactions=self.transactions)
         self.runs = RunsService(config=self.config, events=self.events, host_documents=self.host_documents, logger=self.logger, store=self.store, transactions=self.transactions)
         self.observation = ObservationService(config=self.config, events=self.events, host_documents=self.host_documents, store=self.store)
+        self._view_state_lock = threading.Lock()
 
     def health(self) -> dict:
         return {
@@ -70,6 +75,40 @@ class EngineService:
     def project_command(self, payload: dict) -> dict:
         """Forward project authoring commands; C++ remains the only project fact source."""
         return self._host_command(payload)
+
+    def get_project_asset_view_state(self, project_id: str, asset_id: str) -> dict:
+        path = self._project_view_state_path(project_id)
+        with self._view_state_lock:
+            states = self._read_project_view_states(path)
+        return {"ok": True, "state": states.get(asset_id, {
+            "viewport": {"x": 0.0, "y": 0.0, "zoom": 1.0},
+            "collapsed_groups": [], "expanded_nodes": [], "selected_node_id": "",
+        })}
+
+    def put_project_asset_view_state(self, project_id: str, asset_id: str, state: dict) -> dict:
+        path = self._project_view_state_path(project_id)
+        with self._view_state_lock:
+            states = self._read_project_view_states(path)
+            states[asset_id] = state
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(states, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+            os.replace(temporary, path)
+        return {"ok": True, "state": state}
+
+    def _project_view_state_path(self, project_id: str) -> Path:
+        identity = hashlib.sha256(project_id.encode("utf-8")).hexdigest()
+        return self.config.workspace_root / ".openocean" / "studio-view-state" / f"{identity}.json"
+
+    @staticmethod
+    def _read_project_view_states(path: Path) -> dict[str, dict]:
+        if not path.exists():
+            return {}
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        return value if isinstance(value, dict) else {}
 
 
     def bind_session_to_asset(self, session_id: str, project_id: str, asset_id: str) -> dict:

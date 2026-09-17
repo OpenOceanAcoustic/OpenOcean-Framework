@@ -11,6 +11,7 @@ from openocean_service.models.structured import object_copy, parse_json
 
 
 class ObservationService:
+    _PREVIEW_RESPONSE_BYTES = 2 * 1024 * 1024
     def __init__(self, *, config, events, host_documents, store):
         self.config = config
         self.events = events
@@ -133,7 +134,54 @@ class ObservationService:
         payload = parse_json(raw.decode("utf-8"))
         if not isinstance(payload, dict) or payload.get("format") != "openocean.scalar-grid.v1":
             raise ValueError("preview format is invalid")
-        return path, object_copy(payload)
+        return path, self._bounded_scalar_grid_preview(object_copy(payload))
+
+    @classmethod
+    def _bounded_scalar_grid_preview(cls, payload: dict) -> dict:
+        def encoded_size(value: dict) -> int:
+            return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+        # Leave headroom for the HTTP response envelope and JSON encoder spacing.
+        target_bytes = cls._PREVIEW_RESPONSE_BYTES * 3 // 4
+        if encoded_size(payload) <= target_bytes:
+            return payload
+        x_values = payload.get("x", {}).get("values") if isinstance(payload.get("x"), dict) else None
+        y_values = payload.get("y", {}).get("values") if isinstance(payload.get("y"), dict) else None
+        values, valid = payload.get("values"), payload.get("valid")
+        if not isinstance(x_values, list) or not isinstance(y_values, list) or not x_values or not y_values \
+                or not isinstance(values, list) or not isinstance(valid, list) \
+                or len(values) != len(x_values) * len(y_values) or len(valid) != len(values):
+            raise ValueError("scalar-grid preview cannot be bounded safely")
+
+        original_x, original_y = len(x_values), len(y_values)
+        keep_x, keep_y = original_x, original_y
+        result = payload
+        while encoded_size(result) > target_bytes and (keep_x > 2 or keep_y > 2):
+            if keep_x >= keep_y and keep_x > 2:
+                keep_x = max(2, keep_x * 3 // 4)
+            elif keep_y > 2:
+                keep_y = max(2, keep_y * 3 // 4)
+
+            def indices(length: int, count: int) -> list[int]:
+                if count >= length:
+                    return list(range(length))
+                return [round(index * (length - 1) / (count - 1)) for index in range(count)]
+
+            columns, rows = indices(original_x, keep_x), indices(original_y, keep_y)
+            result = object_copy(payload)
+            result["x"]["values"] = [x_values[index] for index in columns]
+            result["y"]["values"] = [y_values[index] for index in rows]
+            flat = [row * original_x + column for row in rows for column in columns]
+            result["values"] = [values[index] for index in flat]
+            result["valid"] = [valid[index] for index in flat]
+            result["preview"] = {
+                "sampled": True,
+                "original_shape": [original_y, original_x],
+                "returned_shape": [len(rows), len(columns)],
+            }
+        if encoded_size(result) > target_bytes:
+            raise ValueError("scalar-grid preview exceeds the 2 MiB response budget")
+        return result
 
 
     def read_report(self, run_id: str) -> tuple[Path, str]:

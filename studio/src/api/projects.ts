@@ -79,6 +79,34 @@ export interface ProjectAssetEntry {
   deleted?: boolean;
 }
 
+export type CallableKind = 'none' | 'pure_function' | 'procedure' | 'event_handler';
+export interface FunctionParameter {
+  id: string;
+  direction: 'input' | 'output';
+  schema_id: string;
+  type_id: string;
+  required: boolean;
+  default_value?: unknown;
+}
+export interface FunctionSignature {
+  kind: CallableKind;
+  signature_id: string;
+  version: number;
+  parameters: FunctionParameter[];
+}
+export interface BlueprintLanguageContract {
+  callable: FunctionSignature;
+  state_cells: Array<{ id: string; schema_id: string; type_id: string; default_value: unknown; max_bytes: number }>;
+  interface_methods: Array<{ method_id: string; kind: 'function' | 'event'; signature: FunctionSignature }>;
+  interface_bindings: Array<{ interface_asset_id: string; method_id: string; implementation_asset_id: string }>;
+}
+export interface ProjectAssetViewState {
+  viewport: { x: number; y: number; zoom: number };
+  collapsed_groups: string[];
+  expanded_nodes: string[];
+  selected_node_id: string;
+}
+
 export interface ProjectAssetListResponse {
   ok: boolean;
   assets: ProjectAssetEntry[];
@@ -103,7 +131,7 @@ export interface ProjectAssetResponse {
     asset_type: ProjectAssetEntry['asset_type'];
     display_name: string;
     document: BlueprintDocument;
-    language: Record<string, unknown>;
+    language: BlueprintLanguageContract;
   };
 }
 
@@ -153,13 +181,47 @@ export async function openProject(projectRoot: string): Promise<ProjectResponse>
 
 export async function createProjectAsset(
   projectId: string,
-  request: { asset_type: ProjectAssetEntry['asset_type']; display_name: string; relative_path?: string; language?: Record<string, unknown> },
+  request: { asset_type: ProjectAssetEntry['asset_type']; display_name: string; relative_path?: string; language?: BlueprintLanguageContract },
 ): Promise<Record<string, unknown>> {
   const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/assets`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest(request),
   });
   await ensureOk(response, 'project asset create failed');
   return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function updateBlueprintLanguage(
+  projectId: string,
+  assetId: string,
+  language: BlueprintLanguageContract,
+  expectedRevision: number,
+): Promise<Record<string, unknown>> {
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/language`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: encodeJsonRequest({ language, expected_revision: expectedRevision, author: 'OpenOcean Studio' }),
+  });
+  await ensureOk(response, 'Blueprint function contract update failed');
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function getProjectAssetViewState(projectId: string, assetId: string): Promise<ProjectAssetViewState> {
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/view-state`);
+  await ensureOk(response, 'project asset view state read failed');
+  const payload = await response.json() as { state: ProjectAssetViewState };
+  return payload.state;
+}
+
+export async function putProjectAssetViewState(
+  projectId: string,
+  assetId: string,
+  state: ProjectAssetViewState,
+): Promise<ProjectAssetViewState> {
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/view-state`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest(state),
+  });
+  await ensureOk(response, 'project asset view state write failed');
+  const payload = await response.json() as { state: ProjectAssetViewState };
+  return payload.state;
 }
 
 export async function deriveCompositePackage(

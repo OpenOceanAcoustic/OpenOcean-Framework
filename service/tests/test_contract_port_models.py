@@ -37,6 +37,9 @@ def test_connection_analysis_and_selection_round_trip():
         "source_node_id": "provider", "target_node_id": "model", "expected_revision": 3,
         "selected_connections": response.model_dump()["connection_candidates"],
     })
-    assert request.model_dump()["selected_connections"] == [choice]
+    assert request.model_dump()["selected_connections"] == [{
+        "source_pin_id": "water", "source_path": [], "target_pin_id": "environment",
+        "target_path": [], "status": "ambiguous",
+    }]
     with pytest.raises(ValidationError):
         ConnectCompatibleFieldsRequest(source_node_id="a", target_node_id="b", expected_revision=-1)

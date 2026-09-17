@@ -17,6 +17,8 @@ from openocean_service.models.projects import (
     CreateProjectRequest,
     CreateBlueprintAssetRequest,
     OpenProjectRequest,
+    ProjectAssetViewStateModel,
+    ProjectAssetViewStateResponse,
     ProjectResponse,
     RecoveryListResponse,
     TransactionHistoryResponse,
@@ -157,6 +159,20 @@ def update_language(
                                       "project_id": project_id, "asset_id": asset_id,
                                       **request.model_dump(exclude_none=True)})
     return {"ok": True, "transaction": result["transaction"]}
+
+
+@router.get("/projects/{project_id}/assets/{asset_id}/view-state",
+            response_model=ProjectAssetViewStateResponse)
+def get_view_state(project_id: str, asset_id: str,
+                   service: EngineService = Depends(engine_service)) -> dict:
+    return service.get_project_asset_view_state(project_id, asset_id)
+
+
+@router.put("/projects/{project_id}/assets/{asset_id}/view-state",
+            response_model=ProjectAssetViewStateResponse)
+def put_view_state(project_id: str, asset_id: str, state: ProjectAssetViewStateModel,
+                   service: EngineService = Depends(engine_service)) -> dict:
+    return service.put_project_asset_view_state(project_id, asset_id, state.model_dump())
 
 
 @router.get("/projects/{project_id}/node-templates", response_model=NodeTemplatesResponse)

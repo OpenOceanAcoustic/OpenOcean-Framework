@@ -876,6 +876,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/assets/{asset_id}/view-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get View State */
+        get: operations["get_view_state_projects__project_id__assets__asset_id__view_state_get"];
+        /** Put View State */
+        put: operations["put_view_state_projects__project_id__assets__asset_id__view_state_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/checkpoint": {
         parameters: {
             query?: never;
@@ -1787,10 +1805,7 @@ export interface components {
         };
         /** AssetResponse */
         AssetResponse: {
-            /** Asset */
-            asset: {
-                [key: string]: unknown;
-            };
+            asset: components["schemas"]["BlueprintAssetPayload"];
             /**
              * Ok
              * @default true
@@ -1804,6 +1819,27 @@ export interface components {
              * @default fastapi
              */
             author: string;
+        };
+        /** BlueprintAssetPayload */
+        BlueprintAssetPayload: {
+            /** Asset Id */
+            asset_id: string;
+            /**
+             * Asset Type
+             * @enum {string}
+             */
+            asset_type: "workflow_blueprint" | "function_blueprint" | "blueprint_interface";
+            /** Dependencies */
+            dependencies?: {
+                [key: string]: unknown;
+            }[];
+            /** Display Name */
+            display_name: string;
+            /** Document */
+            document: {
+                [key: string]: unknown;
+            };
+            language: components["schemas"]["BlueprintLanguageContractModel"];
         };
         /** BlueprintDocumentResponse */
         BlueprintDocumentResponse: {
@@ -1838,6 +1874,16 @@ export interface components {
             ok: boolean;
             /** Session Id */
             session_id: string;
+        };
+        /** BlueprintLanguageContractModel */
+        BlueprintLanguageContractModel: {
+            callable?: components["schemas"]["FunctionSignatureModel"];
+            /** Interface Bindings */
+            interface_bindings?: components["schemas"]["InterfaceBindingModel"][];
+            /** Interface Methods */
+            interface_methods?: components["schemas"]["InterfaceMethodModel"][];
+            /** State Cells */
+            state_cells?: components["schemas"]["StateCellModel"][];
         };
         /** BlueprintNodeTemplate */
         BlueprintNodeTemplate: {
@@ -2200,6 +2246,24 @@ export interface components {
             ok: boolean;
             /** Package Path */
             package_path: string;
+        };
+        /** CanvasViewportModel */
+        CanvasViewportModel: {
+            /**
+             * X
+             * @default 0
+             */
+            x: number;
+            /**
+             * Y
+             * @default 0
+             */
+            y: number;
+            /**
+             * Zoom
+             * @default 1
+             */
+            zoom: number;
         };
         /** CatalogDiagnostic */
         CatalogDiagnostic: {
@@ -2600,10 +2664,7 @@ export interface components {
             display_name: string;
             /** Expected Sequence */
             expected_sequence?: number | null;
-            /** Language */
-            language?: {
-                [key: string]: unknown;
-            } | null;
+            language?: components["schemas"]["BlueprintLanguageContractModel"] | null;
             /** Relative Path */
             relative_path?: string | null;
         };
@@ -2952,6 +3013,49 @@ export interface components {
              */
             path: string;
         };
+        /** FunctionParameterModel */
+        FunctionParameterModel: {
+            /** Default Value */
+            default_value?: unknown | null;
+            /**
+             * Direction
+             * @default input
+             * @enum {string}
+             */
+            direction: "input" | "output";
+            /** Id */
+            id: string;
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /** Schema Id */
+            schema_id: string;
+            /** Type Id */
+            type_id: string;
+        };
+        /** FunctionSignatureModel */
+        FunctionSignatureModel: {
+            /**
+             * Kind
+             * @default none
+             * @enum {string}
+             */
+            kind: "none" | "pure_function" | "procedure" | "event_handler";
+            /** Parameters */
+            parameters?: components["schemas"]["FunctionParameterModel"][];
+            /**
+             * Signature Id
+             * @default
+             */
+            signature_id: string;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+        };
         /** GraphMutationResponse */
         GraphMutationResponse: {
             /**
@@ -3119,6 +3223,27 @@ export interface components {
              * @enum {string}
              */
             mode: "reject" | "replace";
+        };
+        /** InterfaceBindingModel */
+        InterfaceBindingModel: {
+            /** Implementation Asset Id */
+            implementation_asset_id: string;
+            /** Interface Asset Id */
+            interface_asset_id: string;
+            /** Method Id */
+            method_id: string;
+        };
+        /** InterfaceMethodModel */
+        InterfaceMethodModel: {
+            /**
+             * Kind
+             * @default function
+             * @enum {string}
+             */
+            kind: "function" | "event";
+            /** Method Id */
+            method_id: string;
+            signature: components["schemas"]["FunctionSignatureModel"];
         };
         /** LoadInstalledSampleRequest */
         LoadInstalledSampleRequest: {
@@ -3560,6 +3685,28 @@ export interface components {
             plugin_id: string;
             /** Plugin Version */
             plugin_version: string;
+        };
+        /** ProjectAssetViewStateModel */
+        ProjectAssetViewStateModel: {
+            /** Collapsed Groups */
+            collapsed_groups?: string[];
+            /** Expanded Nodes */
+            expanded_nodes?: string[];
+            /**
+             * Selected Node Id
+             * @default
+             */
+            selected_node_id: string;
+            viewport?: components["schemas"]["CanvasViewportModel"];
+        };
+        /** ProjectAssetViewStateResponse */
+        ProjectAssetViewStateResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            state: components["schemas"]["ProjectAssetViewStateModel"];
         };
         /** ProjectResponse */
         ProjectResponse: {
@@ -4046,6 +4193,22 @@ export interface components {
              */
             source_pin_id: string;
         };
+        /** StateCellModel */
+        StateCellModel: {
+            /** Default Value */
+            default_value: unknown;
+            /** Id */
+            id: string;
+            /**
+             * Max Bytes
+             * @default 1048576
+             */
+            max_bytes: number;
+            /** Schema Id */
+            schema_id: string;
+            /** Type Id */
+            type_id: string;
+        };
         /**
          * StatusPayload
          * @example {
@@ -4186,10 +4349,7 @@ export interface components {
             author: string;
             /** Expected Revision */
             expected_revision?: number | null;
-            /** Language */
-            language: {
-                [key: string]: unknown;
-            };
+            language: components["schemas"]["BlueprintLanguageContractModel"];
         };
         /** UpdateNodeFieldRequest */
         UpdateNodeFieldRequest: {
@@ -5932,6 +6092,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_view_state_projects__project_id__assets__asset_id__view_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAssetViewStateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_view_state_projects__project_id__assets__asset_id__view_state_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectAssetViewStateModel"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAssetViewStateResponse"];
                 };
             };
             /** @description Validation Error */

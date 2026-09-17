@@ -159,15 +159,23 @@ def test_core_chain_apkg_full_e2e_report(
 
     templates = client.get("/blueprint/node-templates")
     templates_body = json_response(templates)
-    templates_text = json.dumps(templates_body, ensure_ascii=False)
+    template_sockets = [
+        socket
+        for template in templates_body.get("templates", [])
+        if template.get("plugin_id") == "openocean.example.core_chain"
+        for socket in template.get("sockets", [])
+    ]
     report.log("GET /blueprint/node-templates", templates_body)
     report.check(
         "PostM20 backend socket catalog",
         "List backend-owned node templates and verify CoreChain input/output field sockets.",
         templates.status_code == 200
-        and "input::lhs" in templates_text
-        and "input::rhs" in templates_text
-        and "output::result" in templates_text,
+        and any(socket.get("pin_id") == "input" and socket.get("field_path") == "lhs"
+                for socket in template_sockets)
+        and any(socket.get("pin_id") == "input" and socket.get("field_path") == "rhs"
+                for socket in template_sockets)
+        and any(socket.get("pin_id") == "output" and socket.get("field_path") == "result"
+                for socket in template_sockets),
         "found lhs/rhs/result sockets" if templates.status_code == 200 else templates_text,
         "If this fails, repair template export from installed package interface/editor schema.",
     )
@@ -228,8 +236,8 @@ def test_core_chain_apkg_full_e2e_report(
         and sink.status_code == 200
         and "Builtin.Value.Number" in graph_socket_text
         and "Builtin.Sink.SaveJson" in graph_socket_text
-        and "'target_field': 'lhs'" in graph_socket_text
-        and "'target_field': 'value'" in graph_socket_text,
+        and "'target_path': ['lhs']" in graph_socket_text
+        and "'target_path': ['value']" in graph_socket_text,
         f"control={control.status_code}, sink={sink.status_code}",
         "If this fails, repair socket-control/socket-sink mutation or Graph::to_json field_bindings.",
     )

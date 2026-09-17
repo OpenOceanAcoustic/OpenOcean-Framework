@@ -127,10 +127,11 @@ def test_lost_host_run_is_failed_without_silent_replay(service_config, lost_stat
     service.store.save_session(session)
     service.store.save_run(run)
     observed = service.get_run(run.run_id)
-    assert observed.lifecycle == "failed"
-    assert observed.status["reconciliation_required"] is True
-    assert host.commands == ["run_status"]
-    assert service.store.get_session(session.session_id).active_run_id == ""
+    assert observed.lifecycle == "running"
+    assert observed.needs_reconciliation
+    assert observed.observation_error == lost_status
+    assert host.commands == ["probe"]
+    assert service.store.get_session(session.session_id).active_run_id == run.run_id
 
 
 def test_cancel_remains_active_until_host_acknowledges_terminal_state(service_config) -> None:
@@ -143,6 +144,8 @@ def test_cancel_remains_active_until_host_acknowledges_terminal_state(service_co
 
         def command(self, payload):
             self.commands.append(payload["command"])
+            if payload["command"] == "probe":
+                return {"capabilities": ["structured_documents.v1", "field_path_segments.v1"]}
             if payload["command"] == "request_cancel":
                 return {"ok": True}
             assert payload["command"] == "run_status"
@@ -159,10 +162,10 @@ def test_cancel_remains_active_until_host_acknowledges_terminal_state(service_co
     host.lifecycle = "cancelled"
     assert service.get_run(run.run_id).lifecycle == "cancelled"
     assert service.store.get_session(session.session_id).active_run_id == ""
-    assert host.commands == ["request_cancel", "run_status", "run_status"]
+    assert host.commands == ["probe", "request_cancel", "run_status", "run_status"]
     # A previously captured running record must not overwrite terminal history.
     assert service._sync_run_status(run).lifecycle == "cancelled"
-    assert len(host.commands) == 3
+    assert host.commands == ["probe", "request_cancel", "run_status", "run_status", "run_status"]
 
 
 def test_old_paused_run_cannot_take_new_runs_session_binding(service_config) -> None:
