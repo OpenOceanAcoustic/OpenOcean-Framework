@@ -1,7 +1,7 @@
+#include <catch2/catch_test_macros.hpp>
+
 #include "openocean/types/type_registry.hpp"
 #include "openocean/types/type_relation.hpp"
-
-#include <catch2/catch_test_macros.hpp>
 
 using namespace openocean::types;
 
@@ -15,15 +15,17 @@ PinType tensor_type(std::string id = "openocean.tensor.float64",
     type.contract_version = 1;
     type.unit = UnitConstraint{.unit_id = "m", .required = true};
     type.coordinate_frame = "world";
-    type.sampling = SamplingConstraint{.sample_rate_hz = 100.0,
-                                       .frame_size = 64,
-                                       .time_reference = "simulation"};
+    type.sampling = SamplingConstraint{
+        .sample_rate_hz = 100.0, .frame_size = 64, .time_reference = "simulation"};
     return type;
 }
 
 TypeCheckContext context() {
-    return {.from_node_id = "source", .from_pin_id = "out",
-            .to_node_id = "target", .to_pin_id = "in", .adapter_id = "adapter"};
+    return {.from_node_id = "source",
+            .from_pin_id = "out",
+            .to_node_id = "target",
+            .to_pin_id = "in",
+            .adapter_id = "adapter"};
 }
 
 }  // namespace
@@ -43,9 +45,8 @@ TEST_CASE("PinType constraints are generic and deterministic", "[unit][types]") 
     REQUIRE(metres.compatible_with(metres));
     REQUIRE_FALSE(metres.compatible_with(UnitConstraint{.unit_id = "s", .required = true}));
 
-    const SamplingConstraint sampled{.sample_rate_hz = 100.0,
-                                     .frame_size = 64,
-                                     .time_reference = "simulation"};
+    const SamplingConstraint sampled{
+        .sample_rate_hz = 100.0, .frame_size = 64, .time_reference = "simulation"};
     REQUIRE_FALSE(sampled.empty());
     REQUIRE(sampled.compatible_with(sampled));
     REQUIRE_FALSE(sampled.compatible_with(

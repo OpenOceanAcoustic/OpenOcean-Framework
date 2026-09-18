@@ -1,9 +1,9 @@
 #pragma once
 
-#include "openocean/diagnostics/diagnostic.hpp"
-
 #include <string>
 #include <vector>
+
+#include "openocean/diagnostics/diagnostic.hpp"
 
 namespace openocean::contracts {
 
@@ -12,9 +12,7 @@ struct ContractValidationResult {
 
     [[nodiscard]] bool ok() const noexcept { return diagnostics.empty(); }
 
-    void add_error(std::string code,
-                   std::string message,
-                   std::string field_path = {},
+    void add_error(std::string code, std::string message, std::string field_path = {},
                    std::string suggestion = {}) {
         auto diagnostic = diagnostics::Diagnostic::error(std::move(code), std::move(message));
         diagnostic.field_path = std::move(field_path);

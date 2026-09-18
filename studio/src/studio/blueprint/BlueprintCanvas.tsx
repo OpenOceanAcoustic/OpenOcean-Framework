@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
   Background,
@@ -12,6 +12,8 @@ import {
   type NodeTypes,
   type OnEdgesChange,
   type OnNodesChange,
+  type ReactFlowInstance,
+  type Viewport,
 } from '@xyflow/react';
 
 export function BlueprintCanvas({
@@ -27,7 +29,11 @@ export function BlueprintCanvas({
   onEdgesDelete,
   edgeDeletionDisabled = false,
   onTemplateDrop,
+  readOnly = false,
+  initialViewport,
+  onViewportChange,
 }: {
+  readOnly?: boolean;
   nodes: Node[];
   edges: Edge[];
   nodeTypes: NodeTypes;
@@ -40,56 +46,71 @@ export function BlueprintCanvas({
   onEdgesDelete?: (edges: Edge[]) => void;
   edgeDeletionDisabled?: boolean;
   onTemplateDrop?: (templateId: string, position: { x: number; y: number }) => void;
+  initialViewport?: Viewport;
+  onViewportChange?: (viewport: Viewport) => void;
 }) {
   const [edgeMenu, setEdgeMenu] = useState<{
     edge: Edge;
     position: { x: number; y: number };
   } | null>(null);
+  const [flow, setFlow] = useState<ReactFlowInstance<Node, Edge> | null>(null);
+  useEffect(() => {
+    if (flow && initialViewport) void flow.setViewport(initialViewport, { duration: 0 });
+  }, [flow, initialViewport]);
   return (
     <section className="canvas-region" aria-label="蓝图画布">
       <ReactFlow
         nodes={nodes}
         edges={edges}
+        onInit={setFlow}
         nodeTypes={nodeTypes}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
+        zoomOnDoubleClick={!readOnly && !onNodeDoubleClick}
+        nodesDraggable={!readOnly}
+        nodesConnectable={!readOnly}
+        edgesReconnectable={!readOnly}
+        onNodesChange={readOnly ? undefined : onNodesChange}
+        onEdgesChange={readOnly ? undefined : onEdgesChange}
         onNodeClick={(_, node) => onNodeSelect(node.id)}
         onNodeDoubleClick={(_, node) => onNodeDoubleClick?.(node.id)}
-        onNodeDragStop={(_, node) => onNodeDragStop?.(node)}
-        onConnect={onConnect}
-        onEdgesDelete={onEdgesDelete}
+        onNodeDragStop={(_, node) => { if (!readOnly) onNodeDragStop?.(node); }}
+        onConnect={readOnly ? undefined : onConnect}
+        onEdgesDelete={readOnly ? undefined : onEdgesDelete}
         onEdgeContextMenu={(event, edge) => {
           event.preventDefault();
           setEdgeMenu({ edge, position: { x: event.clientX, y: event.clientY } });
         }}
         onPaneClick={() => setEdgeMenu(null)}
         onMoveStart={() => setEdgeMenu(null)}
-        deleteKeyCode={['Backspace', 'Delete']}
+        onMoveEnd={(_, viewport) => onViewportChange?.(viewport)}
+        deleteKeyCode={readOnly || edgeDeletionDisabled ? null : ['Backspace', 'Delete']}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('application/openocean-node-template')) {
+          if (!readOnly && event.dataTransfer.types.includes('application/openocean-node-template')) {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'copy';
           }
         }}
         onDrop={(event) => {
+          if (readOnly) return;
           const templateId = event.dataTransfer.getData('application/openocean-node-template');
           if (!templateId) return;
           event.preventDefault();
           const rect = event.currentTarget.getBoundingClientRect();
           onTemplateDrop?.(templateId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
         }}
-        fitView
+        onlyRenderVisibleElements={nodes.length > 100}
+        defaultViewport={initialViewport}
+        fitView={!initialViewport}
         minZoom={0.35}
         maxZoom={1.8}
       >
         <Background color="#9aa9b8" gap={22} variant={BackgroundVariant.Dots} />
         <MiniMap pannable zoomable className="studio-minimap" />
-        <Controls position="bottom-left" />
+        <Controls position="bottom-left" showInteractive={!readOnly} />
       </ReactFlow>
       {edgeMenu ? <EdgeContextMenu
         edge={edgeMenu.edge}
         position={edgeMenu.position}
-        disabled={edgeDeletionDisabled}
+        disabled={readOnly || edgeDeletionDisabled}
         onDelete={(edge) => onEdgesDelete?.([edge])}
         onDismiss={() => setEdgeMenu(null)}
       /> : null}

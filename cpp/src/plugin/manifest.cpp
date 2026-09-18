@@ -1,11 +1,12 @@
 #include "openocean/plugin/manifest.hpp"
-#include "openocean/io/yaml.hpp"
-#include "openocean/versioning/version_contract.hpp"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <nlohmann/json.hpp>
 #include <unordered_set>
+
+#include "openocean/io/json.hpp"
+#include "openocean/io/yaml.hpp"
+#include "openocean/versioning/version_contract.hpp"
 
 namespace openocean {
 namespace plugin {
@@ -61,18 +62,14 @@ bool RuntimeRequirement::operator==(const RuntimeRequirement& rhs) const noexcep
 }
 
 const NodeManifest* PluginManifest::find_node(std::string_view node_id) const noexcept {
-    auto it = std::find_if(nodes.begin(), nodes.end(), [&](const NodeManifest& node) {
-        return node.id == node_id;
-    });
+    auto it = std::find_if(nodes.begin(), nodes.end(),
+                           [&](const NodeManifest& node) { return node.id == node_id; });
     return it == nodes.end() ? nullptr : &(*it);
 }
 
 bool PluginManifest::operator==(const PluginManifest& rhs) const noexcept {
-    return plugin_id == rhs.plugin_id &&
-           name == rhs.name &&
-           version == rhs.version &&
-           abi_version == rhs.abi_version &&
-           runtime_requirements == rhs.runtime_requirements &&
+    return plugin_id == rhs.plugin_id && name == rhs.name && version == rhs.version &&
+           abi_version == rhs.abi_version && runtime_requirements == rhs.runtime_requirements &&
            nodes == rhs.nodes;
 }
 
@@ -89,6 +86,20 @@ void from_json(const nlohmann::json& j, RuntimeRequirement& requirement) {
     requirement.version_constraint = string_field(j, "version_constraint");
 }
 
+void to_json(nlohmann::json& j, const ManifestPortSpec& port) {
+    j = {{"id", port.id},
+         {"schema_id", port.schema_id},
+         {"schema_version", port.schema_version},
+         {"role", port.role}};
+}
+
+void from_json(const nlohmann::json& j, ManifestPortSpec& port) {
+    port.id = j.at("id").get<std::string>();
+    port.schema_id = j.at("schema_id").get<std::string>();
+    port.schema_version = j.at("schema_version").get<std::string>();
+    port.role = j.value("role", std::string{});
+}
+
 void to_json(nlohmann::json& j, const NodeManifest& node) {
     j = nlohmann::json{
         {"id", node.id},
@@ -99,6 +110,8 @@ void to_json(nlohmann::json& j, const NodeManifest& node) {
         {"input_modes", modes_to_json(node.input_modes)},
         {"streaming_modes", streaming_modes_to_json(node.streaming_modes)},
     };
+    if (!node.input_ports.empty()) j["input_ports"] = node.input_ports;
+    if (!node.output_ports.empty()) j["output_ports"] = node.output_ports;
 }
 
 void from_json(const nlohmann::json& j, NodeManifest& node) {
@@ -106,6 +119,8 @@ void from_json(const nlohmann::json& j, NodeManifest& node) {
 
     node.id = string_field(j, "id");
     node.display_name = string_field(j, "display_name");
+    node.input_ports = j.value("input_ports", std::vector<ManifestPortSpec>{});
+    node.output_ports = j.value("output_ports", std::vector<ManifestPortSpec>{});
     node.parameter_schemas.clear();
     node.input_schemas.clear();
     node.output_schemas.clear();
@@ -123,7 +138,8 @@ void from_json(const nlohmann::json& j, NodeManifest& node) {
     }
     if (auto modes_it = j.find("input_modes"); modes_it != j.end() && modes_it->is_array()) {
         for (const auto& mode : *modes_it) {
-            if (mode.is_string()) node.input_modes.push_back(input_mode_from_string(mode.get<std::string>()));
+            if (mode.is_string())
+                node.input_modes.push_back(input_mode_from_string(mode.get<std::string>()));
         }
     }
     if (auto modes_it = j.find("streaming_modes"); modes_it != j.end() && modes_it->is_array()) {
@@ -173,38 +189,41 @@ void from_json(const nlohmann::json& j, PluginManifest& manifest) {
     }
 }
 
-std::string PluginManifest::to_json() const {
-    nlohmann::json j = *this;
-    return j.dump();
-}
-
-PluginManifest PluginManifest::from_json(std::string_view json_text) noexcept {
+nlohmann::json PluginManifest::to_json_object() const { return nlohmann::json(*this); }
+std::string PluginManifest::to_json() const { return to_json_object().dump(); }
+Result<PluginManifest> PluginManifest::from_json_object(const nlohmann::json& value) try {
+    auto status = io::validate_json(value);
+    if (!status.ok()) return Result<PluginManifest>::Error(status);
+    if (!value.is_object())
+        return Result<PluginManifest>::Error(ErrorCode::kTypeMismatch,
+                                             "manifest must be an object");
     PluginManifest manifest;
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) return manifest;
-    openocean::plugin::from_json(j, manifest);
-    return manifest;
+    openocean::plugin::from_json(value, manifest);
+    return Result<PluginManifest>::Ok(std::move(manifest));
+} catch (const std::exception& error) {
+    return Result<PluginManifest>::Error(ErrorCode::kParseError, error.what());
 }
-
+Result<PluginManifest> PluginManifest::parse_json(std::string_view text) {
+    auto value = io::parse_json(text);
+    if (!value.ok()) return Result<PluginManifest>::Error(value.status());
+    return from_json_object(value.value());
+}
+PluginManifest PluginManifest::from_json(std::string_view text) {
+    auto value = parse_json(text);
+    if (!value.ok()) throw std::invalid_argument(value.status().message());
+    return std::move(value).value();
+}
 std::string PluginManifest::to_yaml() const {
-    nlohmann::json j = *this;
-    auto yaml = io::json_to_yaml(j);
-    if (yaml.is_error()) return {};
-    return std::move(yaml).value();
+    auto value = io::json_to_yaml(to_json_object());
+    if (!value.ok()) throw std::invalid_argument(value.status().message());
+    return std::move(value).value();
 }
-
-PluginManifest PluginManifest::from_yaml(std::string_view yaml_text) noexcept {
-    PluginManifest manifest;
-    auto parsed = io::yaml_to_json(yaml_text);
-    if (parsed.is_error()) return manifest;
-    try {
-        const auto& j = parsed.value();
-        if (!j.is_object()) return manifest;
-        openocean::plugin::from_json(j, manifest);
-    } catch (...) {
-        return PluginManifest{};
-    }
-    return manifest;
+PluginManifest PluginManifest::from_yaml(std::string_view text) {
+    auto value = io::yaml_to_json(text);
+    if (!value.ok()) throw std::invalid_argument(value.status().message());
+    auto manifest = from_json_object(value.value());
+    if (!manifest.ok()) throw std::invalid_argument(manifest.status().message());
+    return std::move(manifest).value();
 }
 
 bool ManifestValidationResult::ok() const noexcept {
@@ -217,10 +236,8 @@ bool ManifestValidationResult::ok() const noexcept {
     return true;
 }
 
-void ManifestValidationResult::add_error(std::string code,
-                                         std::string message,
-                                         std::string field_path,
-                                         std::string suggestion) {
+void ManifestValidationResult::add_error(std::string code, std::string message,
+                                         std::string field_path, std::string suggestion) {
     auto diag = diagnostics::Diagnostic::error(std::move(code), std::move(message));
     diag.field_path = std::move(field_path);
     diag.suggestion = std::move(suggestion);
@@ -250,6 +267,20 @@ ManifestValidationResult PluginManifestValidator::validate(const PluginManifest&
     for (std::size_t i = 0; i < manifest.nodes.size(); ++i) {
         const auto& node = manifest.nodes[i];
         const auto base = "nodes[" + std::to_string(i) + "]";
+        std::unordered_set<std::string> port_ids;
+        auto check_ports = [&](const auto& ports, const auto& schemas) {
+            for (const auto& port : ports) {
+                if (port.id.empty() || !port_ids.insert(port.id).second ||
+                    port.schema_version.empty() ||
+                    std::find(schemas.begin(), schemas.end(), port.schema_id) == schemas.end())
+                    result.add_error(
+                        "OO-PLUGIN-PORT-001", "invalid contract object port",
+                        base + ".ports." + port.id,
+                        "Declare unique port ids and exact versions referencing exported schemas.");
+            }
+        };
+        check_ports(node.input_ports, node.input_schemas);
+        check_ports(node.output_ports, node.output_schemas);
         if (node.id.empty()) {
             result.add_error("OO-PLUGIN-NODE-001", "node id is required", base + ".id",
                              "Provide a stable node id used by Blueprint Graph.");
@@ -265,29 +296,32 @@ ManifestValidationResult PluginManifestRegistry::register_manifest(PluginManifes
     auto validation = validator_.validate(manifest);
     if (!validation.ok()) return validation;
     if (find_manifest(manifest.plugin_id, manifest.version) != nullptr) {
-        validation.add_error("OO-PLUGIN-REGISTRY-001",
-                             "plugin version already registered: " + manifest.plugin_id + "@" + manifest.version,
-                             "plugin_id",
-                             "Register each plugin_id + version pair once, or clear the registry.");
+        validation.add_error(
+            "OO-PLUGIN-REGISTRY-001",
+            "plugin version already registered: " + manifest.plugin_id + "@" + manifest.version,
+            "plugin_id", "Register each plugin_id + version pair once, or clear the registry.");
         return validation;
     }
     manifests_.push_back(std::move(manifest));
     return validation;
 }
 
-const PluginManifest* PluginManifestRegistry::find_manifest(std::string_view plugin_id) const noexcept {
+const PluginManifest* PluginManifestRegistry::find_manifest(
+    std::string_view plugin_id) const noexcept {
     return find_latest_manifest(plugin_id);
 }
 
-const PluginManifest* PluginManifestRegistry::find_manifest(std::string_view plugin_id,
-                                                            std::string_view version) const noexcept {
-    auto it = std::find_if(manifests_.begin(), manifests_.end(), [&](const PluginManifest& manifest) {
-        return manifest.plugin_id == plugin_id && manifest.version == version;
-    });
+const PluginManifest* PluginManifestRegistry::find_manifest(
+    std::string_view plugin_id, std::string_view version) const noexcept {
+    auto it =
+        std::find_if(manifests_.begin(), manifests_.end(), [&](const PluginManifest& manifest) {
+            return manifest.plugin_id == plugin_id && manifest.version == version;
+        });
     return it == manifests_.end() ? nullptr : &(*it);
 }
 
-const PluginManifest* PluginManifestRegistry::find_latest_manifest(std::string_view plugin_id) const noexcept {
+const PluginManifest* PluginManifestRegistry::find_latest_manifest(
+    std::string_view plugin_id) const noexcept {
     const PluginManifest* latest = nullptr;
     for (const auto& manifest : manifests_) {
         if (manifest.plugin_id != plugin_id) continue;
@@ -317,9 +351,8 @@ const NodeManifest* PluginManifestRegistry::find_node(std::string_view node_id) 
 const NodeManifest* PluginManifestRegistry::find_node(std::string_view plugin_id,
                                                       std::string_view version,
                                                       std::string_view node_id) const noexcept {
-    const auto* manifest = version.empty()
-        ? find_latest_manifest(plugin_id)
-        : find_manifest(plugin_id, version);
+    const auto* manifest =
+        version.empty() ? find_latest_manifest(plugin_id) : find_manifest(plugin_id, version);
     return manifest == nullptr ? nullptr : manifest->find_node(node_id);
 }
 

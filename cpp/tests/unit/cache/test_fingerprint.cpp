@@ -1,14 +1,15 @@
+#include "openocean/identity/execution_identity.hpp"
 /// @file test_fingerprint.cpp
 /// @brief Fingerprint + FingerprintBuilder + CacheKey 完整测试。
 
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/cache/cache_key.hpp"
-#include "openocean/compiler/execution_plan.hpp"
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
-#include <limits>
+#include "openocean/cache/cache_key.hpp"
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/compiler/execution_plan.hpp"
 
 using namespace openocean::cache;
 using namespace openocean::compiler;
@@ -289,7 +290,8 @@ TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint covers semantic plan fi
     REQUIRE(fp.value() != changed_mapping_fp.value());
 
     auto changed_mapping_argument = changed_mapping;
-    changed_mapping_argument.edges[0].connection.field_bindings[0].mapping.operations[0].argument = "2.0";
+    changed_mapping_argument.edges[0].connection.field_bindings[0].mapping.operations[0].argument =
+        "2.0";
     auto changed_mapping_argument_fp = fingerprint_execution_plan(changed_mapping_argument);
     REQUIRE(changed_mapping_argument_fp.ok());
     REQUIRE(changed_mapping_fp.value() != changed_mapping_argument_fp.value());
@@ -299,8 +301,7 @@ TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint covers semantic plan fi
     hybrid.execution_model = openocean::blueprint::GraphExecutionModel::kHybridToken;
     hybrid.context_schema_version = 1;
     hybrid.control_flow.entry_node_id = "source";
-    hybrid.control_flow.successors.push_back(
-        {"exec-source-sink", "source", "out", "sink", "in"});
+    hybrid.control_flow.successors.push_back({"exec-source-sink", "source", "out", "sink", "in"});
     auto hybrid_fp = fingerprint_execution_plan(hybrid);
     REQUIRE(hybrid_fp.ok());
 
@@ -337,4 +338,106 @@ TEST_CASE("CacheKey: to_string 格式", "[cache]") {
     std::string s = key.to_string();
     REQUIRE(s.find("compute") != std::string::npos);
     REQUIRE(s.find("1.2.3") != std::string::npos);
+}
+
+TEST_CASE("Plan identity versions both endpoint schemas and callable semantics",
+          "[cache][identity]") {
+    auto plan = cache_plan();
+    auto& connection = plan.edges[0].connection;
+    connection.resolution = PlanConnectionResolution::kDirectBinding;
+    connection.upstream_schema_id = connection.downstream_schema_id = "BuiltinParameters";
+    connection.upstream_schema_version = connection.downstream_schema_version = "1.0.0";
+    const auto original = fingerprint_execution_plan(plan);
+    REQUIRE(original.ok());
+    for (const bool upstream : {true, false}) {
+        auto changed = plan;
+        auto& endpoint = upstream ? changed.edges[0].connection.upstream_schema_version
+                                  : changed.edges[0].connection.downstream_schema_version;
+        endpoint = "2.0.0";
+        const auto updated = fingerprint_execution_plan(changed);
+        REQUIRE(updated.ok());
+        CHECK(updated.value() != original.value());
+    }
+    auto reordered = plan;
+    std::reverse(reordered.nodes.begin(), reordered.nodes.end());
+    REQUIRE(fingerprint_execution_plan(reordered).ok());
+    CHECK(fingerprint_execution_plan(reordered).value() == original.value());
+    auto changed = plan;
+    changed.nodes[0].language.kind = openocean::blueprint::LanguageNodeKind::kCall;
+    changed.nodes[0].language.target_asset_id = "another-callable";
+    REQUIRE(fingerprint_execution_plan(changed).ok());
+    CHECK(fingerprint_execution_plan(changed).value() != original.value());
+}
+
+TEST_CASE("Identity strings cannot impersonate adjacent fields", "[cache][identity][defensive]") {
+    FingerprintBuilder one, two;
+    one.feed_environment("ab", "c");
+    two.feed_environment("a", "bc");
+    CHECK(one.finalize() != two.finalize());
+    FingerprintBuilder reversed, ordered;
+    ordered.feed_environment("b", "2");
+    ordered.feed_environment("a", "1");
+    reversed.feed_environment("a", "1");
+    reversed.feed_environment("b", "2");
+    CHECK(ordered.finalize() == reversed.finalize());
+}
+
+TEST_CASE("Plan v3 identity distinguishes typed literal field paths and ignores author metadata",
+          "[cache][structured]") {
+    auto plan = cache_plan();
+    auto first = fingerprint_execution_plan(plan);
+    REQUIRE(first.ok());
+    auto edited = plan;
+    edited.blueprint_revision += 1;
+    edited.blueprint_authoring_digest = "editor-only";
+    REQUIRE(fingerprint_execution_plan(edited).ok());
+    CHECK(fingerprint_execution_plan(edited).value() == first.value());
+    CHECK(kFingerprintIdentityVersion == "openocean.semantic_identity.v3");
+    CHECK_THROWS(ExecutionPlan::from_json("{invalid"));
+}
+
+TEST_CASE("Semantic JSON fingerprints preserve unsigned integer boundaries", "[cache][identity]") {
+    const auto fingerprint = [](const nlohmann::json& value) {
+        FingerprintBuilder builder;
+        REQUIRE(builder.feed_json("boundary", value).ok());
+        return builder.finalize();
+    };
+    REQUIRE(fingerprint(std::uint64_t{0}) == fingerprint(std::int64_t{0}));
+    REQUIRE(fingerprint(std::numeric_limits<std::uint64_t>::max()) !=
+            fingerprint(std::int64_t{-1}));
+    REQUIRE(fingerprint(std::uint64_t{1} << 63U) !=
+            fingerprint(std::numeric_limits<std::int64_t>::min()));
+    REQUIRE(fingerprint(std::numeric_limits<std::int64_t>::max()) !=
+            fingerprint(std::uint64_t{1} << 63U));
+    REQUIRE(fingerprint(1) != fingerprint(1.0));
+    REQUIRE(fingerprint(nlohmann::json{{"a", 1}, {"b", 2}}) ==
+            fingerprint(nlohmann::json{{"b", 2}, {"a", 1}}));
+}
+
+TEST_CASE("Semantic JSON depth failure leaves fingerprint parameters untouched",
+          "[cache][identity]") {
+    nlohmann::json nested = 0;
+    for (int i = 0; i != 66; ++i) nested = nlohmann::json::array({std::move(nested)});
+    FingerprintBuilder builder;
+    REQUIRE(builder.feed_json("valid", 1).ok());
+    const auto before = builder.finalize();
+    REQUIRE_FALSE(builder.feed_json("invalid", nested).ok());
+    REQUIRE(builder.finalize() == before);
+}
+
+TEST_CASE("Language program identities normalize definition storage order", "[cache][identity]") {
+    LanguageProgram first;
+    first.root_asset_id = "root";
+    CompiledCallable a;
+    a.asset_id = "a";
+    CompiledCallable b;
+    b.asset_id = "b";
+    first.callables = {a, b};
+    auto second = first;
+    std::reverse(second.callables.begin(), second.callables.end());
+    REQUIRE(openocean::identity::fingerprint_language_program(first).value() ==
+            openocean::identity::fingerprint_language_program(second).value());
+    second.callables.front().asset_id = "b::nested";
+    REQUIRE(openocean::identity::fingerprint_language_program(first).value() !=
+            openocean::identity::fingerprint_language_program(second).value());
 }

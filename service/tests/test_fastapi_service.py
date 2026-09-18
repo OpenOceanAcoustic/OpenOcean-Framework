@@ -671,6 +671,7 @@ def test_hybrid_fastapi_chain_runs_installed_process_plugin_on_selected_branch(
         if item["plugin_id"] == "openocean.example.core_chain"
         and item["manifest_node_id"] == "Example.CoreChain.Sum"
     )
+    assert plugin_template["package_execution_kind"] == "native_worker"
     assert {socket["pin_id"] for socket in plugin_template["sockets"]
             if socket["socket_kind"] == "exec"} >= {"in", "done", "failed"}
     failure_socket = next(
@@ -776,7 +777,8 @@ def test_interactive_cancel_request_is_forwarded_to_host(
 
     cancelled = client.post("/runs/interactive-cancel-run/cancel")
     assert cancelled.status_code == 200, cancelled.text
-    assert cancelled.json()["lifecycle"] == "cancelled"
+    # Request acceptance may precede the host's cancellation/drain acknowledgement.
+    assert cancelled.json()["lifecycle"] in {"running", "pausing", "paused", "cancelled", "completed", "failed"}
 
     run = wait_for_run(client, "interactive-cancel-run")
     assert run["lifecycle"] in {"cancelled", "completed", "failed"}, run
@@ -868,3 +870,80 @@ def test_typed_project_asset_lifecycle_stays_on_engine_transactions(
     reloaded = client.get(f"/projects/{project_id}/assets/{asset_id}")
     assert reloaded.status_code == 200, reloaded.text
     assert reloaded.json()["asset"]["display_name"] == "Renamed"
+
+
+def test_explicit_plugin_reference_update_uses_native_revision_and_preserves_node(client, core_chain_apkg: Path) -> None:
+    response = client.post("/plugins/install", json={"apkg_path": str(core_chain_apkg)})
+    assert response.status_code == 200, response.text
+    assert client.post("/sessions", json={"session_id": "parent.reference"}).status_code == 200
+    template = next(item for item in client.get("/blueprint/node-templates").json()["templates"]
+                    if item["plugin_id"] == "openocean.example.core_chain")
+    created = client.post("/sessions/parent.reference/graph/nodes", json={"template_id": template["node_template_id"]})
+    assert created.status_code == 200, created.text
+    node_id = created.json()["created_node_id"]
+    revision = created.json()["graph_revision"]
+    endpoint = f"/sessions/parent.reference/graph/nodes/{node_id}/plugin-reference"
+    stale = client.put(endpoint, json={"template_id": template["node_template_id"], "expected_revision": revision - 1})
+    assert stale.status_code == 409, stale.text
+    updated = client.put(endpoint, json={"template_id": template["node_template_id"], "expected_revision": revision})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["updated_node_id"] == node_id
+    assert updated.json()["created_node_id"] == ""
+    assert len(updated.json()["graph_json"]["nodes"]) == 1
+
+
+def test_session_edit_and_validation_are_atomic_without_blocking_other_sessions(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+    import pytest
+
+    service = client.app.state.engine_service
+    service.create_session("editing")
+    service.create_session("independent")
+    service.set_graph_execution_model("editing", "hybrid_token")
+    host_mutated = Event()
+    release_persist = Event()
+    validate_started = Event()
+    original_save = service.host_documents._save_graph_mutation
+
+    def delayed_save(record, command):
+        if record.session_id == "editing":
+            host_mutated.set()
+            assert release_persist.wait(5)
+        return original_save(record, command)
+
+    def validate_editing():
+        validate_started.set()
+        return service.validate_graph("editing")
+
+    monkeypatch.setattr(service.host_documents, "_save_graph_mutation", delayed_save)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        mutation = pool.submit(service.create_flow_node, "editing", "entry", 0, 0)
+        try:
+            assert host_mutated.wait(5)
+            validation = pool.submit(validate_editing)
+            assert validate_started.wait(5)
+            independent = pool.submit(service.validate_graph, "independent")
+            independent.result(timeout=3)
+            with pytest.raises(TimeoutError):
+                validation.result(timeout=0.1)
+        finally:
+            release_persist.set()
+        edited = mutation.result(timeout=5)
+        result = validation.result(timeout=5)
+    assert result["ok"]
+    document = service.get_graph("editing")
+    assert len(document["graph"]["nodes"]) == 1
+    assert document["graph"]["nodes"][0]["id"] == edited["created_node_id"]
+
+
+def test_unknown_socket_kinds_cannot_mutate_graph(client: TestClient) -> None:
+    assert client.post("/sessions", json={"session_id": "invalid-kind"}).status_code == 200
+    before = client.get("/sessions/invalid-kind/graph").json()
+    for endpoint, body in (
+        ("socket-sink", {"source_node_id": "missing", "source_pin_id": "output", "sink_kind": "inspect"}),
+        ("socket-control", {"target_node_id": "missing", "target_pin_id": "input", "control_kind": "numeric"}),
+    ):
+        response = client.post(f"/sessions/invalid-kind/graph/{endpoint}", json=body)
+        assert response.status_code == 422, response.text
+    assert client.get("/sessions/invalid-kind/graph").json() == before

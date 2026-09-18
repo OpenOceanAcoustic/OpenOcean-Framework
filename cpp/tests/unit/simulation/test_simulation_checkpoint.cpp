@@ -1,12 +1,10 @@
-#include "openocean/simulation/checkpoint.hpp"
-
-#include "openocean/hashing/hash_builder.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/simulation/checkpoint.hpp"
 
 using namespace openocean;
 
@@ -15,11 +13,14 @@ namespace {
 struct TempRoot {
     TempRoot() {
         path = std::filesystem::temp_directory_path() /
-               ("openocean_sim_checkpoint_" + std::to_string(
-                   std::chrono::steady_clock::now().time_since_epoch().count()));
+               ("openocean_sim_checkpoint_" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(path);
     }
-    ~TempRoot() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    ~TempRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
     std::filesystem::path path;
 };
 
@@ -31,9 +32,13 @@ std::string digest_bytes(const std::vector<std::uint8_t>& bytes) {
 
 simulation::SimulationEvent event(std::string id, std::int64_t time, std::uint64_t sequence) {
     std::vector<std::uint8_t> payload{1};
-    return {.event_id = std::move(id), .target_node_id = "node", .target_pin_id = "pin",
-            .time = simulation::SimTime::from_nanoseconds(time).value(), .sequence = sequence,
-            .payload = payload, .payload_digest = digest_bytes(payload)};
+    return {.event_id = std::move(id),
+            .target_node_id = "node",
+            .target_pin_id = "pin",
+            .time = simulation::SimTime::from_nanoseconds(time).value(),
+            .sequence = sequence,
+            .payload = payload,
+            .payload_digest = digest_bytes(payload)};
 }
 
 simulation::SimulationCheckpoint checkpoint() {
@@ -51,10 +56,15 @@ simulation::SimulationCheckpoint checkpoint() {
     value.external_event_log_path = "events.ndjson";
     value.external_event_log_digest = "external-digest";
     value.external_event_log_cursor = 2;
-    value.node_states = {{"node-b", "state.b", 1, digest_bytes({4, 5}), {4, 5}, {}},
-                         {"node-a", "state.a", 2, "digest-a", {}, R"({"uri":"artifact://state-a"})"}};
-    value.language_states = {{"root/call/counter", "bytes.v1", "bytes",
-                              digest_bytes({7}), {7}}};
+    value.node_states = {
+        {"node-b", "state.b", 1, digest_bytes({4, 5}), {4, 5}, {}},
+        {"node-a", "state.a", 2, "digest-a", {}, R"({"uri":"artifact://state-a"})"}};
+    value.language_states = {
+        {{contracts::RunId("run"), runtime::ContextAddress::root(), contracts::StateId("counter")},
+         "bytes.v1",
+         "bytes",
+         digest_bytes({7}),
+         {7}}};
     return value;
 }
 
@@ -82,19 +92,26 @@ TEST_CASE("simulation checkpoint rejects invalid identity ordering and state rep
     auto value = checkpoint();
     value.run_id.clear();
     REQUIRE_FALSE(value.validate().ok());
-    value = checkpoint(); value.current_time_ns = -1;
+    value = checkpoint();
+    value.current_time_ns = -1;
     REQUIRE_FALSE(value.validate().ok());
-    value = checkpoint(); value.next_sequence = 0;
+    value = checkpoint();
+    value.next_sequence = 0;
     REQUIRE_FALSE(value.validate().ok());
-    value = checkpoint(); value.pending_events.push_back(event("duplicate", 30, 7));
+    value = checkpoint();
+    value.pending_events.push_back(event("duplicate", 30, 7));
     REQUIRE_FALSE(value.validate().ok());
-    value = checkpoint(); value.node_states.push_back(value.node_states.front());
+    value = checkpoint();
+    value.node_states.push_back(value.node_states.front());
     REQUIRE_FALSE(value.validate().ok());
-    value = checkpoint(); value.node_states.front().inline_bytes.assign(64 * 1024 + 1, 0);
+    value = checkpoint();
+    value.node_states.front().inline_bytes.assign(64 * 1024 + 1, 0);
     REQUIRE_FALSE(value.validate().ok());
-    value = checkpoint(); value.node_states.front().artifact_descriptor_json = "{}";
+    value = checkpoint();
+    value.node_states.front().artifact_descriptor_json = "{}";
     REQUIRE_FALSE(value.validate().ok());
-    value = checkpoint(); value.external_event_log_path = std::string("bad\0path", 8);
+    value = checkpoint();
+    value.external_event_log_path = std::string("bad\0path", 8);
     REQUIRE_FALSE(value.validate().ok());
 }
 
@@ -110,13 +127,22 @@ TEST_CASE("simulation checkpoint detects tampering truncation size and unknown v
         body.assign(std::istreambuf_iterator<char>(input), {});
     }
     body.replace(body.find("blueprint"), std::string("blueprint").size(), "tampered!");
-    { std::ofstream output(path, std::ios::binary | std::ios::trunc); output << body; }
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << body;
+    }
     REQUIRE_FALSE(simulation::read_simulation_checkpoint(path).ok());
 
-    { std::ofstream output(path, std::ios::binary | std::ios::trunc); output << "{\"contract\":"; }
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << "{\"contract\":";
+    }
     REQUIRE_FALSE(simulation::read_simulation_checkpoint(path).ok());
 
-    { std::ofstream output(path, std::ios::binary | std::ios::trunc); output << std::string(128, 'x'); }
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << std::string(128, 'x');
+    }
     REQUIRE_FALSE(simulation::read_simulation_checkpoint(path, 64).ok());
 
     REQUIRE(simulation::write_simulation_checkpoint(path, checkpoint()).ok());
@@ -125,8 +151,12 @@ TEST_CASE("simulation checkpoint detects tampering truncation size and unknown v
         body.assign(std::istreambuf_iterator<char>(valid), {});
     }
     body.replace(body.find("openocean.simulation_checkpoint"),
-                 std::string("openocean.simulation_checkpoint").size(), "unknown.checkpoint.contract");
-    { std::ofstream output(path, std::ios::binary | std::ios::trunc); output << body; }
+                 std::string("openocean.simulation_checkpoint").size(),
+                 "unknown.checkpoint.contract");
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << body;
+    }
     REQUIRE_FALSE(simulation::read_simulation_checkpoint(path).ok());
 }
 

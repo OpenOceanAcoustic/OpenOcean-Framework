@@ -1,13 +1,14 @@
 /// @file test_logger.cpp
 /// @brief Logger + LogSink 的完整测试。
 
-#include "openocean/logging/logger.hpp"
-#include "openocean/logging/log_sink.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
-#include <sstream>
 #include <fstream>
+#include <sstream>
 #include <thread>
+
+#include "openocean/logging/log_sink.hpp"
+#include "openocean/logging/logger.hpp"
 
 using namespace openocean::logging;
 
@@ -16,14 +17,12 @@ using namespace openocean::logging;
 // =============================================================================
 
 namespace {
-    struct CaptureSink : public LogSink {
-        std::vector<LogEvent> events;
-        void write(const LogEvent& event) override {
-            events.push_back(event);
-        }
-        void flush() override {}
-    };
-}
+struct CaptureSink : public LogSink {
+    std::vector<LogEvent> events;
+    void write(const LogEvent& event) override { events.push_back(event); }
+    void flush() override {}
+};
+}  // namespace
 
 TEST_CASE("Logger: 默认构造", "[logging]") {
     Logger logger;
@@ -74,8 +73,11 @@ TEST_CASE("Logger: 各级别日志方法", "[logging]") {
     Logger logger;
     logger.add_sink(std::unique_ptr<LogSink>(sink_raw));
 
-    logger.debug("d"); logger.info("i"); logger.warning("w");
-    logger.error("e"); logger.fatal("f");
+    logger.debug("d");
+    logger.info("i");
+    logger.warning("w");
+    logger.error("e");
+    logger.fatal("f");
 
     REQUIRE(sink_raw->events.size() == 5);
     REQUIRE(sink_raw->events[0].level == LogLevel::kDebug);
@@ -160,8 +162,7 @@ TEST_CASE("ConsoleSink: 不崩溃", "[logging]") {
 }
 
 TEST_CASE("FileSink: 写入文件", "[logging]") {
-    const auto path = (std::filesystem::temp_directory_path() /
-                       "oo_log_test.txt").string();
+    const auto path = (std::filesystem::temp_directory_path() / "oo_log_test.txt").string();
     {
         FileSink sink(path);
         LogEvent event;
@@ -180,4 +181,10 @@ TEST_CASE("FileSink: 写入文件", "[logging]") {
     REQUIRE(line.find("file log test") != std::string::npos);
     f.close();
     std::remove(path.c_str());
+}
+
+TEST_CASE("FileSink reports inaccessible output instead of dropping logs", "[logging][defensive]") {
+    const auto missing = std::filesystem::temp_directory_path() / "openocean-missing-log-parent" /
+                         "nested" / "log.txt";
+    REQUIRE_THROWS_AS(FileSink(missing.string()), std::ios_base::failure);
 }

@@ -1,19 +1,18 @@
-#include "openocean/simulation/runtime.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/runtime/blueprint_language_runtime.hpp"
-#include "openocean/cache/cache_store.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/contracts/field_binding.hpp"
-
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <filesystem>
 #include <future>
-#include <algorithm>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <vector>
+
+#include "openocean/cache/cache_store.hpp"
+#include "openocean/contracts/field_binding.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/simulation/runtime.hpp"
 
 namespace {
 
@@ -24,6 +23,8 @@ compiler::PlanPinContract event_pin(std::string id) {
     compiler::PlanPinContract pin;
     pin.pin_id = std::move(id);
     pin.kind = blueprint::PinKind::kEvent;
+    pin.schema_id = "simulation.event.v1";
+    pin.type_id = "simulation.EventPayload";
     return pin;
 }
 
@@ -38,12 +39,14 @@ compiler::ExecutionPlan event_plan(bool fixed = false) {
     plan.simulation.limits.max_pending_events = 32;
     if (fixed) {
         plan.simulation.limits.max_steps = 3;
-        plan.simulation.time_domains.push_back(TimeDomainSpec{
-            .id = "clock.fast", .mode = TimeDomainMode::kFixedStep,
-            .start_time_ns = 0, .step_ns = 10, .priority = 2});
+        plan.simulation.time_domains.push_back(TimeDomainSpec{.id = "clock.fast",
+                                                              .mode = TimeDomainMode::kFixedStep,
+                                                              .start_time_ns = 0,
+                                                              .step_ns = 10,
+                                                              .priority = 2});
     } else {
-        plan.simulation.time_domains.push_back(TimeDomainSpec{
-            .id = "events", .mode = TimeDomainMode::kDiscreteEvent});
+        plan.simulation.time_domains.push_back(
+            TimeDomainSpec{.id = "events", .mode = TimeDomainMode::kDiscreteEvent});
     }
 
     compiler::PlanNode first;
@@ -54,8 +57,7 @@ compiler::ExecutionPlan event_plan(bool fixed = false) {
     first.configuration_digest = "first-config";
     first.inputs.push_back(event_pin("trigger"));
     first.outputs.push_back(event_pin("done"));
-    first.execution.mode = fixed ? NodeExecutionMode::kFixedStep
-                                 : NodeExecutionMode::kEventDriven;
+    first.execution.mode = fixed ? NodeExecutionMode::kFixedStep : NodeExecutionMode::kEventDriven;
     first.execution.time_domain_id = fixed ? "clock.fast" : "events";
     first.execution.priority = 2;
     plan.nodes.push_back(first);
@@ -105,8 +107,8 @@ compiler::ExecutionPlan hybrid_batch_initialization_plan() {
     plan.simulation.enabled = true;
     plan.simulation.limits.max_events = 8;
     plan.simulation.limits.max_pending_events = 8;
-    plan.simulation.time_domains.push_back(TimeDomainSpec{
-        .id = "events", .mode = TimeDomainMode::kDiscreteEvent});
+    plan.simulation.time_domains.push_back(
+        TimeDomainSpec{.id = "events", .mode = TimeDomainMode::kDiscreteEvent});
 
     auto exec_pin = [](std::string id) {
         compiler::PlanPinContract pin;
@@ -206,13 +208,13 @@ TEST_CASE("simulation runtime routes event edges through registered executors",
     runtime::NodeExecutorRegistry registry;
     std::vector<std::string> activated;
     REQUIRE(registry.register_executor("test.event.first",
-        [&](const compiler::PlanNode& node, runtime::RunContext&) {
-            activated.push_back(node.node_id);
-        }));
+                                       [&](const compiler::PlanNode& node, runtime::RunContext&) {
+                                           activated.push_back(node.node_id);
+                                       }));
     REQUIRE(registry.register_executor("test.event.second",
-        [&](const compiler::PlanNode& node, runtime::RunContext&) {
-            activated.push_back(node.node_id);
-        }));
+                                       [&](const compiler::PlanNode& node, runtime::RunContext&) {
+                                           activated.push_back(node.node_id);
+                                       }));
     runtime::RunContext context("sim-run", "event-flow");
     SimulationRuntime runtime;
     runtime.set_node_executor_registry(&registry);
@@ -281,8 +283,7 @@ TEST_CASE("scheduled activation reuses DAG declarative input materialization",
     data_edge.schema_id = "test.source.v1";
     data_edge.from_type_id = "json";
     data_edge.to_type_id = "json";
-    data_edge.connection.resolution =
-        compiler::PlanConnectionResolution::kDeclarativeMapping;
+    data_edge.connection.resolution = compiler::PlanConnectionResolution::kDeclarativeMapping;
     data_edge.connection.upstream_schema_id = "test.source.v1";
     data_edge.connection.downstream_schema_id = "test.target.v1";
     contracts::FieldBinding binding;
@@ -292,19 +293,18 @@ TEST_CASE("scheduled activation reuses DAG declarative input materialization",
     plan.edges.push_back(std::move(data_edge));
 
     runtime::NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("test.batch.source",
-        [](const compiler::PlanNode& node, runtime::RunContext& context) {
-            const auto text = nlohmann::json{{"value", 125.0}}.dump();
-            context.put_data(node.node_id, "out", "test.source.v1", "json",
-                             {text.begin(), text.end()});
-        }));
+    REQUIRE(registry.register_executor("test.batch.source", [](const compiler::PlanNode& node,
+                                                               runtime::RunContext& context) {
+        const auto text = nlohmann::json{{"value", 125.0}}.dump();
+        context.put_data(node.node_id, "out", "test.source.v1", "json", {text.begin(), text.end()});
+    }));
     double observed = 0.0;
-    REQUIRE(registry.register_executor("test.event.first",
-        [&](const compiler::PlanNode& node, runtime::RunContext& context) {
-            const auto bytes = context.get_data(node.node_id, "config",
-                                                "test.target.v1", "json");
-            observed = nlohmann::json::parse(
-                std::string(bytes.begin(), bytes.end())).at("frequency").get<double>();
+    REQUIRE(registry.register_executor(
+        "test.event.first", [&](const compiler::PlanNode& node, runtime::RunContext& context) {
+            const auto bytes = context.get_data(node.node_id, "config", "test.target.v1", "json");
+            observed = nlohmann::json::parse(std::string(bytes.begin(), bytes.end()))
+                           .at("frequency")
+                           .get<double>();
         }));
 
     runtime::RunContext context("mapped-run", "mapped-simulation");
@@ -322,8 +322,8 @@ TEST_CASE("fixed-step domain activates only its member node to the explicit hori
           "[simulation][runtime][clock]") {
     runtime::NodeExecutorRegistry registry;
     std::size_t count = 0;
-    REQUIRE(registry.register_executor("test.event.first",
-        [&](const compiler::PlanNode&, runtime::RunContext&) { ++count; }));
+    REQUIRE(registry.register_executor(
+        "test.event.first", [&](const compiler::PlanNode&, runtime::RunContext&) { ++count; }));
     runtime::RunContext context("clock-run", "clock-flow");
     SimulationRuntime runtime;
     runtime.set_node_executor_registry(&registry);
@@ -338,9 +338,9 @@ TEST_CASE("simulation pause persists pending queue at an activation boundary",
           "[simulation][runtime][checkpoint]") {
     runtime::NodeExecutorRegistry registry;
     REQUIRE(registry.register_executor("test.event.first",
-        [](const compiler::PlanNode&, runtime::RunContext&) {}));
+                                       [](const compiler::PlanNode&, runtime::RunContext&) {}));
     REQUIRE(registry.register_executor("test.event.second",
-        [](const compiler::PlanNode&, runtime::RunContext&) {}));
+                                       [](const compiler::PlanNode&, runtime::RunContext&) {}));
     runtime::RunContext context("paused-run", "event-flow");
     context.request_pause("test boundary");
     const auto path = std::filesystem::temp_directory_path() / "openocean-pbe04-paused.oockpt";
@@ -353,6 +353,7 @@ TEST_CASE("simulation pause persists pending queue at an activation boundary",
     runtime.set_node_executor_registry(&registry);
 
     const auto result = runtime.execute(event_plan(), context, options);
+    INFO(result.status.message());
     REQUIRE(result.status.ok());
     CHECK(result.simulation.state == SimulationRunState::kPaused);
     REQUIRE(std::filesystem::exists(path));
@@ -366,15 +367,15 @@ TEST_CASE("live external input is bounded durable and closes deterministically",
           "[simulation][runtime][external-events]") {
     runtime::NodeExecutorRegistry registry;
     std::size_t activations = 0;
-    REQUIRE(registry.register_executor("test.event.first",
+    REQUIRE(registry.register_executor(
+        "test.event.first",
         [&](const compiler::PlanNode&, runtime::RunContext&) { ++activations; }));
     REQUIRE(registry.register_executor("test.event.second",
-        [](const compiler::PlanNode&, runtime::RunContext&) {}));
+                                       [](const compiler::PlanNode&, runtime::RunContext&) {}));
     runtime::RunContext context("live-run", "live-events");
     SimulationRuntime runtime;
     runtime.set_node_executor_registry(&registry);
-    const auto log_path = std::filesystem::temp_directory_path() /
-                          "openocean-pbe04-live.ooevents";
+    const auto log_path = std::filesystem::temp_directory_path() / "openocean-pbe04-live.ooevents";
     std::filesystem::remove(log_path);
     SimulationRunOptions options;
     options.external_event_mode = ExternalEventMode::kLiveRecord;
@@ -384,9 +385,8 @@ TEST_CASE("live external input is bounded durable and closes deterministically",
     auto event = start_event();
     REQUIRE(options.external_event_control->submit(event).ok());
     CHECK_FALSE(options.external_event_control->submit(event).ok());
-    auto future = std::async(std::launch::async, [&] {
-        return runtime.execute(event_plan(), context, options);
-    });
+    auto future = std::async(std::launch::async,
+                             [&] { return runtime.execute(event_plan(), context, options); });
     options.external_event_control->close();
     const auto result = future.get();
     REQUIRE(result.status.ok());
@@ -400,19 +400,19 @@ TEST_CASE("live external input is bounded durable and closes deterministically",
 
 TEST_CASE("stateless simulation cache key includes event time and payload identity",
           "[simulation][runtime][cache]") {
-    const auto root = std::filesystem::temp_directory_path() /
-                      "openocean-pbe04-activation-cache";
+    const auto root = std::filesystem::temp_directory_path() / "openocean-pbe04-activation-cache";
     std::filesystem::remove_all(root);
     cache::FileCacheStore store(root.string());
     runtime::NodeExecutorRegistry registry;
     std::size_t activations = 0;
-    REQUIRE(registry.register_executor("test.event.first",
-        [&](const compiler::PlanNode& node, runtime::RunContext& context) {
+    REQUIRE(registry.register_executor(
+        "test.event.first", [&](const compiler::PlanNode& node, runtime::RunContext& context) {
             ++activations;
-            context.put_data(node.node_id, "done", {}, {}, {42});
+            context.put_data(node.node_id, "done", "simulation.event.v1",
+                             "simulation.EventPayload", {42});
         }));
     REQUIRE(registry.register_executor("test.event.second",
-        [](const compiler::PlanNode&, runtime::RunContext&) {}));
+                                       [](const compiler::PlanNode&, runtime::RunContext&) {}));
     SimulationRuntime runtime;
     runtime.set_node_executor_registry(&registry);
     auto plan = event_plan();
@@ -426,7 +426,9 @@ TEST_CASE("stateless simulation cache key includes event time and payload identi
         options.initial_events.push_back(std::move(event));
         return runtime.execute(plan, context, options);
     };
-    REQUIRE(run_once(5).status.ok());
+    const auto first = run_once(5);
+    INFO(first.status.message());
+    REQUIRE(first.status.ok());
     REQUIRE(run_once(5).status.ok());
     CHECK(activations == 1);
     REQUIRE(run_once(6).status.ok());
@@ -445,19 +447,20 @@ TEST_CASE("stateful checkpoint resume matches uninterrupted final state",
     node.execution.checkpoint_capable = true;
     node.execution.state_digest_capable = true;
     node.execution.cache_policy = StateCachePolicy::kDisabled;
-    const auto checkpoint_path = std::filesystem::temp_directory_path() /
-                                 "openocean-pbe04-stateful.oockpt";
+    const auto checkpoint_path =
+        std::filesystem::temp_directory_path() / "openocean-pbe04-stateful.oockpt";
     std::filesystem::remove(checkpoint_path);
 
     std::uint8_t paused_count = 0;
     StatefulExecutorFactoryRegistry pausing_registry;
-    REQUIRE(pausing_registry.register_factory(
-        "test.event.first", [&] {
-            return std::make_unique<PausingCounter>(true, &paused_count);
-        }).ok());
+    REQUIRE(
+        pausing_registry
+            .register_factory("test.event.first",
+                              [&] { return std::make_unique<PausingCounter>(true, &paused_count); })
+            .ok());
     runtime::NodeExecutorRegistry unused_registry;
-    REQUIRE(unused_registry.register_executor("test.event.first",
-        [](const compiler::PlanNode&, runtime::RunContext&) {}));
+    REQUIRE(unused_registry.register_executor(
+        "test.event.first", [](const compiler::PlanNode&, runtime::RunContext&) {}));
     SimulationRuntime first_runtime;
     first_runtime.set_node_executor_registry(&unused_registry);
     first_runtime.set_stateful_executor_registry(&pausing_registry);
@@ -473,10 +476,11 @@ TEST_CASE("stateful checkpoint resume matches uninterrupted final state",
 
     std::uint8_t resumed_count = 0;
     StatefulExecutorFactoryRegistry resume_registry;
-    REQUIRE(resume_registry.register_factory(
-        "test.event.first", [&] {
-            return std::make_unique<PausingCounter>(false, &resumed_count);
-        }).ok());
+    REQUIRE(resume_registry
+                .register_factory(
+                    "test.event.first",
+                    [&] { return std::make_unique<PausingCounter>(false, &resumed_count); })
+                .ok());
     SimulationRuntime resumed_runtime;
     resumed_runtime.set_node_executor_registry(&unused_registry);
     resumed_runtime.set_stateful_executor_registry(&resume_registry);
@@ -494,13 +498,13 @@ TEST_CASE("failed activation writes an auditable failed simulation snapshot",
           "[simulation][runtime][snapshot][defensive]") {
     runtime::NodeExecutorRegistry registry;
     REQUIRE(registry.register_executor("test.event.first",
-        [](const compiler::PlanNode&, runtime::RunContext&) {
-            throw std::runtime_error("injected activation failure");
-        }));
+                                       [](const compiler::PlanNode&, runtime::RunContext&) {
+                                           throw std::runtime_error("injected activation failure");
+                                       }));
     REQUIRE(registry.register_executor("test.event.second",
-        [](const compiler::PlanNode&, runtime::RunContext&) {}));
-    const auto path = std::filesystem::temp_directory_path() /
-                      "openocean-pbe04-failed.snapshot.json";
+                                       [](const compiler::PlanNode&, runtime::RunContext&) {}));
+    const auto path =
+        std::filesystem::temp_directory_path() / "openocean-pbe04-failed.snapshot.json";
     std::filesystem::remove(path);
     runtime::RunContext context("failed-run", "failed-simulation");
     context.set_run_snapshot_path(path);
@@ -515,11 +519,8 @@ TEST_CASE("failed activation writes an auditable failed simulation snapshot",
     auto snapshot = writer.read_json(path);
     REQUIRE(snapshot.ok());
     CHECK(snapshot.value().metadata.outcome == provenance::RunOutcome::kFailed);
-    const auto failed = std::find_if(snapshot.value().nodes.begin(),
-                                     snapshot.value().nodes.end(),
-                                     [](const auto& node) {
-                                         return node.node_id == "first";
-                                     });
+    const auto failed = std::find_if(snapshot.value().nodes.begin(), snapshot.value().nodes.end(),
+                                     [](const auto& node) { return node.node_id == "first"; });
     REQUIRE(failed != snapshot.value().nodes.end());
     CHECK(failed->failed);
     REQUIRE(snapshot.value().simulation.has_value());
@@ -528,8 +529,8 @@ TEST_CASE("failed activation writes an auditable failed simulation snapshot",
 
 TEST_CASE("external event replay is identical across one hundred executions",
           "[simulation][runtime][replay][certification]") {
-    const auto log_path = std::filesystem::temp_directory_path() /
-                          "openocean-pbe04-replay-100.ooevents";
+    const auto log_path =
+        std::filesystem::temp_directory_path() / "openocean-pbe04-replay-100.ooevents";
     std::filesystem::remove(log_path);
     ExternalEventLogWriter writer(log_path);
     for (std::uint64_t index = 0; index < 3; ++index) {
@@ -548,15 +549,17 @@ TEST_CASE("external event replay is identical across one hundred executions",
     for (std::size_t iteration = 0; iteration < 100; ++iteration) {
         std::vector<std::string> activations;
         runtime::NodeExecutorRegistry registry;
-        REQUIRE(registry.register_executor("test.event.first",
-            [&](const compiler::PlanNode& node, runtime::RunContext& context) {
-                const auto bytes = context.get_data(node.node_id, "trigger", {}, {});
+        REQUIRE(registry.register_executor(
+            "test.event.first", [&](const compiler::PlanNode& node, runtime::RunContext& context) {
+                const auto bytes = context.get_data(node.node_id, "trigger", "simulation.event.v1",
+                                                    "simulation.EventPayload");
                 activations.push_back(node.node_id + ":" +
                                       std::to_string(bytes.empty() ? 0 : bytes.front()));
             }));
-        REQUIRE(registry.register_executor("test.event.second",
-            [&](const compiler::PlanNode& node, runtime::RunContext& context) {
-                const auto bytes = context.get_data(node.node_id, "trigger", {}, {});
+        REQUIRE(registry.register_executor(
+            "test.event.second", [&](const compiler::PlanNode& node, runtime::RunContext& context) {
+                const auto bytes = context.get_data(node.node_id, "trigger", "simulation.event.v1",
+                                                    "simulation.EventPayload");
                 activations.push_back(node.node_id + ":" +
                                       std::to_string(bytes.empty() ? 0 : bytes.front()));
             }));
@@ -609,18 +612,33 @@ TEST_CASE("simulation event invokes a statically bound Blueprint event handler",
     handler.signature.kind = blueprint::CallableKind::kEventHandler;
     handler.signature.signature_id = "on_event";
     compiler::PlanNode entry;
-    entry.node_id = "entry"; entry.manifest_node_id = "Builtin.Language";
+    entry.node_id = "entry";
+    entry.manifest_node_id = "Builtin.Language";
     entry.language.kind = blueprint::LanguageNodeKind::kEventEntry;
     entry.outputs.push_back(event_pin("trigger"));
+    entry.outputs.back().kind = blueprint::PinKind::kData;
     compiler::PlanNode ret;
-    ret.node_id = "return"; ret.manifest_node_id = "Builtin.Language";
+    ret.node_id = "return";
+    ret.manifest_node_id = "Builtin.Language";
     ret.language.kind = blueprint::LanguageNodeKind::kReturn;
     ret.inputs.push_back(event_pin("done"));
+    ret.inputs.back().kind = blueprint::PinKind::kData;
     compiler::PlanEdge pass;
-    pass.edge_id="pass";pass.from_node_id="entry";pass.from_pin_id="trigger";
-    pass.to_node_id="return";pass.to_pin_id="done";pass.kind=blueprint::EdgeKind::kData;
-    pass.connection.resolution=compiler::PlanConnectionResolution::kDirectBinding;
-    handler.nodes={entry,ret};handler.edges={pass};handler.topological_order={"entry","return"};
+    pass.edge_id = "pass";
+    pass.from_node_id = "entry";
+    pass.from_pin_id = "trigger";
+    pass.to_node_id = "return";
+    pass.to_pin_id = "done";
+    pass.kind = blueprint::EdgeKind::kData;
+    pass.schema_id = "simulation.event.v1";
+    pass.from_type_id = "simulation.EventPayload";
+    pass.to_type_id = "simulation.EventPayload";
+    pass.connection.upstream_schema_id = "simulation.event.v1";
+    pass.connection.downstream_schema_id = "simulation.event.v1";
+    pass.connection.resolution = compiler::PlanConnectionResolution::kDirectBinding;
+    handler.nodes = {entry, ret};
+    handler.edges = {pass};
+    handler.topological_order = {"entry", "return"};
     plan.language.callables.push_back(handler);
 
     runtime::NodeExecutorRegistry registry;
@@ -638,6 +656,59 @@ TEST_CASE("simulation event invokes a statically bound Blueprint event handler",
     SimulationRunOptions options;
     options.initial_events.push_back(event);
     const auto result = runtime.execute(plan, context, options);
+    INFO(result.status.message());
     REQUIRE(result.status.ok());
     CHECK(result.simulation.processed_events == 1);
+}
+
+TEST_CASE("Stateful factories preserve plugin and version identity for identical manifests",
+          "[simulation][structured]") {
+    StatefulExecutorFactoryRegistry factories;
+    std::uint8_t finalized = 0;
+    int first_calls = 0, second_calls = 0;
+    const auto first = runtime::ExecutorKey::qualified("plugin.one", "1.0.0", "Counter");
+    const auto second = runtime::ExecutorKey::qualified("plugin.two", "2.0.0", "Counter");
+    REQUIRE(factories
+                .register_factory(first,
+                                  [&] {
+                                      ++first_calls;
+                                      return std::make_unique<PausingCounter>(false, &finalized);
+                                  })
+                .ok());
+    REQUIRE(factories
+                .register_factory(second,
+                                  [&] {
+                                      ++second_calls;
+                                      return std::make_unique<PausingCounter>(false, &finalized);
+                                  })
+                .ok());
+    REQUIRE(factories.create(first).ok());
+    CHECK(first_calls == 1);
+    CHECK(second_calls == 0);
+    REQUIRE(factories.create(second).ok());
+    CHECK(first_calls == 1);
+    CHECK(second_calls == 1);
+}
+
+TEST_CASE("Stateful factory rejects malformed lookup identities without running factories",
+          "[simulation][structured]") {
+    StatefulExecutorFactoryRegistry factories;
+    std::uint8_t finalized = 0;
+    int calls = 0;
+    REQUIRE(factories
+                .register_factory("Counter",
+                                  [&] {
+                                      ++calls;
+                                      return std::make_unique<PausingCounter>(false, &finalized);
+                                  })
+                .ok());
+    CHECK_FALSE(factories.create("").ok());
+    CHECK_FALSE(factories.create(std::string("bad\0node", 8)).ok());
+    runtime::ExecutorKey partial;
+    partial.plugin_version = contracts::PluginVersion("1.0.0");
+    partial.manifest_node_id = contracts::ManifestNodeId("Counter");
+    CHECK_FALSE(factories.create(partial).ok());
+    CHECK(calls == 0);
+    REQUIRE(factories.create("Counter").ok());
+    CHECK(calls == 1);
 }

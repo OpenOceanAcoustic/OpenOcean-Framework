@@ -1,22 +1,38 @@
-file(REMOVE_RECURSE "${BINARY_DIR}")
-foreach(required IN ITEMS
-        "lib/libopenocean_core.a"
-        "lib/libyaml-cpp.dll.a"
-        "lib/libarchive.dll.a"
-        "runtime/libyaml-cpp.dll"
-        "runtime/libarchive-13.dll"
-        "runtime/libgcc_s_seh-1.dll"
-        "runtime/libstdc++-6.dll"
-        "runtime/libwinpthread-1.dll")
-    if(NOT EXISTS "${SDK_DIR}/${required}")
-        message(FATAL_ERROR "self-contained SDK dependency is missing: ${required}")
+# Copy both consumer sources and SDK before configuring: no source-tree include or
+# package config lookup is permitted for this independent consumer.
+file(REMOVE_RECURSE "${BINARY_DIR}" "${BINARY_DIR}-sdk" "${BINARY_DIR}-source")
+file(COPY "${SDK_DIR}/" DESTINATION "${BINARY_DIR}-sdk")
+file(COPY "${SOURCE_DIR}/" DESTINATION "${BINARY_DIR}-source")
+set(SDK_DIR "${BINARY_DIR}-sdk")
+set(SOURCE_DIR "${BINARY_DIR}-source")
+if(NOT BUILD_CONFIG)
+    set(BUILD_CONFIG Debug)
+endif()
+foreach(mismatch IN ITEMS OFF ON)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+            "-DHELPER=${SDK_DIR}/cmake/OpenOceanRuntimeDependencyTool.cmake"
+            "-DTEST_ROOT=${BINARY_DIR}-conflicts"
+            "-DMISMATCH=${mismatch}"
+            -P "${SOURCE_DIR}/runtime_conflict_probe.cmake"
+        RESULT_VARIABLE conflict_result
+        OUTPUT_VARIABLE conflict_output
+        ERROR_VARIABLE conflict_error)
+    if(mismatch)
+        if(conflict_result EQUAL 0 OR NOT conflict_error MATCHES "Runtime dependency SHA256 conflict")
+            message(FATAL_ERROR "SDK accepted differing runtime copies: ${conflict_output} ${conflict_error}")
+        endif()
+    elseif(NOT conflict_result EQUAL 0)
+        message(FATAL_ERROR "SDK rejected identical runtime copies: ${conflict_output} ${conflict_error}")
     endif()
 endforeach()
-file(GLOB mimalloc_libraries "${SDK_DIR}/lib/libmimalloc*.a")
-list(LENGTH mimalloc_libraries mimalloc_count)
-if(NOT mimalloc_count EQUAL 1)
-    message(FATAL_ERROR "self-contained SDK must contain exactly one mimalloc library")
-endif()
+file(REMOVE_RECURSE "${BINARY_DIR}-conflicts")
+include("${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake")
+foreach(module IN LISTS OO_SDK_MODULES)
+    if(NOT EXISTS "${SDK_DIR}/lib/${OO_SDK_LIBRARY_openocean_${module}}")
+        message(FATAL_ERROR "SDK module library missing: ${module}")
+    endif()
+endforeach()
 file(READ "${SDK_DIR}/cmake/OpenOceanSDKConfig.cmake" sdk_config)
 if(sdk_config MATCHES "find_package\\(yaml-cpp" OR
    sdk_config MATCHES "_OO_TOOLCHAIN_PREFIX")
@@ -40,15 +56,23 @@ execute_process(
             -G Ninja
             "-DOpenOceanSDK_DIR=${SDK_DIR}/cmake"
             "-DCMAKE_CXX_COMPILER=${CXX_COMPILER}"
+            "-DCMAKE_BUILD_TYPE=${BUILD_CONFIG}"
+            "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF"
+            "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF"
     RESULT_VARIABLE configure_result)
 if(NOT configure_result EQUAL 0)
     message(FATAL_ERROR "external SDK fixture configure failed")
 endif()
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build "${BINARY_DIR}" --target smoke_plugin_apkg
+    COMMAND "${CMAKE_COMMAND}" --build "${BINARY_DIR}" --config "${BUILD_CONFIG}" --parallel 3
     RESULT_VARIABLE build_result)
 if(NOT build_result EQUAL 0)
     message(FATAL_ERROR "external SDK fixture build failed")
+endif()
+execute_process(COMMAND "${BINARY_DIR}/module_consumer${CMAKE_EXECUTABLE_SUFFIX}"
+    RESULT_VARIABLE module_result)
+if(NOT module_result EQUAL 0)
+    message(FATAL_ERROR "Independent Foundation module consumer failed")
 endif()
 if(NOT EXISTS "${BINARY_DIR}/smoke_plugin.apkg")
     message(FATAL_ERROR "SDK CMake helper did not generate compressed APKG")
@@ -105,6 +129,9 @@ execute_process(
             -G Ninja
             "-DOpenOceanSDK_DIR=${SDK_DIR}/cmake"
             "-DCMAKE_CXX_COMPILER=${CXX_COMPILER}"
+            "-DCMAKE_BUILD_TYPE=${BUILD_CONFIG}"
+            "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF"
+            "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF"
             "-DSMOKE_FACTORY_FUNCTION=not-qualified"
     RESULT_VARIABLE invalid_factory_result
     OUTPUT_QUIET
@@ -122,6 +149,9 @@ execute_process(
             -G Ninja
             "-DOpenOceanSDK_DIR=${SDK_DIR}/cmake"
             "-DCMAKE_CXX_COMPILER=${CXX_COMPILER}"
+            "-DCMAKE_BUILD_TYPE=${BUILD_CONFIG}"
+            "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF"
+            "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF"
             "-DOPENOCEAN_PLUGIN_OUTPUT_ROOT=${escaped_output_binary_dir}"
             "-DSMOKE_PLUGIN_OUTPUT=${escaped_output}"
     RESULT_VARIABLE escaped_output_result
@@ -129,4 +159,127 @@ execute_process(
     ERROR_QUIET)
 if(escaped_output_result EQUAL 0)
     message(FATAL_ERROR "SDK CMake helper accepted an APKG output path escape")
+endif()
+
+# Negative dependency-lock cases go through the actual published builder.
+file(READ "${BINARY_DIR}/smoke_plugin.package-spec.json" valid_spec)
+foreach(case IN ITEMS digest traversal duplicate missing unknown_digest no_entrypoint too_many)
+    set(spec "${valid_spec}")
+    if(case STREQUAL "digest")
+        string(JSON spec SET "${spec}" execution runtime_files 0 digest "\"xxh256:0000000000000000000000000000000000000000000000000000000000000000\"")
+    elseif(case STREQUAL "traversal")
+        string(JSON spec SET "${spec}" execution runtime_files 0 relative_path "\"runtime/../../escape\"")
+    elseif(case STREQUAL "duplicate")
+        string(JSON first GET "${spec}" execution runtime_files 0)
+        string(JSON spec SET "${spec}" execution runtime_files 1 "${first}")
+    elseif(case STREQUAL "unknown_digest")
+        string(JSON spec SET "${spec}" execution runtime_files 0 digest "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"")
+    elseif(case STREQUAL "no_entrypoint")
+        string(JSON spec SET "${spec}" execution entrypoint "\"runtime/not-declared\"")
+    elseif(case STREQUAL "too_many")
+        string(JSON first GET "${spec}" execution runtime_files 0)
+        foreach(index RANGE 0 256)
+            string(JSON spec SET "${spec}" execution runtime_files ${index} "${first}")
+        endforeach()
+    else()
+        string(JSON spec SET "${spec}" execution runtime_files 0 source_path "\"missing-runtime-library\"")
+    endif()
+    file(WRITE "${BINARY_DIR}/${case}.json" "${spec}")
+    execute_process(COMMAND "${SDK_DIR}/tools/openocean_plugin_builder${worker_suffix}" build
+        --spec "${BINARY_DIR}/${case}.json" --output "${BINARY_DIR}/${case}.apkg"
+        RESULT_VARIABLE invalid_result OUTPUT_QUIET ERROR_QUIET)
+    if(invalid_result EQUAL 0 OR EXISTS "${BINARY_DIR}/${case}.apkg")
+        message(FATAL_ERROR "Builder accepted invalid runtime dependency lock: ${case}")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${BINARY_DIR}-installed")
+execute_process(COMMAND "${SDK_DIR}/tools/openocean_plugin_installer${worker_suffix}" install
+    "${BINARY_DIR}/smoke_plugin.apkg" --store "${BINARY_DIR}-installed"
+    RESULT_VARIABLE install_result OUTPUT_VARIABLE install_output ERROR_VARIABLE install_error)
+if(NOT install_result EQUAL 0)
+    message(FATAL_ERROR "Standalone SDK APKG installation failed: ${install_error}")
+endif()
+string(REGEX MATCH "root=([^\r\n]+)" root_match "${install_output}")
+set(installed_root "${CMAKE_MATCH_1}")
+file(READ "${installed_root}/package-spec.json" installed_spec)
+string(JSON installed_entrypoint GET "${installed_spec}" execution entrypoint)
+if(installed_spec MATCHES "${BINARY_DIR}" OR installed_spec MATCHES "${SDK_DIR}")
+    message(FATAL_ERROR "Installed package leaks build-time source paths")
+endif()
+# Hide the complete SDK and original worker output before executing the installed
+# artifact: ELF/DLL lookup must be satisfied by the package plus the base OS.
+file(RENAME "${SDK_DIR}" "${SDK_DIR}-offline")
+file(RENAME "${BINARY_DIR}" "${BINARY_DIR}-offline")
+execute_process(COMMAND "${installed_root}/${installed_entrypoint}"
+    INPUT_FILE "${BINARY_DIR}-offline/worker-input.ndjson"
+    RESULT_VARIABLE installed_result OUTPUT_VARIABLE installed_output ERROR_VARIABLE installed_error)
+file(RENAME "${BINARY_DIR}-offline" "${BINARY_DIR}")
+file(RENAME "${SDK_DIR}-offline" "${SDK_DIR}")
+if(NOT installed_result EQUAL 0 OR NOT installed_output MATCHES "\\\"result\\\":42")
+    message(FATAL_ERROR "Installed worker requires its removed SDK/build environment: ${installed_error} ${installed_output}")
+endif()
+
+# The independent caller obtains instrumentation through the imported module.
+# Normal execution must work; deliberately invalid operations must be detected.
+if(OO_SDK_SANITIZERS)
+    execute_process(COMMAND "${BINARY_DIR}/sanitizer_probe${worker_suffix}"
+        RESULT_VARIABLE probe_result ERROR_VARIABLE probe_error TIMEOUT 30)
+    if(NOT probe_result EQUAL 0)
+        message(FATAL_ERROR "Sanitized SDK consumer normal execution failed: ${probe_error}")
+    endif()
+    foreach(sanitizer IN LISTS OO_SDK_SANITIZERS)
+        if(sanitizer STREQUAL "address" OR sanitizer STREQUAL "undefined")
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E env "UBSAN_OPTIONS=halt_on_error=1"
+                "${BINARY_DIR}/sanitizer_probe${worker_suffix}" "${sanitizer}"
+                RESULT_VARIABLE invalid_result ERROR_VARIABLE invalid_error TIMEOUT 30)
+            file(WRITE "${BINARY_DIR}/sanitizer-${sanitizer}.stderr.txt" "${invalid_error}")
+            if(invalid_result EQUAL 0 OR NOT invalid_error MATCHES "AddressSanitizer|runtime error:")
+                message(FATAL_ERROR "Imported SDK did not instrument ${sanitizer} consumer: ${invalid_error}")
+            endif()
+            message(STATUS "SDK ${sanitizer} instrumentation rejected the controlled invalid operation")
+        endif()
+    endforeach()
+endif()
+
+foreach(contract_case IN ITEMS sanitizer frontend compiler string_abi)
+    set(extra_flags)
+    if(contract_case STREQUAL "sanitizer")
+        list(APPEND extra_flags "-DOPENOCEAN_SDK_EXPECT_SANITIZERS=incompatible")
+        set(expected_message "sanitizer contract")
+    elseif(contract_case STREQUAL "string_abi")
+        if(OO_SDK_GLIBCXX_ABI STREQUAL "none")
+            continue()
+        endif()
+        math(EXPR opposite_abi "1 - ${OO_SDK_GLIBCXX_ABI}")
+        list(APPEND extra_flags "-DCMAKE_CXX_FLAGS=-D_GLIBCXX_USE_CXX11_ABI=${opposite_abi}")
+        set(expected_message "string ABI")
+    else()
+        file(READ "${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake" manifest_before)
+        if(contract_case STREQUAL "frontend")
+            file(APPEND "${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake" "\nset(OO_SDK_FRONTEND incompatible)\n")
+        else()
+            file(APPEND "${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake" "\nset(OO_SDK_COMPILER_VERSION 0.0.0)\n")
+        endif()
+        set(expected_message "compiler version/frontend")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${BINARY_DIR}-bad-${contract_case}"
+        -G Ninja "-DOpenOceanSDK_DIR=${SDK_DIR}/cmake" "-DCMAKE_CXX_COMPILER=${CXX_COMPILER}"
+        "-DCMAKE_BUILD_TYPE=${BUILD_CONFIG}" ${extra_flags}
+        RESULT_VARIABLE bad_contract_result OUTPUT_QUIET ERROR_VARIABLE bad_contract_error)
+    if(contract_case STREQUAL "frontend" OR contract_case STREQUAL "compiler")
+        file(WRITE "${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake" "${manifest_before}")
+    endif()
+    if(bad_contract_result EQUAL 0 OR NOT bad_contract_error MATCHES "${expected_message}")
+        message(FATAL_ERROR "Incompatible ${contract_case} SDK was not rejected: ${bad_contract_error}")
+    endif()
+endforeach()
+
+# Removing one module must fail during package import, before compilation.
+file(REMOVE "${SDK_DIR}/lib/${OO_SDK_LIBRARY_openocean_compiler}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${BINARY_DIR}-missing-module"
+    -G Ninja "-DOpenOceanSDK_DIR=${SDK_DIR}/cmake" "-DCMAKE_CXX_COMPILER=${CXX_COMPILER}"
+    "-DCMAKE_BUILD_TYPE=${BUILD_CONFIG}"
+    RESULT_VARIABLE missing_result OUTPUT_QUIET ERROR_VARIABLE missing_error)
+if(missing_result EQUAL 0 OR NOT missing_error MATCHES "library openocean_compiler")
+    message(FATAL_ERROR "Incomplete SDK was not rejected with an actionable module diagnostic")
 endif()

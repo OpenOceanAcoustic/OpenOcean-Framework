@@ -1,14 +1,15 @@
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <filesystem>
+#include <future>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <system_error>
+#include <thread>
+
 #include "openocean/process/protocol_worker_runtime.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/wire/stable_abi.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
-#include <chrono>
-#include <filesystem>
-#include <string>
-#include <system_error>
 
 using namespace openocean;
 using namespace openocean::process;
@@ -121,6 +122,10 @@ ProtocolWorkerPayload payload(nlohmann::json json) {
     return ProtocolWorkerPayload(text.begin(), text.end());
 }
 
+nlohmann::json payload_json(const ProtocolWorkerPayload& value) {
+    return nlohmann::json::parse(value.begin(), value.end());
+}
+
 ProcessPoolPolicy test_policy() {
     ProcessPoolPolicy policy;
     policy.max_workers = 1;
@@ -146,12 +151,11 @@ compiler::ExecutionPlan protocol_plan(const ProtocolWorkerRuntimeSpec& spec,
     node.plugin_version = spec.pool_key.plugin_version;
     node.abi_version = spec.pool_key.abi_version;
     node.contract_version = 1;
-    node.adapter_id = adapter_id.empty()
-        ? protocol_worker_effective_cache_identity(spec.pool_key)
-        : std::move(adapter_id);
+    node.adapter_id = adapter_id.empty() ? protocol_worker_effective_cache_identity(spec.pool_key)
+                                         : std::move(adapter_id);
     node.adapter_version = spec.pool_key.executable_digest;
-    node.dataset_mapping_id = spec.pool_key.environment_fingerprint +
-        std::string("|generation:") + std::to_string(spec.pool_key.generation);
+    node.dataset_mapping_id = spec.pool_key.environment_fingerprint + std::string("|generation:") +
+                              std::to_string(spec.pool_key.generation);
     node.input_mode = "memory";
     node.streaming_mode = "none";
     node.outputs.push_back(std::move(output));
@@ -208,15 +212,13 @@ compiler::ExecutionPlan protocol_direct_input_plan(const ProtocolWorkerRuntimeSp
     return plan;
 }
 
-std::string attr_or(const provenance::NodeExecutionRecord& node,
-                    const std::string& key) {
+std::string attr_or(const provenance::NodeExecutionRecord& node, const std::string& key) {
     const auto it = node.attributes.find(key);
     return it == node.attributes.end() ? std::string{} : it->second;
 }
 
-const provenance::NodeExecutionRecord* find_node(
-    const provenance::RunSnapshot& snapshot,
-    const std::string& node_id) {
+const provenance::NodeExecutionRecord* find_node(const provenance::RunSnapshot& snapshot,
+                                                 const std::string& node_id) {
     for (const auto& node : snapshot.nodes) {
         if (node.node_id == node_id) return &node;
     }
@@ -230,19 +232,17 @@ TEST_CASE("process worker v4 keeps a stateful lease for one simulation session",
     require_worker_available();
     TempRoot temp;
     ProcessPoolManager pool(test_policy());
-    auto opened = ProtocolWorkerSimulationSession::open(
-        make_v4_runtime_spec(temp.path), pool, "run-1", "node-1",
-        R"({"mode":"normal","lhs":0,"rhs":0})");
+    auto opened =
+        ProtocolWorkerSimulationSession::open(make_v4_runtime_spec(temp.path), pool, "run-1",
+                                              "node-1", R"({"mode":"normal","lhs":0,"rhs":0})");
     REQUIRE(opened.ok());
     auto session = std::move(opened.value());
-    const auto process_id = session.activate(
-        R"({"mode":"normal","lhs":1,"rhs":2})");
+    const auto process_id = session.activate(R"({"mode":"normal","lhs":1,"rhs":2})");
     REQUIRE(process_id.ok());
     CHECK(nlohmann::json::parse(process_id.payload_json).at("result") == 3);
     const auto checkpoint = session.checkpoint();
     REQUIRE(checkpoint.ok());
-    CHECK(nlohmann::json::parse(checkpoint.payload_json).at("schema_id") ==
-          "mock.state.v1");
+    CHECK(nlohmann::json::parse(checkpoint.payload_json).at("schema_id") == "mock.state.v1");
     REQUIRE(session.restore(checkpoint.payload_json).ok());
     REQUIRE(session.finalize().ok());
     CHECK_FALSE(session.valid());
@@ -254,8 +254,8 @@ TEST_CASE("simulation lifecycle commands are rejected for pre-v4 workers",
     require_worker_available();
     TempRoot temp;
     ProcessPoolManager pool(test_policy());
-    auto opened = ProtocolWorkerSimulationSession::open(
-        make_v3_runtime_spec(temp.path), pool, "run-1", "node-1");
+    auto opened = ProtocolWorkerSimulationSession::open(make_v3_runtime_spec(temp.path), pool,
+                                                        "run-1", "node-1");
     CHECK_FALSE(opened.ok());
 }
 
@@ -266,9 +266,9 @@ TEST_CASE("v4 process worker installs as a StatefulExecutor factory",
     ProcessPoolManager pool(test_policy());
     simulation::StatefulExecutorFactoryRegistry registry;
     const auto spec = make_v4_runtime_spec(temp.path);
-    REQUIRE(install_protocol_worker_stateful_executor(
-        registry, spec, pool, "stateful-run").ok());
-    auto executor = registry.create(spec.pool_key.manifest_node_id);
+    REQUIRE(install_protocol_worker_stateful_executor(registry, spec, pool, "stateful-run").ok());
+    auto executor = registry.create(runtime::ExecutorKey::qualified(
+        spec.pool_key.plugin_id, spec.pool_key.plugin_version, spec.pool_key.manifest_node_id));
     REQUIRE(executor.ok());
     simulation::SimulationEvent event;
     event.event_id = "activate";
@@ -365,24 +365,16 @@ TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
     ProtocolWorkerRuntime runtime;
 
     ProcessPoolManager pool(test_policy());
-    auto first = runtime.run(spec,
-                             payload({{"lhs", 1}, {"rhs", 1}}),
-                             "r1",
-                             "run-pooled",
-                             "worker",
-                             &pool);
+    auto first =
+        runtime.run(spec, payload({{"lhs", 1}, {"rhs", 1}}), "r1", "run-pooled", "worker", &pool);
     REQUIRE(first.ok());
-    REQUIRE(nlohmann::json::parse(first.process.payload_json).at("result") == 2);
+    REQUIRE(payload_json(first.output_payload).at("result") == 2);
     REQUIRE_FALSE(first.process.reused_worker);
 
-    auto second = runtime.run(spec,
-                              payload({{"lhs", 2}, {"rhs", 3}}),
-                              "r2",
-                              "run-pooled",
-                              "worker",
-                              &pool);
+    auto second =
+        runtime.run(spec, payload({{"lhs", 2}, {"rhs", 3}}), "r2", "run-pooled", "worker", &pool);
     REQUIRE(second.ok());
-    REQUIRE(nlohmann::json::parse(second.process.payload_json).at("result") == 5);
+    REQUIRE(payload_json(second.output_payload).at("result") == 5);
     REQUIRE(second.process.reused_worker);
 
     auto attrs = protocol_worker_snapshot_attributes(spec, second.process, second.pooled);
@@ -393,14 +385,10 @@ TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
 
     auto one_shot_spec = spec;
     one_shot_spec.use_pool = false;
-    auto one_shot = runtime.run(one_shot_spec,
-                                payload({{"lhs", 4}, {"rhs", 6}}),
-                                "one-shot",
-                                "run-one-shot",
-                                "worker",
-                                nullptr);
+    auto one_shot = runtime.run(one_shot_spec, payload({{"lhs", 4}, {"rhs", 6}}), "one-shot",
+                                "run-one-shot", "worker", nullptr);
     REQUIRE(one_shot.ok());
-    REQUIRE(nlohmann::json::parse(one_shot.process.payload_json).at("result") == 10);
+    REQUIRE(payload_json(one_shot.output_payload).at("result") == 10);
     auto one_shot_attrs =
         protocol_worker_snapshot_attributes(one_shot_spec, one_shot.process, one_shot.pooled);
     REQUIRE(one_shot_attrs.at("process.pool.enabled") == "false");
@@ -417,8 +405,7 @@ TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
     ProtocolWorkerRuntimeOptions options;
     options.pool_manager = &pool;
     options.specs_by_node_id.emplace("worker", spec);
-    options.default_inputs_by_node_id.emplace(
-        "worker", payload({{"lhs", 8}, {"rhs", 9}}));
+    options.default_inputs_by_node_id.emplace("worker", payload({{"lhs", 8}, {"rhs", 9}}));
     REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
 
     runtime::DAGExecutor executor;
@@ -431,8 +418,7 @@ TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
     context.set_run_snapshot_path(snapshot_path);
     openocean::trace::TraceSessionConfig trace_config;
     trace_config.output_path = trace_path;
-    context.set_trace_recorder(
-        std::make_shared<openocean::trace::TraceRecorder>(trace_config));
+    context.set_trace_recorder(std::make_shared<openocean::trace::TraceRecorder>(trace_config));
 
     const auto result = executor.execute(plan, context);
     REQUIRE(result.all_succeeded);
@@ -492,8 +478,7 @@ TEST_CASE("Protocol worker executor publishes bounded worker console diagnostics
     ProtocolWorkerRuntimeOptions options;
     options.pool_manager = &pool;
     options.specs_by_node_id.emplace("worker", spec);
-    options.default_inputs_by_node_id.emplace(
-        "worker", payload({{"mode", "console_diagnostics"}}));
+    options.default_inputs_by_node_id.emplace("worker", payload({{"mode", "console_diagnostics"}}));
     REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
 
     runtime::DAGExecutor executor;
@@ -522,8 +507,7 @@ TEST_CASE("Protocol worker executor records file export facts in node provenance
     ProtocolWorkerRuntimeOptions options;
     options.pool_manager = &pool;
     options.specs_by_node_id.emplace("worker", spec);
-    options.default_inputs_by_node_id.emplace(
-        "worker", payload({{"mode", "export_record"}}));
+    options.default_inputs_by_node_id.emplace("worker", payload({{"mode", "export_record"}}));
     REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
 
     runtime::DAGExecutor executor;
@@ -556,14 +540,11 @@ TEST_CASE("Protocol worker executor overlays materialized inputs on default payl
         {"metadata", {{"source", "node-default"}}},
     });
     REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
-    REQUIRE(registry.register_executor("MockJsonProducer", [](const compiler::PlanNode& node,
-                                                              runtime::RunContext& context) {
-        context.put_data(node.node_id,
-                         "out",
-                         "ProtocolJson",
-                         "protocol.json",
-                         payload({{"rhs", 3}}));
-    }));
+    REQUIRE(registry.register_executor(
+        "MockJsonProducer", [](const compiler::PlanNode& node, runtime::RunContext& context) {
+            context.put_data(node.node_id, "out", "ProtocolJson", "protocol.json",
+                             payload({{"rhs", 3}}));
+        }));
 
     runtime::DAGExecutor executor;
     executor.set_node_executor_registry(&registry);
@@ -586,21 +567,18 @@ TEST_CASE("Protocol worker executor records Stable ABI envelope facts in RunSnap
     ProcessPoolManager pool(test_policy());
 
     const auto schema = stable_sum_schema();
-    auto envelope = wire::make_inline_payload_envelope(
-        schema,
-        "SumRequest",
-        R"({"lhs":1.0,"rhs":1.0})");
+    auto envelope =
+        wire::make_inline_payload_envelope(schema, "SumRequest", R"({"lhs":1.0,"rhs":1.0})");
     REQUIRE(envelope.ok());
-    const auto envelope_json = nlohmann::json::parse(
-        wire::payload_envelope_to_json(envelope.value()));
+    const auto envelope_json =
+        nlohmann::json::parse(wire::payload_envelope_to_json(envelope.value()));
 
     runtime::NodeExecutorRegistry registry;
     ProtocolWorkerRuntimeOptions options;
     options.pool_manager = &pool;
     options.specs_by_node_id.emplace("worker", spec);
     options.default_inputs_by_node_id.emplace(
-        "worker",
-        payload({{"mode", "stable_envelope"}, {"envelope", envelope_json}}));
+        "worker", payload({{"mode", "stable_envelope"}, {"envelope", envelope_json}}));
     REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
 
     runtime::DAGExecutor executor;
@@ -620,10 +598,8 @@ TEST_CASE("Protocol worker executor records Stable ABI envelope facts in RunSnap
     const auto* node = find_node(snapshot.value(), "worker");
     REQUIRE(node != nullptr);
     REQUIRE(attr_or(*node, "process.worker.protocol") == kProcessWorkerProtocolV3);
-    REQUIRE(attr_or(*node, "process.worker.output.stable_abi_version") ==
-            wire::kStableAbiVersion);
-    REQUIRE(attr_or(*node, "process.worker.output.encoding") ==
-            wire::kStablePayloadEncoding);
+    REQUIRE(attr_or(*node, "process.worker.output.stable_abi_version") == wire::kStableAbiVersion);
+    REQUIRE(attr_or(*node, "process.worker.output.encoding") == wire::kStablePayloadEncoding);
     REQUIRE(attr_or(*node, "process.worker.output.schema_id") == schema.schema_id);
     REQUIRE(attr_or(*node, "process.worker.output.interface_hash") ==
             wire::interface_hash_for_schema(schema));
@@ -688,10 +664,8 @@ TEST_CASE("Protocol worker executor reports missing specs and mismatched plan fa
     auto spec = make_runtime_spec(root.path);
     ProcessPoolManager pool(test_policy());
 
-    auto run_with = [&](ProtocolWorkerRuntimeOptions options,
-                        compiler::ExecutionPlan plan,
-                        std::string expected_code,
-                        std::string expected_field) {
+    auto run_with = [&](ProtocolWorkerRuntimeOptions options, compiler::ExecutionPlan plan,
+                        std::string expected_code, std::string expected_field) {
         runtime::NodeExecutorRegistry registry;
         options.pool_manager = &pool;
         REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
@@ -715,36 +689,28 @@ TEST_CASE("Protocol worker executor reports missing specs and mismatched plan fa
         REQUIRE(found);
     };
 
-    run_with(ProtocolWorkerRuntimeOptions{},
-             protocol_plan(spec),
-             "OO-PROCESS-WORKER-SPEC-001",
+    run_with(ProtocolWorkerRuntimeOptions{}, protocol_plan(spec), "OO-PROCESS-WORKER-SPEC-001",
              "protocol_worker_spec");
 
     auto manifest_mismatch = spec;
     manifest_mismatch.pool_key.manifest_node_id = "Process.Other";
     ProtocolWorkerRuntimeOptions manifest_options;
     manifest_options.specs_by_node_id.emplace("worker", manifest_mismatch);
-    run_with(std::move(manifest_options),
-             protocol_plan(spec),
-             "OO-PROCESS-WORKER-SPEC-001",
+    run_with(std::move(manifest_options), protocol_plan(spec), "OO-PROCESS-WORKER-SPEC-001",
              "manifest_node_id");
 
     auto plan_version_mismatch = protocol_plan(spec);
     plan_version_mismatch.nodes[0].plugin_version = "2.0.0";
     ProtocolWorkerRuntimeOptions version_options;
     version_options.specs_by_node_id.emplace("worker", spec);
-    run_with(std::move(version_options),
-             std::move(plan_version_mismatch),
-             "OO-PROCESS-WORKER-SPEC-001",
-             "version");
+    run_with(std::move(version_options), std::move(plan_version_mismatch),
+             "OO-PROCESS-WORKER-SPEC-001", "version");
 
     auto missing_output = protocol_plan(spec);
     missing_output.nodes[0].outputs.clear();
     ProtocolWorkerRuntimeOptions output_options;
     output_options.specs_by_node_id.emplace("worker", spec);
-    run_with(std::move(output_options),
-             std::move(missing_output),
-             "OO-PROCESS-WORKER-SPEC-001",
+    run_with(std::move(output_options), std::move(missing_output), "OO-PROCESS-WORKER-SPEC-001",
              "output_pin_id");
 }
 
@@ -762,8 +728,7 @@ TEST_CASE("Protocol worker executor validates input pin shape and bindings",
         return options;
     };
 
-    auto run_plan_expect = [&](compiler::ExecutionPlan plan,
-                               std::string expected_field) {
+    auto run_plan_expect = [&](compiler::ExecutionPlan plan, std::string expected_field) {
         runtime::NodeExecutorRegistry registry;
         REQUIRE(install_protocol_worker_node_executor(registry, base_options()).ok());
         runtime::DAGExecutor executor;
@@ -802,20 +767,18 @@ TEST_CASE("Protocol worker executor validates input pin shape and bindings",
         plan.nodes[0].inputs = {exec, input};
 
         auto options = base_options();
-        options.default_inputs_by_node_id.emplace(
-            "worker", payload(nlohmann::json{{"lhs", 1}, {"rhs", 1}}));
+        options.default_inputs_by_node_id.emplace("worker",
+                                                  payload(nlohmann::json{{"lhs", 1}, {"rhs", 1}}));
         runtime::NodeExecutorRegistry exec_registry;
         REQUIRE(install_protocol_worker_node_executor(exec_registry, options).ok());
         runtime::DAGExecutor exec_executor;
         exec_executor.set_node_executor_registry(&exec_registry);
-        runtime::RunContext exec_context(
-            "protocol-run-exec-input", "Protocol Worker Exec Input");
+        runtime::RunContext exec_context("protocol-run-exec-input", "Protocol Worker Exec Input");
 
         const auto exec_result = exec_executor.execute(plan, exec_context);
 
         REQUIRE(exec_result.all_succeeded);
-        REQUIRE(exec_context.has_data(
-            "worker", "output", "ProtocolJson", "protocol.json"));
+        REQUIRE(exec_context.has_data("worker", "output", "ProtocolJson", "protocol.json"));
     }
 
     runtime::NodeExecutorRegistry registry;
@@ -829,7 +792,77 @@ TEST_CASE("Protocol worker executor validates input pin shape and bindings",
     REQUIRE_FALSE(result.all_succeeded);
     const auto diagnostics = context.diagnostic_sink().collect_all();
     REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-PROCESS-WORKER-001" &&
-               diagnostic.field_path == "edges";
+        return diagnostic.code == "OO-PROCESS-WORKER-001" && diagnostic.field_path == "edges";
     }));
+}
+
+TEST_CASE("Simulation session carries cancellation into activation",
+          "[process][protocol-worker][simulation][cancellation]") {
+    require_worker_available();
+    TempRoot temp;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolManager pool(test_policy(), budget);
+    auto spec = make_v4_runtime_spec(temp.path);
+    spec.worker.run_timeout = 10s;
+    concurrency::CancellationTokenSource cancelled;
+    auto opened =
+        ProtocolWorkerSimulationSession::open(spec, pool, "run", "node", "{}", cancelled.token());
+    REQUIRE(opened.ok());
+    std::jthread trigger([&] {
+        std::this_thread::sleep_for(100ms);
+        cancelled.cancel();
+    });
+    const auto start = std::chrono::steady_clock::now();
+    auto result = opened.value().activate(R"({"mode":"sleep","ms":5000})");
+    CHECK(result.status.code() == ErrorCode::kCancelled);
+    CHECK(result.worker_destroyed);
+    CHECK(std::chrono::steady_clock::now() - start < 1s);
+    CHECK(budget->stats().active_workers == 0);
+}
+
+TEST_CASE("Stateful factory propagates RunContext cancellation",
+          "[process][protocol-worker][simulation][cancellation]") {
+    require_worker_available();
+    TempRoot temp;
+    ProcessPoolManager pool(test_policy());
+    auto spec = make_v4_runtime_spec(temp.path);
+    spec.worker.run_timeout = 10s;
+    simulation::StatefulExecutorFactoryRegistry registry;
+    REQUIRE(install_protocol_worker_stateful_executor(registry, spec, pool, "run").ok());
+    auto executor = registry.create(runtime::ExecutorKey::qualified(
+        spec.pool_key.plugin_id, spec.pool_key.plugin_version, spec.pool_key.manifest_node_id));
+    REQUIRE(executor.ok());
+    runtime::RunContext context("run", "simulation");
+    simulation::SimulationEvent event;
+    const std::string payload = R"({"mode":"sleep","ms":5000})";
+    event.payload.assign(payload.begin(), payload.end());
+    std::jthread trigger([&] {
+        std::this_thread::sleep_for(100ms);
+        context.request_cancel();
+    });
+    auto activated = executor.value()->activate(event, context);
+    CHECK(activated.status().code() == ErrorCode::kCancelled);
+    CHECK(pool.worker_budget()->stats().active_workers == 0);
+}
+
+TEST_CASE("Protocol one-shot execution shares its caller's worker budget",
+          "[process][protocol-worker][worker-budget]") {
+    require_worker_available();
+    TempRoot temp;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolManager pool(test_policy(), budget);
+    auto held = budget->acquire(budget.get(), std::chrono::steady_clock::now() + 1s);
+    REQUIRE(held.ok());
+    auto spec = make_runtime_spec(temp.path);
+    spec.use_pool = false;
+    concurrency::CancellationTokenSource cancelled;
+    auto waiting = std::async(std::launch::async, [&] {
+        return ProtocolWorkerRuntime{}.run(spec, {'{', '}'}, "request", "run", "node", &pool,
+                                           cancelled.token());
+    });
+    CHECK(waiting.wait_for(100ms) == std::future_status::timeout);
+    cancelled.cancel();
+    CHECK(waiting.get().status.code() == ErrorCode::kCancelled);
+    CHECK(budget->stats().active_workers == 1);
+    CHECK(budget->stats().peak_workers == 1);
 }

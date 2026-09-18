@@ -1,22 +1,19 @@
-#include "openocean/wire/stable_abi.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
+
+#include "openocean/wire/stable_abi.hpp"
 
 using namespace openocean;
 using namespace openocean::wire;
 
 namespace {
 
-contracts::FieldSchema field(std::string id,
-                             contracts::PayloadValueType type,
-                             bool required) {
+contracts::FieldSchema field(std::string id, contracts::PayloadValueType type, bool required) {
     contracts::FieldSchema out;
     out.id = std::move(id);
     out.type = type;
@@ -63,14 +60,16 @@ artifact::ArtifactDescriptor descriptor() {
 TEST_CASE("Stable ABI: binary payload round-trips supported field types",
           "[unit][wire][stable_abi]") {
     const auto schema = stable_schema();
-    const auto input = nlohmann::ordered_json{
-        {"name", "compute"},
-        {"gain", 12.5},
-        {"count", 42},
-        {"enabled", true},
-        {"meta", nlohmann::ordered_json{{"run_type", "Ray"}}},
-        {"samples", nlohmann::ordered_json::array({1.0, 2.0, 3.5})},
-    }.dump();
+    const auto input =
+        nlohmann::ordered_json{
+            {"name", "compute"},
+            {"gain", 12.5},
+            {"count", 42},
+            {"enabled", true},
+            {"meta", nlohmann::ordered_json{{"run_type", "Ray"}}},
+            {"samples", nlohmann::ordered_json::array({1.0, 2.0, 3.5})},
+        }
+            .dump();
 
     auto encoded = encode_json_payload(schema, input);
     REQUIRE(encoded.ok());
@@ -91,8 +90,7 @@ TEST_CASE("Stable ABI: payload envelope serializes with base64 and digest",
           "[unit][wire][stable_abi][envelope]") {
     const auto schema = stable_schema();
     auto envelope = make_inline_payload_envelope(
-        schema,
-        "StableRequest",
+        schema, "StableRequest",
         R"json({"name":"x","gain":1.25,"count":7,"enabled":false,"samples":[4.0]})json");
     REQUIRE(envelope.ok());
     REQUIRE(envelope.value().encoding == kStablePayloadEncoding);
@@ -116,8 +114,8 @@ TEST_CASE("Stable ABI: artifact_ref is encoded as ArtifactDescriptor JSON",
     schema.schema_version = "1";
     schema.fields = {field("artifact", contracts::PayloadValueType::kArtifactRef, true)};
 
-    const auto artifact_json = nlohmann::ordered_json::parse(
-        artifact::artifact_descriptor_to_json(descriptor()));
+    const auto artifact_json =
+        nlohmann::ordered_json::parse(artifact::artifact_descriptor_to_json(descriptor()));
     const auto input = nlohmann::ordered_json{{"artifact", artifact_json}}.dump();
     auto encoded = encode_json_payload(schema, input);
     REQUIRE(encoded.ok());
@@ -147,10 +145,10 @@ TEST_CASE("Stable ABI: defensive decoder rejects corrupt inputs",
 
     const auto schema = stable_schema();
     REQUIRE_FALSE(encode_json_payload(schema, R"json({"gain":1.0})json").ok());
-    REQUIRE_FALSE(encode_json_payload(
-        schema,
-        R"json({"name":"x","gain":null,"count":1,"enabled":true,"samples":[]})json")
-                      .ok());
+    REQUIRE_FALSE(
+        encode_json_payload(
+            schema, R"json({"name":"x","gain":null,"count":1,"enabled":true,"samples":[]})json")
+            .ok());
     REQUIRE_FALSE(base64_decode("bad").ok());
 }
 
@@ -206,41 +204,43 @@ TEST_CASE("Stable ABI: encoder rejects type and resource limit violations",
     auto schema = stable_schema();
 
     REQUIRE_FALSE(encode_json_payload(schema, "[]").ok());
-    REQUIRE_FALSE(encode_json_payload(
-        schema,
-        R"json({"name":1,"gain":1.0,"count":1,"enabled":true,"samples":[]})json")
-                      .ok());
-    REQUIRE_FALSE(encode_json_payload(
-        schema,
-        R"json({"name":"x","gain":"bad","count":1,"enabled":true,"samples":[]})json")
-                      .ok());
-    REQUIRE_FALSE(encode_json_payload(
-        schema,
-        R"json({"name":"x","gain":1.0,"count":1.5,"enabled":true,"samples":[]})json")
-                      .ok());
-    REQUIRE_FALSE(encode_json_payload(
-        schema,
-        R"json({"name":"x","gain":1.0,"count":1,"enabled":"true","samples":[]})json")
-                      .ok());
-    REQUIRE_FALSE(encode_json_payload(
-        schema,
-        R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[1,"bad"]})json")
-                      .ok());
+    REQUIRE_FALSE(
+        encode_json_payload(
+            schema, R"json({"name":1,"gain":1.0,"count":1,"enabled":true,"samples":[]})json")
+            .ok());
+    REQUIRE_FALSE(
+        encode_json_payload(
+            schema, R"json({"name":"x","gain":"bad","count":1,"enabled":true,"samples":[]})json")
+            .ok());
+    REQUIRE_FALSE(
+        encode_json_payload(
+            schema, R"json({"name":"x","gain":1.0,"count":1.5,"enabled":true,"samples":[]})json")
+            .ok());
+    REQUIRE_FALSE(
+        encode_json_payload(
+            schema, R"json({"name":"x","gain":1.0,"count":1,"enabled":"true","samples":[]})json")
+            .ok());
+    REQUIRE_FALSE(
+        encode_json_payload(
+            schema,
+            R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[1,"bad"]})json")
+            .ok());
 
     BinaryCodecLimits limits;
     limits.max_string_bytes = 1;
-    REQUIRE_FALSE(encode_json_payload(
-        schema,
-        R"json({"name":"too long","gain":1.0,"count":1,"enabled":true,"samples":[]})json",
-        limits)
-                      .ok());
+    REQUIRE_FALSE(
+        encode_json_payload(
+            schema,
+            R"json({"name":"too long","gain":1.0,"count":1,"enabled":true,"samples":[]})json",
+            limits)
+            .ok());
 
     limits = {};
     limits.max_array_elements = 1;
     REQUIRE_FALSE(encode_json_payload(
-        schema,
-        R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[1,2]})json",
-        limits)
+                      schema,
+                      R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[1,2]})json",
+                      limits)
                       .ok());
 }
 
@@ -268,8 +268,7 @@ TEST_CASE("Stable ABI: envelope validation rejects incompatible and corrupt fact
           "[unit][wire][stable_abi][envelope][defensive]") {
     auto schema = stable_schema();
     auto envelope = make_inline_payload_envelope(
-        schema,
-        "Request",
+        schema, "Request",
         R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[]})json");
     REQUIRE(envelope.ok());
 
@@ -326,8 +325,7 @@ TEST_CASE("Stable ABI: envelope parser rejects bad JSON and missing transports",
 
     auto schema = stable_schema();
     auto envelope = make_inline_payload_envelope(
-        schema,
-        "Request",
+        schema, "Request",
         R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[]})json");
     REQUIRE(envelope.ok());
 
@@ -377,14 +375,12 @@ TEST_CASE("Stable ABI: dotted fields round-trip nested payload objects",
     REQUIRE(json.at("environment").at("model") == "munk");
     REQUIRE(json.at("environment").at("depths").size() == 2);
 
-    REQUIRE_FALSE(encode_json_payload(
-        schema, R"json({"environment":"not-an-object"})json").ok());
+    REQUIRE_FALSE(encode_json_payload(schema, R"json({"environment":"not-an-object"})json").ok());
 
     auto conflicting = schema;
     conflicting.fields.insert(conflicting.fields.begin(),
                               field("environment", contracts::PayloadValueType::kString, true));
     auto conflict_bytes = encode_json_payload(
-        conflicting,
-        R"json({"environment":{"model":"munk","depths":[0.0]}})json");
+        conflicting, R"json({"environment":{"model":"munk","depths":[0.0]}})json");
     REQUIRE_FALSE(conflict_bytes.ok());
 }

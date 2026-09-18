@@ -4,3 +4,8 @@ playwright-report/
 test-results/
 playwright-report-real/
 test-results-real/
+
+.env.local
+.env.*.local
+
+/public/workbench-card-profiles.json

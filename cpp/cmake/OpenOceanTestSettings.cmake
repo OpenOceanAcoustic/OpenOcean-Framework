@@ -63,9 +63,13 @@ endfunction()
 # -----------------------------------------------------------------------------
 macro(oo_add_test name)
     add_executable(${name} ${ARGN})
+    get_property(_module GLOBAL PROPERTY "OPENOCEAN_TEST_MODULE_${name}")
+    if(NOT _module)
+        set(_module openocean_core)
+    endif()
     target_link_libraries(${name}
         PRIVATE
-            openocean_core
+            ${_module}
             Catch2WithMain
     )
     target_include_directories(${name}

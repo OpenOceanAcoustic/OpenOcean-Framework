@@ -1,0 +1,31 @@
+{
+  "target": "openocean_project",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "identity",
+    "storage"
+  ],
+  "sources": [
+    "cpp/src/project/blueprint_diff.cpp",
+    "cpp/src/project/project_store.cpp",
+    "cpp/src/project/project_workspace.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/project/blueprint_diff.hpp",
+    "cpp/include/openocean/project/project_store.hpp",
+    "cpp/include/openocean/project/project_workspace.hpp"
+  ],
+  "tests": [
+    "test_blueprint_diff",
+    "test_project_asset_lifecycle",
+    "test_project_recovery",
+    "test_project_store",
+    "test_project_transaction"
+  ],
+  "test_dependencies": {
+    "test_project_store": [
+      "foundation"
+    ]
+  }
+}

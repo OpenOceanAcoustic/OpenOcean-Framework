@@ -1,13 +1,14 @@
 /// @file test_thread_pool.cpp
 /// @brief ThreadPool 的完整并发测试。
 
-#include "openocean/concurrency/thread_pool.hpp"
-#include <catch2/catch_test_macros.hpp>
 #include <atomic>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <future>
 #include <thread>
 #include <vector>
+
+#include "openocean/concurrency/thread_pool.hpp"
 
 using namespace openocean::concurrency;
 
@@ -17,8 +18,7 @@ constexpr auto kShortWait = std::chrono::milliseconds(500);
 constexpr auto kLongWait = std::chrono::seconds(3);
 
 template <typename Predicate>
-bool wait_until(Predicate&& predicate,
-                std::chrono::milliseconds timeout = kLongWait) {
+bool wait_until(Predicate&& predicate, std::chrono::milliseconds timeout = kLongWait) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (!predicate()) {
         if (std::chrono::steady_clock::now() >= deadline) return false;
@@ -28,8 +28,7 @@ bool wait_until(Predicate&& predicate,
 }
 
 template <typename T>
-bool future_ready(std::future<T>& future,
-                  std::chrono::milliseconds timeout = kLongWait) {
+bool future_ready(std::future<T>& future, std::chrono::milliseconds timeout = kLongWait) {
     return future.valid() && future.wait_for(timeout) == std::future_status::ready;
 }
 
@@ -42,9 +41,7 @@ TEST_CASE("ThreadPool: 构造与析构", "[thread_pool]") {
 
 TEST_CASE("ThreadPool: 提交任务并获取结果", "[thread_pool]") {
     ThreadPool pool(ThreadPoolOptions{.num_workers = 2});
-    auto future = pool.submit(TaskPriority::kNormal, [] {
-        return 42;
-    });
+    auto future = pool.submit(TaskPriority::kNormal, [] { return 42; });
     REQUIRE(future.get() == 42);
 }
 
@@ -105,9 +102,7 @@ TEST_CASE("ThreadPool: submit_detached 无返回值任务", "[thread_pool]") {
     ThreadPool pool(ThreadPoolOptions{.num_workers = 2});
     std::atomic<int> count{0};
 
-    bool ok = pool.submit_detached(TaskPriority::kNormal, [&] {
-        count.fetch_add(1);
-    });
+    bool ok = pool.submit_detached(TaskPriority::kNormal, [&] { count.fetch_add(1); });
     REQUIRE(ok);
 
     REQUIRE(pool.wait_idle(kLongWait));
@@ -228,16 +223,15 @@ TEST_CASE("ThreadPool: stats separate active CPU and IO workers", "[thread_pool]
 }
 
 TEST_CASE("ThreadPool: 队列满拒绝任务", "[thread_pool]") {
-    ThreadPool pool(ThreadPoolOptions{
-        .num_workers = 1,
-        .max_global_queue_size = 2
-    });
+    ThreadPool pool(ThreadPoolOptions{.num_workers = 1, .max_global_queue_size = 2});
     // 提交一个阻塞任务 → worker 被占用
     std::atomic<bool> running{false};
     std::atomic<bool> release{false};
     auto f = pool.submit(TaskPriority::kNormal, [&] {
         running.store(true);
-        while (!release.load()) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        while (!release.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     });
 
     REQUIRE(wait_until([&] { return running.load(); }));
@@ -260,9 +254,7 @@ TEST_CASE("ThreadPool: wait_idle 阻塞直到所有任务完成", "[thread_pool]
     std::atomic<int> count{0};
 
     for (int i = 0; i < 100; ++i) {
-        (void)pool.submit_detached(TaskPriority::kNormal, [&] {
-            count.fetch_add(1);
-        });
+        (void)pool.submit_detached(TaskPriority::kNormal, [&] { count.fetch_add(1); });
     }
     REQUIRE(pool.wait_idle(kLongWait));
     REQUIRE(count.load() == 100);
@@ -302,9 +294,7 @@ TEST_CASE("ThreadPool: shutdown timeout discards queued work without running it"
         }
     });
     REQUIRE(wait_until([&] { return running.load(); }));
-    REQUIRE(pool.submit_detached(TaskPriority::kNormal, [&] {
-        queued_ran.fetch_add(1);
-    }));
+    REQUIRE(pool.submit_detached(TaskPriority::kNormal, [&] { queued_ran.fetch_add(1); }));
 
     std::thread releaser([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -330,9 +320,7 @@ TEST_CASE("ThreadPool: 大量小任务（压力测试）", "[thread_pool][.stres
     std::atomic<int> sum{0};
 
     for (int i = 0; i < kTasks; ++i) {
-        (void)pool.submit_detached(TaskPriority::kNormal, [&, i] {
-            sum.fetch_add(i);
-        });
+        (void)pool.submit_detached(TaskPriority::kNormal, [&, i] { sum.fetch_add(i); });
     }
     REQUIRE(pool.wait_idle(kLongWait));
 

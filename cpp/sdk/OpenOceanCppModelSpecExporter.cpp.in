@@ -5,13 +5,28 @@
 #include <iostream>
 
 int main(int argc, const char* const* argv) {
-    if (argc != 3) {
-        std::cerr << "usage: spec-exporter <worker> <output.json>\n";
+    if (argc != 4) {
+        std::cerr << "usage: spec-exporter <worker> <output.json> <runtime-files.txt>\n";
         return 2;
     }
     const auto definition = @OO_CPP_MODEL_FACTORY_FUNCTION@();
     auto spec = definition.package_spec();
     spec.execution.source_executable = std::filesystem::path(argv[1]);
+    auto executable = openocean::plugin::lock_package_runtime_file(
+        spec.execution.source_executable, spec.execution.entrypoint);
+    if (executable.is_error()) { std::cerr << executable.status().message(); return 1; }
+    spec.execution.runtime_files.push_back(std::move(executable).value());
+    std::ifstream runtime_list(argv[3]);
+    if (!runtime_list) { std::cerr << "cannot read runtime dependency manifest"; return 1; }
+    std::string runtime_path;
+    while (std::getline(runtime_list, runtime_path)) {
+        if (runtime_path.empty()) continue;
+        const auto source = std::filesystem::path(runtime_path);
+        const auto relative = std::filesystem::path(spec.execution.entrypoint).parent_path() / source.filename();
+        auto runtime = openocean::plugin::lock_package_runtime_file(source, relative.generic_string());
+        if (runtime.is_error()) { std::cerr << runtime.status().message(); return 1; }
+        spec.execution.runtime_files.push_back(std::move(runtime).value());
+    }
     const auto validation = openocean::plugin::validate_plugin_package_spec(spec);
     if (!validation.ok()) {
         for (const auto& diagnostic : validation.diagnostics) {

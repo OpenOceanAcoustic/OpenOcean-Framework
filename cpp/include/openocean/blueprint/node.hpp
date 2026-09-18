@@ -2,17 +2,16 @@
 /// @file node.hpp
 /// @brief Blueprint node contract and UI metadata.
 
-#include "pin.hpp"
-#include "language.hpp"
-#include "openocean/simulation/contracts.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
-#include <map>
 #include <cstdint>
+#include <map>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "language.hpp"
+#include "openocean/simulation/contracts.hpp"
+#include "pin.hpp"
 
 namespace openocean {
 namespace blueprint {
@@ -23,8 +22,7 @@ enum class NodeActivationMode : std::uint8_t {
 };
 
 [[nodiscard]] std::string_view to_string(NodeActivationMode mode) noexcept;
-[[nodiscard]] NodeActivationMode node_activation_mode_from_string(
-    std::string_view text) noexcept;
+[[nodiscard]] NodeActivationMode node_activation_mode_from_string(std::string_view text) noexcept;
 
 struct NodeMetadata {
     double position_x = 0.0;
@@ -33,7 +31,9 @@ struct NodeMetadata {
     std::map<std::string, std::string> ui;
 
     [[nodiscard]] bool operator==(const NodeMetadata& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const NodeMetadata& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const NodeMetadata& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 enum class ControlNodeKind : std::uint8_t {
@@ -47,6 +47,8 @@ enum class ControlNodeKind : std::uint8_t {
     kBreak,
     kPhi,
     kReturn,
+    kParallelFork,
+    kParallelJoin,
     kSubWorkflow,
     kOptimizer,
     kUnknown,

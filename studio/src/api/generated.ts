@@ -294,6 +294,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ops/faults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Faults */
+        get: operations["faults_ops_faults_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/faults/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Faults */
+        post: operations["retry_faults_ops_faults__run_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ops/health": {
         parameters: {
             query?: never;
@@ -328,6 +362,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ops/performance-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Performance Policy */
+        get: operations["performance_policy_ops_performance_policy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ops/resources": {
         parameters: {
             query?: never;
@@ -354,6 +405,23 @@ export interface paths {
         };
         /** Runs */
         get: operations["runs_ops_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/runs/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runs Page */
+        get: operations["runs_page_ops_runs_page_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -424,6 +492,40 @@ export interface paths {
         put?: never;
         /** Build an .apkg through the official canonical builder */
         post: operations["build_plugin_plugins_build_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plugin Catalog */
+        get: operations["plugin_catalog_plugins_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/catalog/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Plugin Catalog */
+        post: operations["refresh_plugin_catalog_plugins_catalog_refresh_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -524,6 +626,23 @@ export interface paths {
         };
         /** Resolve an installed composite package dependency lock */
         get: operations["composite_dependency_graph_plugins__plugin_id___plugin_version__composite_dependencies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/{plugin_id}/{plugin_version}/editor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plugin Editor Description */
+        get: operations["plugin_editor_description_plugins__plugin_id___plugin_version__editor_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -751,6 +870,24 @@ export interface paths {
         put?: never;
         /** Validate Asset */
         post: operations["validate_asset_projects__project_id__assets__asset_id__validate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/assets/{asset_id}/view-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get View State */
+        get: operations["get_view_state_projects__project_id__assets__asset_id__view_state_get"];
+        /** Put View State */
+        put: operations["put_view_state_projects__project_id__assets__asset_id__view_state_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1031,6 +1168,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read an explicit bounded scalar-grid preview from the run snapshot */
+        get: operations["get_preview_runs__run_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/report": {
         parameters: {
             query?: never;
@@ -1299,7 +1453,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Atomically connect compatible same-name fields */
+        /** Connect unique contract ports and return ambiguous candidates */
         post: operations["connect_compatible_fields_sessions__session_id__graph_connections_compatible_post"];
         delete?: never;
         options?: never;
@@ -1419,6 +1573,23 @@ export interface paths {
         get?: never;
         /** Set an unconnected plugin input field */
         put: operations["update_node_field_sessions__session_id__graph_nodes__node_id__fields_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/graph/nodes/{node_id}/plugin-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Explicitly update one parent call site to an installed plugin template */
+        put: operations["update_plugin_reference_sessions__session_id__graph_nodes__node_id__plugin_reference_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1634,10 +1805,7 @@ export interface components {
         };
         /** AssetResponse */
         AssetResponse: {
-            /** Asset */
-            asset: {
-                [key: string]: unknown;
-            };
+            asset: components["schemas"]["BlueprintAssetPayload"];
             /**
              * Ok
              * @default true
@@ -1652,16 +1820,51 @@ export interface components {
              */
             author: string;
         };
+        /** BlueprintAssetPayload */
+        BlueprintAssetPayload: {
+            /** Asset Id */
+            asset_id: string;
+            /**
+             * Asset Type
+             * @enum {string}
+             */
+            asset_type: "workflow_blueprint" | "function_blueprint" | "blueprint_interface";
+            /** Dependencies */
+            dependencies?: {
+                [key: string]: unknown;
+            }[];
+            /** Display Name */
+            display_name: string;
+            /** Document */
+            document: {
+                [key: string]: unknown;
+            };
+            language: components["schemas"]["BlueprintLanguageContractModel"];
+        };
         /** BlueprintDocumentResponse */
         BlueprintDocumentResponse: {
-            /** Blueprint Document Json */
-            blueprint_document_json: {
+            /** Blueprint Document */
+            blueprint_document: {
                 [key: string]: unknown;
-            } | string;
-            /** Graph Json */
-            graph_json: {
+            };
+            /**
+             * Blueprint Document Json
+             * @deprecated
+             */
+            readonly blueprint_document_json: {
                 [key: string]: unknown;
-            } | string;
+            };
+            /** Graph */
+            graph: {
+                [key: string]: unknown;
+            };
+            /**
+             * Graph Json
+             * @deprecated
+             */
+            readonly graph_json: {
+                [key: string]: unknown;
+            };
             /** Graph Revision */
             graph_revision: number;
             /**
@@ -1671,6 +1874,16 @@ export interface components {
             ok: boolean;
             /** Session Id */
             session_id: string;
+        };
+        /** BlueprintLanguageContractModel */
+        BlueprintLanguageContractModel: {
+            callable?: components["schemas"]["FunctionSignatureModel"];
+            /** Interface Bindings */
+            interface_bindings?: components["schemas"]["InterfaceBindingModel"][];
+            /** Interface Methods */
+            interface_methods?: components["schemas"]["InterfaceMethodModel"][];
+            /** State Cells */
+            state_cells?: components["schemas"]["StateCellModel"][];
         };
         /** BlueprintNodeTemplate */
         BlueprintNodeTemplate: {
@@ -1761,6 +1974,12 @@ export interface components {
              */
             node_template_id: string;
             /**
+             * Package Execution Kind
+             * @description Backend package execution kind: native_worker, python_worker, generic_cli, or blueprint_program.
+             * @default unknown
+             */
+            package_execution_kind: string;
+            /**
              * Plugin Display Name
              * @description Package display name from the installed APKG manifest.
              * @default
@@ -1796,6 +2015,8 @@ export interface components {
              * @default true
              */
             connectable: boolean;
+            /** Default Data */
+            default_data?: unknown;
             /**
              * Default Route
              * @description Backend-derived route used while this outcome is unconnected.
@@ -1842,11 +2063,20 @@ export interface components {
              */
             group: string;
             /**
+             * Has Default
+             * @default false
+             */
+            has_default: boolean;
+            /**
              * Importance
              * @description primary, normal, advanced, or hidden editor importance.
              * @default normal
              */
             importance: string;
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
             /**
              * Node Template Id
              * @description Owning node template id.
@@ -1864,6 +2094,8 @@ export interface components {
              * @default
              */
             outcome_id: string;
+            /** Path */
+            path?: (string | number)[];
             /**
              * Pin Id
              * @description Blueprint pin id that owns this field socket.
@@ -1876,10 +2108,20 @@ export interface components {
              */
             required: boolean;
             /**
+             * Role
+             * @default
+             */
+            role: string;
+            /**
              * Schema Id
              * @description Payload schema id.
              */
             schema_id: string;
+            /**
+             * Schema Version
+             * @default
+             */
+            schema_version: string;
             /**
              * Semantic Tags
              * @description Semantic compatibility tags required for direct socket connections.
@@ -1892,12 +2134,12 @@ export interface components {
             shape?: number[];
             /**
              * Socket Id
-             * @description Stable socket id: <pin_id>::<field_path>.
+             * @description Opaque descriptor identity; do not parse it.
              */
             socket_id: string;
             /**
              * Socket Kind
-             * @description Socket transport: data or exec.
+             * @description Socket kind: data, exec, or private parameter.
              * @default data
              */
             socket_kind: string;
@@ -1969,9 +2211,7 @@ export interface components {
              */
             project_root_asset_id: string;
             /** Public Bindings */
-            public_bindings?: {
-                [key: string]: unknown;
-            }[];
+            public_bindings?: components["schemas"]["CompositePortBinding"][];
             /**
              * Source Plugin Id
              * @default
@@ -2006,6 +2246,35 @@ export interface components {
             ok: boolean;
             /** Package Path */
             package_path: string;
+        };
+        /** CanvasViewportModel */
+        CanvasViewportModel: {
+            /**
+             * X
+             * @default 0
+             */
+            x: number;
+            /**
+             * Y
+             * @default 0
+             */
+            y: number;
+            /**
+             * Zoom
+             * @default 1
+             */
+            zoom: number;
+        };
+        /** CatalogDiagnostic */
+        CatalogDiagnostic: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Plugin Id */
+            plugin_id: string;
+            /** Plugin Version */
+            plugin_version: string;
         };
         /** CleanupItem */
         CleanupItem: {
@@ -2117,6 +2386,33 @@ export interface components {
              */
             ok: boolean;
         };
+        /** CompositePortBinding */
+        CompositePortBinding: {
+            /** Direction */
+            direction: string;
+            /** Internal Asset Id */
+            internal_asset_id: string;
+            /** Internal Node Id */
+            internal_node_id: string;
+            /** Internal Pin Id */
+            internal_pin_id: string;
+            /** Kind */
+            kind: string;
+            /** Path */
+            path?: (string | number)[];
+            /** Public Pin Id */
+            public_pin_id: string;
+            /**
+             * Schema Id
+             * @default
+             */
+            schema_id: string;
+            /**
+             * Type Id
+             * @default
+             */
+            type_id: string;
+        };
         /** CompositeValidationResponse */
         CompositeValidationResponse: {
             /**
@@ -2134,6 +2430,10 @@ export interface components {
         };
         /** ConnectCompatibleFieldsRequest */
         ConnectCompatibleFieldsRequest: {
+            /** Expected Revision */
+            expected_revision?: number | null;
+            /** Selected Connections */
+            selected_connections?: components["schemas"]["ConnectionCandidate"][];
             /** Source Node Id */
             source_node_id: string;
             /** Target Node Id */
@@ -2152,19 +2452,49 @@ export interface components {
         };
         /** ConnectSocketsRequest */
         ConnectSocketsRequest: {
-            /** Source Field */
-            source_field: string;
             /** Source Node Id */
             source_node_id: string;
+            /**
+             * Source Path
+             * @description Field path segments; empty means whole object.
+             */
+            source_path: (string | number)[];
             /** Source Pin Id */
             source_pin_id: string;
-            /** Target Field */
-            target_field: string;
             /** Target Node Id */
             target_node_id: string;
+            /**
+             * Target Path
+             * @description Field path segments; empty means whole object.
+             */
+            target_path: (string | number)[];
             /** Target Pin Id */
             target_pin_id: string;
         };
+        /** ConnectionCandidate */
+        ConnectionCandidate: {
+            /** Source Path */
+            source_path?: (string | number)[];
+            /**
+             * Source Pin Id
+             * @default
+             */
+            source_pin_id: string;
+            /**
+             * Status
+             * @default
+             */
+            status: string;
+            /** Target Path */
+            target_path?: (string | number)[];
+            /** Target Pin Id */
+            target_pin_id: string;
+        };
+        /**
+         * ConnectionState
+         * @enum {string}
+         */
+        ConnectionState: "healthy" | "unavailable";
         /** ContractEndpoint */
         ContractEndpoint: {
             /**
@@ -2217,6 +2547,8 @@ export interface components {
              * @description C++ product build type.
              */
             build_type: string;
+            /** Capabilities */
+            capabilities?: string[];
             /**
              * Contract Version
              * @description Stable UI control plane contract version.
@@ -2332,10 +2664,7 @@ export interface components {
             display_name: string;
             /** Expected Sequence */
             expected_sequence?: number | null;
-            /** Language */
-            language?: {
-                [key: string]: unknown;
-            } | null;
+            language?: components["schemas"]["BlueprintLanguageContractModel"] | null;
             /** Relative Path */
             relative_path?: string | null;
         };
@@ -2369,8 +2698,9 @@ export interface components {
              * @default 0
              */
             position_y: number;
+            template?: components["schemas"]["NodeTemplateReference"] | null;
             /** Template Id */
-            template_id: string;
+            template_id?: string | null;
         };
         /**
          * CreateProjectRequest
@@ -2629,6 +2959,11 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /**
+             * Exhausted
+             * @description True when the page reaches the current event tail.
+             */
+            exhausted: boolean;
+            /**
              * Next Sequence
              * @description Pass this as sequence on the next poll.
              */
@@ -2644,6 +2979,20 @@ export interface components {
              * @description Run id.
              */
             run_id: string;
+        };
+        /** FaultListResponse */
+        FaultListResponse: {
+            /** Faults */
+            faults: components["schemas"]["RunFaultResponse"][];
+            /** Ok */
+            ok: boolean;
+        };
+        /** FaultRetryResponse */
+        FaultRetryResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Retry Accepted */
+            retry_accepted: boolean;
         };
         /** FileContentResponse */
         FileContentResponse: {
@@ -2664,14 +3013,59 @@ export interface components {
              */
             path: string;
         };
+        /** FunctionParameterModel */
+        FunctionParameterModel: {
+            /** Default Value */
+            default_value?: unknown | null;
+            /**
+             * Direction
+             * @default input
+             * @enum {string}
+             */
+            direction: "input" | "output";
+            /** Id */
+            id: string;
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /** Schema Id */
+            schema_id: string;
+            /** Type Id */
+            type_id: string;
+        };
+        /** FunctionSignatureModel */
+        FunctionSignatureModel: {
+            /**
+             * Kind
+             * @default none
+             * @enum {string}
+             */
+            kind: "none" | "pure_function" | "procedure" | "event_handler";
+            /** Parameters */
+            parameters?: components["schemas"]["FunctionParameterModel"][];
+            /**
+             * Signature Id
+             * @default
+             */
+            signature_id: string;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+        };
         /** GraphMutationResponse */
         GraphMutationResponse: {
             /**
              * Affected Binding Count
-             * @description Number of field bindings created or changed atomically.
+             * @description Number of connections created atomically.
              * @default 0
              */
             affected_binding_count: number;
+            /** Connection Candidates */
+            connection_candidates?: components["schemas"]["ConnectionCandidate"][];
             /**
              * Created Edge Id
              * @description Edge id created by the backend.
@@ -2683,12 +3077,19 @@ export interface components {
              */
             created_node_id: string;
             /**
-             * Graph Json
-             * @description Updated Blueprint Graph JSON.
+             * Graph
+             * @description Updated structured Blueprint graph.
              */
-            graph_json: {
+            graph: {
                 [key: string]: unknown;
-            } | string;
+            };
+            /**
+             * Graph Json
+             * @deprecated
+             */
+            readonly graph_json: {
+                [key: string]: unknown;
+            };
             /**
              * Graph Revision
              * @description New graph revision.
@@ -2705,6 +3106,12 @@ export interface components {
              * @description Mutated UI session id.
              */
             session_id: string;
+            /**
+             * Updated Node Id
+             * @description Existing call site explicitly updated by the backend.
+             * @default
+             */
+            updated_node_id: string;
         };
         /**
          * GraphPatchRequest
@@ -2739,12 +3146,19 @@ export interface components {
         /** GraphResponse */
         GraphResponse: {
             /**
-             * Graph Json
-             * @description Blueprint Graph JSON.
+             * Graph
+             * @description Structured Blueprint graph.
              */
-            graph_json: {
+            graph: {
                 [key: string]: unknown;
-            } | string;
+            };
+            /**
+             * Graph Json
+             * @deprecated
+             */
+            readonly graph_json: {
+                [key: string]: unknown;
+            };
             /**
              * Graph Revision
              * @description Current graph revision.
@@ -2810,6 +3224,27 @@ export interface components {
              */
             mode: "reject" | "replace";
         };
+        /** InterfaceBindingModel */
+        InterfaceBindingModel: {
+            /** Implementation Asset Id */
+            implementation_asset_id: string;
+            /** Interface Asset Id */
+            interface_asset_id: string;
+            /** Method Id */
+            method_id: string;
+        };
+        /** InterfaceMethodModel */
+        InterfaceMethodModel: {
+            /**
+             * Kind
+             * @default function
+             * @enum {string}
+             */
+            kind: "function" | "event";
+            /** Method Id */
+            method_id: string;
+            signature: components["schemas"]["FunctionSignatureModel"];
+        };
         /** LoadInstalledSampleRequest */
         LoadInstalledSampleRequest: {
             /**
@@ -2829,6 +3264,20 @@ export interface components {
              * @default
              */
             plugin_version: string;
+        };
+        /** NodeTemplateReference */
+        NodeTemplateReference: {
+            /** Manifest Node Id */
+            manifest_node_id: string;
+            /** Plugin Id */
+            plugin_id: string;
+            /** Plugin Version */
+            plugin_version: string;
+            /**
+             * Target Asset Id
+             * @default
+             */
+            target_asset_id: string;
         };
         /** NodeTemplatesResponse */
         NodeTemplatesResponse: {
@@ -2956,10 +3405,21 @@ export interface components {
             /** Updated Unix */
             updated_unix: number;
         };
+        /** OpsRunsPageResponse */
+        OpsRunsPageResponse: {
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Runs */
+            runs: components["schemas"]["OpsRunSummary"][];
+        };
         /** OpsRunsResponse */
         OpsRunsResponse: {
             /** Lifecycle */
             lifecycle?: string | null;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Ok */
             ok: boolean;
             /** Runs */
@@ -2990,6 +3450,20 @@ export interface components {
              * @default
              */
             reason: string;
+        };
+        /** PluginCatalogResponse */
+        PluginCatalogResponse: {
+            /** Diagnostics */
+            diagnostics: components["schemas"]["CatalogDiagnostic"][];
+            /**
+             * Identity
+             * @description Opaque generation identity; consumers compare it as a whole.
+             */
+            identity: (string | number)[][];
+            /** Ok */
+            ok: boolean;
+            /** Packages */
+            packages: components["schemas"]["PluginEntry"][];
         };
         /** PluginEntry */
         PluginEntry: {
@@ -3091,6 +3565,13 @@ export interface components {
              * @default
              */
             abi_version: string;
+            /**
+             * Cleanup Warnings
+             * @description Installation receipt remains valid; these owned upload paths require cleanup reconciliation.
+             */
+            cleanup_warnings?: {
+                [key: string]: string;
+            }[];
             /**
              * Generation
              * @description Registry generation after install.
@@ -3205,6 +3686,28 @@ export interface components {
             /** Plugin Version */
             plugin_version: string;
         };
+        /** ProjectAssetViewStateModel */
+        ProjectAssetViewStateModel: {
+            /** Collapsed Groups */
+            collapsed_groups?: string[];
+            /** Expanded Nodes */
+            expanded_nodes?: string[];
+            /**
+             * Selected Node Id
+             * @default
+             */
+            selected_node_id: string;
+            viewport?: components["schemas"]["CanvasViewportModel"];
+        };
+        /** ProjectAssetViewStateResponse */
+        ProjectAssetViewStateResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            state: components["schemas"]["ProjectAssetViewStateModel"];
+        };
         /** ProjectResponse */
         ProjectResponse: {
             /**
@@ -3231,10 +3734,20 @@ export interface components {
         /** ReconcileRequest */
         ReconcileRequest: {
             /**
+             * After
+             * @default
+             */
+            after: string;
+            /**
              * Dry Run
              * @default true
              */
             dry_run: boolean;
+            /**
+             * Limit
+             * @default 100
+             */
+            limit: number;
             /**
              * Stuck Seconds
              * @default 600
@@ -3247,6 +3760,8 @@ export interface components {
             candidates: string[];
             /** Dry Run */
             dry_run: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Ok */
             ok: boolean;
             /** Reconciled */
@@ -3254,6 +3769,11 @@ export interface components {
             /** Stuck Seconds */
             stuck_seconds: number;
         };
+        /**
+         * ReconciliationState
+         * @enum {string}
+         */
+        ReconciliationState: "none" | "required" | "in_progress" | "resolved" | "manual_required";
         /** RecoveryListResponse */
         RecoveryListResponse: {
             /** Candidates */
@@ -3306,6 +3826,21 @@ export interface components {
              * @default true
              */
             write_report: boolean;
+        };
+        /** RunFaultResponse */
+        RunFaultResponse: {
+            /** Attempts */
+            attempts: number;
+            /** Recovery Condition */
+            recovery_condition: string;
+            /** Resource */
+            resource: string;
+            /** Retry State */
+            retry_state: string;
+            /** Run Id */
+            run_id: string;
+            /** Scope */
+            scope: string;
         };
         /**
          * RunRequest
@@ -3373,22 +3908,48 @@ export interface components {
          *     }
          */
         RunResponse: {
+            /** Command Receipt */
+            command_receipt?: {
+                [key: string]: unknown;
+            } | null;
+            /** Confirmed Lifecycle */
+            confirmed_lifecycle?: string | null;
+            /** @default healthy */
+            connection_state: components["schemas"]["ConnectionState"];
+            /** Host Generation */
+            host_generation?: number | null;
             /**
              * Lifecycle
              * @description Run lifecycle state.
              */
             lifecycle: string;
+            /** Observation Error */
+            observation_error?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Ok
              * @description True only for accepted starts or completed successful runs.
              */
             ok: boolean;
             /**
+             * Reconciliation Attempts
+             * @default 0
+             */
+            reconciliation_attempts: number;
+            /** @default none */
+            reconciliation_state: components["schemas"]["ReconciliationState"];
+            /**
              * Report Path
              * @description HTML report path inside workspace.
              * @default
              */
             report_path: string;
+            /**
+             * Request Id
+             * @default
+             */
+            request_id: string;
             /**
              * Result
              * @description Host/Runner status summary.
@@ -3478,12 +4039,12 @@ export interface components {
         /** SetBlueprintDocumentRequest */
         SetBlueprintDocumentRequest: {
             /**
-             * Blueprint Document Json
+             * Blueprint Document
              * @description Versioned openocean.blueprint_document JSON.
              */
-            blueprint_document_json: {
+            blueprint_document: {
                 [key: string]: unknown;
-            } | string;
+            };
         };
         /** SetExecutionModelRequest */
         SetExecutionModelRequest: {
@@ -3514,12 +4075,12 @@ export interface components {
          */
         SetGraphRequest: {
             /**
-             * Graph Json
-             * @description Blueprint Graph JSON object or serialized JSON string.
+             * Graph
+             * @description Structured Blueprint graph.
              */
-            graph_json: {
+            graph: {
                 [key: string]: unknown;
-            } | string;
+            };
         };
         /** SimulationEventRequest */
         SimulationEventRequest: {
@@ -3572,17 +4133,17 @@ export interface components {
              * Control Kind
              * @description Optional control kind; backend infers when omitted.
              */
-            control_kind?: string | null;
-            /**
-             * Target Field
-             * @description Target field path, e.g. sample_count.
-             */
-            target_field: string;
+            control_kind?: ("auto" | "number" | "string" | "bool" | "enum" | "json" | "array" | "file_path" | "filepath") | null;
             /**
              * Target Node Id
              * @description Target plugin node id.
              */
             target_node_id: string;
+            /**
+             * Target Path
+             * @description Field path segments; empty means whole object.
+             */
+            target_path: (string | number)[];
             /**
              * Target Pin Id
              * @description Target input pin id.
@@ -3612,24 +4173,41 @@ export interface components {
             path?: string | null;
             /**
              * Sink Kind
-             * @description save_json, save_artifact, or plot_preview.
+             * @description Declared output sink kind.
+             * @enum {string}
              */
-            sink_kind: string;
-            /**
-             * Source Field
-             * @description Source field path, e.g. artifacts.
-             */
-            source_field: string;
+            sink_kind: "save_json" | "save_artifact" | "plot_preview";
             /**
              * Source Node Id
              * @description Source plugin node id.
              */
             source_node_id: string;
             /**
+             * Source Path
+             * @description Field path segments; empty means whole object.
+             */
+            source_path: (string | number)[];
+            /**
              * Source Pin Id
              * @description Source output pin id.
              */
             source_pin_id: string;
+        };
+        /** StateCellModel */
+        StateCellModel: {
+            /** Default Value */
+            default_value: unknown;
+            /** Id */
+            id: string;
+            /**
+             * Max Bytes
+             * @default 1048576
+             */
+            max_bytes: number;
+            /** Schema Id */
+            schema_id: string;
+            /** Type Id */
+            type_id: string;
         };
         /**
          * StatusPayload
@@ -3665,6 +4243,25 @@ export interface components {
              * @default
              */
             suggestion: string;
+        };
+        /** StructuredContentResponse */
+        StructuredContentResponse: {
+            /**
+             * Content
+             * @deprecated
+             */
+            readonly content: string;
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Path */
+            path: string;
         };
         /** TraceEventsResponse */
         TraceEventsResponse: {
@@ -3752,19 +4349,27 @@ export interface components {
             author: string;
             /** Expected Revision */
             expected_revision?: number | null;
-            /** Language */
-            language: {
-                [key: string]: unknown;
-            };
+            language: components["schemas"]["BlueprintLanguageContractModel"];
         };
         /** UpdateNodeFieldRequest */
         UpdateNodeFieldRequest: {
-            /** Field Path */
-            field_path: string;
+            /**
+             * Path
+             * @description Field path segments; empty means whole object.
+             */
+            path: (string | number)[];
             /** Pin Id */
             pin_id: string;
             /** Value */
             value: unknown;
+        };
+        /** UpdatePluginReferenceRequest */
+        UpdatePluginReferenceRequest: {
+            /** Expected Revision */
+            expected_revision: number;
+            template?: components["schemas"]["NodeTemplateReference"] | null;
+            /** Template Id */
+            template_id?: string | null;
         };
         /** ValidateCompositeRequest */
         ValidateCompositeRequest: {
@@ -4333,6 +4938,57 @@ export interface operations {
             };
         };
     };
+    faults_ops_faults_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FaultListResponse"];
+                };
+            };
+        };
+    };
+    retry_faults_ops_faults__run_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FaultRetryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_ops_health_get: {
         parameters: {
             query?: never;
@@ -4384,6 +5040,28 @@ export interface operations {
             };
         };
     };
+    performance_policy_ops_performance_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     resources_ops_resources_get: {
         parameters: {
             query?: never;
@@ -4407,6 +5085,8 @@ export interface operations {
     runs_ops_runs_get: {
         parameters: {
             query?: {
+                after?: string;
+                limit?: number;
                 lifecycle?: string | null;
             };
             header?: never;
@@ -4422,6 +5102,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpsRunsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runs_page_ops_runs_page_get: {
+        parameters: {
+            query?: {
+                after?: string;
+                limit?: number;
+                lifecycle?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsRunsPageResponse"];
                 };
             };
             /** @description Validation Error */
@@ -4537,6 +5250,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plugin_catalog_plugins_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginCatalogResponse"];
+                };
+            };
+        };
+    };
+    refresh_plugin_catalog_plugins_catalog_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginCatalogResponse"];
                 };
             };
         };
@@ -4723,6 +5476,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompositeDependencyGraphResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plugin_editor_description_plugins__plugin_id___plugin_version__editor_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+                plugin_version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInspectResponse"];
                 };
             };
             /** @description Validation Error */
@@ -5320,6 +6105,74 @@ export interface operations {
             };
         };
     };
+    get_view_state_projects__project_id__assets__asset_id__view_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAssetViewStateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_view_state_projects__project_id__assets__asset_id__view_state_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectAssetViewStateModel"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAssetViewStateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     checkpoint_projects__project_id__checkpoint_post: {
         parameters: {
             query?: never;
@@ -5825,6 +6678,7 @@ export interface operations {
         parameters: {
             query?: {
                 sequence?: number;
+                limit?: number;
             };
             header?: never;
             path: {
@@ -5909,6 +6763,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preview_runs__run_id__preview_get: {
+        parameters: {
+            query: {
+                output_id: string;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StructuredContentResponse"];
                 };
             };
             /** @description Validation Error */
@@ -6106,7 +6993,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FileContentResponse"];
+                    "application/json": components["schemas"]["StructuredContentResponse"];
                 };
             };
             /** @description Validation Error */
@@ -6803,6 +7690,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateNodeFieldRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphMutationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_plugin_reference_sessions__session_id__graph_nodes__node_id__plugin_reference_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePluginReferenceRequest"];
             };
         };
         responses: {

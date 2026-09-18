@@ -20,7 +20,7 @@ def generated_schema() -> dict:
         workspace_root=ROOT / ".openapi-workspace",
         plugin_store_root=ROOT / ".openapi-workspace" / "plugin_store",
         app_host_path=ROOT / "runtime" / "openocean_app_host.exe",
-        studio_version="0.0.1-alpha.1",
+        studio_version="0.0.2-alpha.1",
     )
     return create_app(config).openapi()
 

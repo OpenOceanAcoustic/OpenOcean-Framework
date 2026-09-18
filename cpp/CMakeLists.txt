@@ -138,6 +138,10 @@ set(MIMALLOC_DIR "${OO_3RD_SRC}/mimalloc")
 set(OO_USE_MIMALLOC OFF)
 
 if(EXISTS "${MIMALLOC_DIR}/CMakeLists.txt")
+    # MemoryPool calls the mimalloc API directly. Keep the process-wide C++
+    # allocation operators owned by the executable so allocation-failure tests
+    # and downstream SDK consumers can provide their own replacements.
+    set(MI_OVERRIDE     OFF CACHE BOOL "" FORCE)
     set(MI_BUILD_SHARED OFF  CACHE BOOL "" FORCE)
     set(MI_BUILD_OBJECT OFF  CACHE BOOL "" FORCE)
     set(MI_BUILD_TESTS  OFF  CACHE BOOL "" FORCE)
@@ -173,85 +177,51 @@ message(STATUS "Third-party library: libarchive (system package)")
 add_library(openocean_core STATIC)
 oo_set_archive_output(openocean_core "${OO_CORE_BIN_DIR}/lib")
 
-target_include_directories(openocean_core
-    PUBLIC
-        "${OO_ROOT}/include"
-    PRIVATE
-        "${CMAKE_BINARY_DIR}/generated"
-)
-
-target_include_directories(openocean_core
-    SYSTEM PUBLIC
-        ${OO_PUBLIC_HEADERONLY_INCLUDES}
-)
-
-target_include_directories(openocean_core
-    SYSTEM PRIVATE
-        ${OO_PRIVATE_HEADERONLY_INCLUDES}
-)
-
-target_compile_features(openocean_core PUBLIC cxx_std_20)
-oo_apply_compiler_warnings(openocean_core)
-
+# All object modules share toolchain settings, never the aggregate implementation.
+add_library(openocean_build_settings INTERFACE)
+target_include_directories(openocean_build_settings INTERFACE "${OO_ROOT}/include")
+target_include_directories(openocean_build_settings SYSTEM INTERFACE ${OO_PUBLIC_HEADERONLY_INCLUDES})
+target_compile_features(openocean_build_settings INTERFACE cxx_std_20)
+target_include_directories(openocean_build_settings INTERFACE "${CMAKE_BINARY_DIR}/generated")
 if(OO_USE_MIMALLOC)
-    target_link_libraries(openocean_core PUBLIC mimalloc-static)
-    target_compile_definitions(openocean_core PUBLIC OPENOCEAN_USE_MIMALLOC)
+    target_link_libraries(openocean_build_settings INTERFACE mimalloc-static)
+    target_compile_definitions(openocean_build_settings INTERFACE OPENOCEAN_USE_MIMALLOC)
     if(MINGW)
         target_compile_definitions(mimalloc-static PRIVATE ERROR_COMMITMENT_MINIMUM=0)
     endif()
 endif()
-
-target_link_libraries(openocean_core PUBLIC yaml-cpp::yaml-cpp OpenOceanLibArchive)
-
-# -----------------------------------------------------------------------------
-# 源文件
-# -----------------------------------------------------------------------------
-file(GLOB_RECURSE OO_SOURCES CONFIGURE_DEPENDS "${OO_ROOT}/src/*.cpp")
-target_sources(openocean_core PRIVATE ${OO_SOURCES})
+target_link_libraries(openocean_core PUBLIC openocean_build_settings)
+include(OpenOceanModules)
+include(OpenOceanTools)
 
 # -----------------------------------------------------------------------------
 # openocean_cli - product command-line entrypoint
 # -----------------------------------------------------------------------------
-add_executable(openocean_cli
-    "${OO_ROOT}/tools/openocean_cli/main.cpp"
-)
-target_link_libraries(openocean_cli PRIVATE openocean_core)
+oo_add_tool(openocean_cli)
 target_compile_features(openocean_cli PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_cli)
 oo_set_runtime_output(openocean_cli "${OO_CORE_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_cli)
 
-add_executable(openocean_app_host
-    "${OO_ROOT}/tools/openocean_app_host/main.cpp"
-)
-target_link_libraries(openocean_app_host PRIVATE openocean_core)
+oo_add_tool(openocean_app_host)
 target_compile_features(openocean_app_host PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_app_host)
 oo_set_runtime_output(openocean_app_host "${OO_CORE_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_app_host)
 
-add_executable(openocean_runtime_host
-    "${OO_ROOT}/tools/openocean_runtime_host/main.cpp"
-)
-target_link_libraries(openocean_runtime_host PRIVATE openocean_core)
+oo_add_tool(openocean_runtime_host)
 target_compile_features(openocean_runtime_host PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_runtime_host)
 oo_set_runtime_output(openocean_runtime_host "${OO_RUNTIME_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_runtime_host)
 
-add_executable(openocean_plugin_builder
-    "${OO_ROOT}/tools/openocean_plugin_builder/main.cpp"
-)
-target_link_libraries(openocean_plugin_builder PRIVATE openocean_core)
+oo_add_tool(openocean_plugin_builder)
 target_compile_features(openocean_plugin_builder PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_plugin_builder)
 oo_set_runtime_output(openocean_plugin_builder "${OO_BUILDER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_plugin_builder)
 
-add_executable(openocean_plugin_installer
-    "${OO_ROOT}/tools/openocean_plugin_installer/main.cpp"
-)
-target_link_libraries(openocean_plugin_installer PRIVATE openocean_core)
+oo_add_tool(openocean_plugin_installer)
 target_compile_features(openocean_plugin_installer PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_plugin_installer)
 if(MINGW)
@@ -260,10 +230,7 @@ endif()
 oo_set_runtime_output(openocean_plugin_installer "${OO_INSTALLER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_plugin_installer)
 
-add_executable(openocean_apkg_validator
-    "${OO_ROOT}/tools/openocean_apkg_validator/main.cpp"
-)
-target_link_libraries(openocean_apkg_validator PRIVATE openocean_core)
+oo_add_tool(openocean_apkg_validator)
 target_compile_features(openocean_apkg_validator PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_apkg_validator)
 oo_set_runtime_output(openocean_apkg_validator "${OO_BUILDER_BIN_DIR}")
@@ -277,6 +244,7 @@ if(OPENOCEAN_BUILD_TESTS)
             "-DBINARY_DIR=${CMAKE_BINARY_DIR}/sdk_bundle_smoke"
             "-DSDK_DIR=${OO_SDK_BUNDLE_DIR}"
             "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DBUILD_CONFIG=$<CONFIG>"
             -P "${OO_ROOT}/tests/integration/run_sdk_bundle_smoke.cmake")
     set_tests_properties(test_sdk_cmake_bundle PROPERTIES LABELS "sdk;integration")
   endif()
@@ -290,10 +258,7 @@ if(OPENOCEAN_BUILD_TESTS)
     if(NOT OO_GIT_COMMIT)
         set(OO_GIT_COMMIT "unknown")
     endif()
-    add_executable(openocean_reliability_runner
-        "${OO_ROOT}/tools/openocean_reliability_runner/main.cpp"
-    )
-    target_link_libraries(openocean_reliability_runner PRIVATE openocean_core)
+    oo_add_tool(openocean_reliability_runner)
     target_compile_features(openocean_reliability_runner PRIVATE cxx_std_20)
     target_compile_definitions(openocean_reliability_runner PRIVATE
         "OO_GIT_COMMIT=\"${OO_GIT_COMMIT}\""
@@ -301,6 +266,7 @@ if(OPENOCEAN_BUILD_TESTS)
     oo_apply_compiler_warnings(openocean_reliability_runner)
     oo_set_runtime_output(openocean_reliability_runner "${OO_CORE_BIN_DIR}")
     oo_copy_mingw_runtime_dlls(openocean_reliability_runner)
+    add_subdirectory(tools/openocean_framework_acceptance)
 endif()
 
 configure_file("${OO_ROOT}/sdk/README.md"
@@ -308,63 +274,7 @@ configure_file("${OO_ROOT}/sdk/README.md"
                COPYONLY)
 
 if(OPENOCEAN_BUILD_SDK_BUNDLE)
-if(NOT MINGW)
-    message(FATAL_ERROR "Copyable SDK bundles currently require MinGW")
-endif()
-add_custom_target(openocean_sdk_bundle ALL
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "${OO_SDK_BUNDLE_DIR}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-            "${OO_SDK_BUNDLE_DIR}/include"
-            "${OO_SDK_BUNDLE_DIR}/third-party/include"
-            "${OO_SDK_BUNDLE_DIR}/lib"
-            "${OO_SDK_BUNDLE_DIR}/cmake"
-            "${OO_SDK_BUNDLE_DIR}/runtime"
-            "${OO_SDK_BUNDLE_DIR}/tools"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${OO_ROOT}/include/openocean"
-            "${OO_SDK_BUNDLE_DIR}/include/openocean"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${OO_3RD_INC}/nlohmann"
-            "${OO_SDK_BUNDLE_DIR}/third-party/include/nlohmann"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:openocean_core>"
-            "${OO_SDK_BUNDLE_DIR}/lib/$<TARGET_FILE_NAME:openocean_core>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:mimalloc-static>"
-            "${OO_SDK_BUNDLE_DIR}/lib/$<TARGET_FILE_NAME:mimalloc-static>"
-    COMMAND ${CMAKE_COMMAND}
-            "-DTOOLCHAIN_PREFIX=${OO_TOOLCHAIN_PREFIX}"
-            "-DSDK_ROOT=${OO_SDK_BUNDLE_DIR}"
-            -P "${CMAKE_SOURCE_DIR}/cmake/OpenOceanStageSdkDependencies.cmake"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OO_ROOT}/sdk/OpenOceanSDKConfig.cmake"
-            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanSDKConfig.cmake"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OO_ROOT}/sdk/OpenOceanPluginSpecExporter.cpp.in"
-            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanPluginSpecExporter.cpp.in"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OO_ROOT}/sdk/OpenOceanCppModelSpecExporter.cpp.in"
-            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanCppModelSpecExporter.cpp.in"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OO_ROOT}/sdk/OpenOceanCppModelWorkerMain.cpp.in"
-            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanCppModelWorkerMain.cpp.in"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:openocean_plugin_builder>"
-            "${OO_SDK_BUNDLE_DIR}/tools"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:openocean_plugin_installer>"
-            "${OO_SDK_BUNDLE_DIR}/tools"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:openocean_apkg_validator>"
-            "${OO_SDK_BUNDLE_DIR}/tools"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_BINARY_DIR}/openocean_sdk_README.md"
-            "${OO_SDK_BUNDLE_DIR}/README.md"
-    DEPENDS openocean_core openocean_plugin_builder openocean_plugin_installer openocean_apkg_validator
-    COMMENT "Generate copyable OpenOcean SDK bundle at ${OO_SDK_BUNDLE_DIR}"
-    VERBATIM
-)
-
+    include("${OO_ROOT}/sdk/OpenOceanCreateSdkBundle.cmake")
 endif()
 
 # -----------------------------------------------------------------------------
@@ -391,7 +301,7 @@ if(OPENOCEAN_BUILD_TESTS)
     add_executable(oo_process_pool_mock_worker
         "${OO_ROOT}/tests/helpers/process_pool_mock_worker.cpp"
     )
-    target_link_libraries(oo_process_pool_mock_worker PRIVATE openocean_core)
+    target_link_libraries(oo_process_pool_mock_worker PRIVATE openocean_process openocean_plugin_execution)
     target_compile_features(oo_process_pool_mock_worker PRIVATE cxx_std_20)
     oo_apply_compiler_warnings(oo_process_pool_mock_worker)
 
@@ -495,6 +405,7 @@ endif()
 if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
     find_package(Perl QUIET)
     find_program(GCOV gcov)
+    find_program(GCOVR gcovr)
     find_program(LCOV lcov)
     find_program(GENHTML genhtml)
     set(OO_COVERAGE_TOOLS_AVAILABLE OFF)
@@ -502,7 +413,7 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
     if(LCOV AND GENHTML AND GCOV)
         set(OO_LCOV_COMMAND "${LCOV}")
         set(OO_GENHTML_COMMAND "${GENHTML}")
-        set(OO_COVERAGE_CAPTURE_DIR "${CMAKE_BINARY_DIR}/cpp/CMakeFiles/openocean_core.dir")
+        set(OO_COVERAGE_CAPTURE_DIR "${CMAKE_BINARY_DIR}")
         set(OO_COVERAGE_ENV_PATH "$ENV{PATH}")
         set(OO_COVERAGE_TOOLS_AVAILABLE ON)
         get_filename_component(OO_LCOV_EXT "${LCOV}" LAST_EXT)
@@ -530,7 +441,7 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
         endif()
     endif()
 
-    if(OO_COVERAGE_TOOLS_AVAILABLE)
+    if((GCOVR AND GCOV) OR OO_COVERAGE_TOOLS_AVAILABLE)
         add_custom_target(coverage_reset
             COMMAND ${CMAKE_COMMAND}
                     -DCOVERAGE_BUILD_DIR=${CMAKE_BINARY_DIR}
@@ -538,12 +449,40 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
             COMMENT "Remove stale GCC coverage counters before a test run"
             VERBATIM
         )
+        if(GCOVR)
+        # GCOV JSON keeps function/block identities which LCOV's intermediate
+        # reader can conflate for inline/template code. gcovr reads every gcno,
+        # including units without gcda. Preserve raw function/branch identities;
+        # the gate reads JSON directly (LCOV export can miscount function lines).
+        add_custom_target(coverage
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/coverage_report"
+            COMMAND "${GCOVR}" --root "${CMAKE_SOURCE_DIR}"
+                    --filter "${OO_ROOT}/" --exclude "${OO_ROOT}/tests/" --exclude "${OO_ROOT}/third-party/"
+                    --gcov-executable "${GCOV}" --no-exclude-noncode-lines
+                    --include-internal-functions --no-markers
+                    --json "${CMAKE_BINARY_DIR}/coverage.json"
+                    --json-summary "${CMAKE_BINARY_DIR}/coverage-summary.json"
+                    --html-details "${CMAKE_BINARY_DIR}/coverage_report/index.html"
+                    -j 4 "${CMAKE_BINARY_DIR}"
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            COMMENT "Capture all GCC units with gcovr (including unexecuted gcno and exception branches)"
+            VERBATIM
+        )
+        else()
         add_custom_target(coverage
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
+                    ${OO_LCOV_COMMAND} --capture --initial --directory ${OO_COVERAGE_CAPTURE_DIR}
+                     --include "${OO_ROOT}/*" --exclude "${OO_ROOT}/tests/*" --exclude "${OO_ROOT}/third-party/*"
+                     --output-file coverage-initial.info --rc lcov_branch_coverage=1 --gcov-tool ${GCOV}
+            COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_LCOV_COMMAND} --capture --directory ${OO_COVERAGE_CAPTURE_DIR}
-                     --output-file coverage.info
+                     --include "${OO_ROOT}/*" --exclude "${OO_ROOT}/tests/*" --exclude "${OO_ROOT}/third-party/*"
+                     --output-file coverage-run.info
                      --rc lcov_branch_coverage=1
                      --gcov-tool ${GCOV}
+            COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
+                    ${OO_LCOV_COMMAND} --add-tracefile coverage-initial.info --add-tracefile coverage-run.info
+                     --output-file coverage.info --rc lcov_branch_coverage=1
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_LCOV_COMMAND} --remove coverage.info
                      */tests/* *\\tests\\*
@@ -551,14 +490,15 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
                      */MSYS2/* *\\MSYS2\\*
                      D:/MSYS2/* D:\\MSYS2\\*
                      /usr/*
-                     --output-file coverage.info
+                     --rc lcov_branch_coverage=1 --output-file coverage.info
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
-                    ${OO_GENHTML_COMMAND} coverage.info
+                    ${OO_GENHTML_COMMAND} coverage.info --branch-coverage
                      --output-directory coverage_report
                      --title "OpenOcean Coverage" --legend
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             COMMENT "生成代码覆盖率报告 → ${CMAKE_BINARY_DIR}/coverage_report/index.html"
         )
+        endif()
         message(STATUS "Coverage reset: cmake --build build --target coverage_reset")
         message(STATUS "覆盖率报告: cmake --build build --target coverage")
     else()

@@ -15,6 +15,6 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/tests/setup.ts'],
     css: true,
-    exclude: ['src/tests/schemaInterpreter.test.ts', 'node_modules', 'dist'],
+    exclude: ['node_modules', 'dist'],
   },
 });

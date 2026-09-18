@@ -22,14 +22,14 @@
 ///   - 资源感知调度（GPU 任务 vs CPU 任务）
 ///   - 亲和性调度（同一数据源的任务绑定到同一线程）
 
-#include "task.hpp"
-
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+
+#include "task.hpp"
 
 namespace openocean {
 namespace runtime {
@@ -120,9 +120,9 @@ private:
     void cancel_downstream_locked(TaskId id);
 
     struct TaskInfo {
-        std::vector<TaskId> dependencies;   ///< 上游依赖
-        std::vector<TaskId> dependents;     ///< 下游依赖（反向边）
-        std::atomic<int> remaining{0};      ///< 剩余未完成依赖数
+        std::vector<TaskId> dependencies;  ///< 上游依赖
+        std::vector<TaskId> dependents;    ///< 下游依赖（反向边）
+        std::atomic<int> remaining{0};     ///< 剩余未完成依赖数
         bool completed = false;
         bool failed = false;
     };

@@ -1,11 +1,11 @@
 #pragma once
 
-#include "openocean/project/asset_registry.hpp"
-
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
+
+#include "openocean/project/asset_registry.hpp"
 
 namespace openocean::project {
 
@@ -30,11 +30,10 @@ public:
     ProjectStore(const ProjectStore&) = delete;
     ProjectStore& operator=(const ProjectStore&) = delete;
 
-    [[nodiscard]] static Result<ProjectStore> create(ProjectCreateOptions options);
+    [[nodiscard]] static Result<ProjectStore> create(const ProjectCreateOptions& options);
     [[nodiscard]] static Result<ProjectStore> open(const std::filesystem::path& root,
                                                    ProjectOpenMode mode);
-    [[nodiscard]] static Result<BlueprintAsset> read_asset_file(
-        const std::filesystem::path& path);
+    [[nodiscard]] static Result<BlueprintAsset> read_asset_file(const std::filesystem::path& path);
 
     [[nodiscard]] ProjectOpenMode mode() const noexcept;
     [[nodiscard]] const std::filesystem::path& root() const noexcept;
@@ -49,8 +48,13 @@ public:
     [[nodiscard]] Status restore_asset(const AssetId& asset_id);
     [[nodiscard]] Result<BlueprintAsset> load_asset(const AssetId& asset_id) const;
     [[nodiscard]] Status rebuild_registry();
+    [[nodiscard]] Status enable_checkpoint_storage();
 
 private:
+    friend class ProjectWorkspace;
+    [[nodiscard]] static Result<ProjectStore> open_for_workspace(const std::filesystem::path& root,
+                                                                 ProjectOpenMode mode,
+                                                                 bool validate_assets);
     struct Impl;
     explicit ProjectStore(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;

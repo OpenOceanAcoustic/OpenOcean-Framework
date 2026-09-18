@@ -1,20 +1,21 @@
 /// @file test_diagnostic_sink.cpp
 /// @brief DiagnosticSink + Diagnostic + Severity 完整测试。
 
-#include "openocean/diagnostics/diagnostic_sink.hpp"
-#include "openocean/diagnostics/severity.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <thread>
 #include <vector>
 
+#include "openocean/diagnostics/diagnostic_sink.hpp"
+#include "openocean/diagnostics/severity.hpp"
+
 using namespace openocean::diagnostics;
 
 TEST_CASE("Severity: 字符串转换", "[diagnostics]") {
-    REQUIRE(to_string(Severity::kDebug)   == "debug");
-    REQUIRE(to_string(Severity::kInfo)    == "info");
+    REQUIRE(to_string(Severity::kDebug) == "debug");
+    REQUIRE(to_string(Severity::kInfo) == "info");
     REQUIRE(to_string(Severity::kWarning) == "warning");
-    REQUIRE(to_string(Severity::kError)   == "error");
-    REQUIRE(to_string(Severity::kFatal)   == "fatal");
+    REQUIRE(to_string(Severity::kError) == "error");
+    REQUIRE(to_string(Severity::kFatal) == "fatal");
 }
 
 TEST_CASE("Diagnostic: error 工厂方法", "[diagnostics]") {
@@ -79,7 +80,9 @@ TEST_CASE("DiagnosticSink: 按 NodeId 过滤", "[diagnostics]") {
     auto d3 = Diagnostic::error("E003", "err on node-A");
     d3.node_id = "node-A";
 
-    sink.emit(d1); sink.emit(d2); sink.emit(d3);
+    sink.emit(d1);
+    sink.emit(d2);
+    sink.emit(d3);
 
     auto node_a = sink.collect_for_node("node-A");
     REQUIRE(node_a.size() == 2);
@@ -112,15 +115,15 @@ TEST_CASE("DiagnosticSink: error_count 和 warning_count", "[diagnostics]") {
 TEST_CASE("DiagnosticSink: 字段完整性（NodeId/PinId/field_path/suggestion）", "[diagnostics]") {
     DiagnosticSink sink;
     auto d = Diagnostic::error("OO-COMPILER-TYPE-001", "Pin type mismatch");
-    d.node_id    = "node-compute";
-    d.pin_id     = "input-ssp";
+    d.node_id = "node-compute";
+    d.pin_id = "input-ssp";
     d.field_path = "request.settings.profile";
     d.suggestion = "Insert TensorFieldToTransferFunction node";
     sink.emit(d);
 
     auto all = sink.collect_all();
-    REQUIRE(all[0].node_id    == "node-compute");
-    REQUIRE(all[0].pin_id     == "input-ssp");
+    REQUIRE(all[0].node_id == "node-compute");
+    REQUIRE(all[0].pin_id == "input-ssp");
     REQUIRE(all[0].field_path == "request.settings.profile");
     REQUIRE(all[0].suggestion.find("TransferFunction") != std::string::npos);
 }
@@ -141,4 +144,20 @@ TEST_CASE("DiagnosticSink: 多线程并发写入", "[diagnostics][thread]") {
     for (auto& th : threads) th.join();
 
     REQUIRE(sink.count() == kThreads * kMsgs);
+}
+
+TEST_CASE("Diagnostic preserves native status location and explicit overrides", "[diagnostics]") {
+    const auto status =
+        openocean::Status::Error(openocean::ErrorCode::kTypeMismatch, "invalid input", "compiler",
+                                 "inner-node", "input", "inputs.value", "Bind a compatible value.");
+    const auto diagnostic = Diagnostic::from_status(status, "run-1");
+    REQUIRE(diagnostic.node_id == "inner-node");
+    REQUIRE(diagnostic.pin_id == "input");
+    REQUIRE(diagnostic.field_path == "inputs.value");
+    REQUIRE(diagnostic.suggestion == "Bind a compatible value.");
+    REQUIRE(diagnostic.run_id == "run-1");
+    const auto overridden = Diagnostic::from_status(status, "run-2", "outer-node", "public-input");
+    REQUIRE(overridden.node_id == "outer-node");
+    REQUIRE(overridden.pin_id == "public-input");
+    REQUIRE(overridden.field_path == diagnostic.field_path);
 }

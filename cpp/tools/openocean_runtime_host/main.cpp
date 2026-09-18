@@ -1,19 +1,18 @@
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/diagnostics/severity.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
 #include "openocean/version.hpp"
-
-#include <nlohmann/json.hpp>
-
-#include <chrono>
-#include <cstdint>
-#include <filesystem>
-#include <iostream>
-#include <optional>
-#include <string>
-#include <system_error>
-#include <utility>
 
 namespace {
 
@@ -44,17 +43,10 @@ struct RunSampleOptions {
     std::string workflow_name;
 };
 
-[[nodiscard]] openocean::Status host_status(openocean::ErrorCode code,
-                                            std::string message,
-                                            std::string field_path,
-                                            std::string suggestion) {
-    return openocean::Status::Error(code,
-                                    std::move(message),
-                                    "runtime_host",
-                                    {},
-                                    {},
-                                    std::move(field_path),
-                                    std::move(suggestion));
+[[nodiscard]] openocean::Status host_status(openocean::ErrorCode code, std::string message,
+                                            std::string field_path, std::string suggestion) {
+    return openocean::Status::Error(code, std::move(message), "runtime_host", {}, {},
+                                    std::move(field_path), std::move(suggestion));
 }
 
 [[nodiscard]] Json status_json(const openocean::Status& status) {
@@ -89,6 +81,8 @@ struct RunSampleOptions {
     out["stage"] = std::string(openocean::api::to_string(result.stage));
     out["status"] = std::string(openocean::api::to_string(result.status));
     out["snapshot_path"] = result.snapshot_path.string();
+    out["stage_timings_us"] = result.stage_timings_us;
+    out["compile_cache_hit"] = result.compile_cache_hit;
     out["diagnostics"] = std::move(diagnostics);
     out["execution"] = Json{
         {"all_succeeded", result.execution.all_succeeded},
@@ -102,8 +96,7 @@ struct RunSampleOptions {
     return out;
 }
 
-int emit_failure(const openocean::Status& status,
-                 int exit_code,
+int emit_failure(const openocean::Status& status, int exit_code,
                  const RunSampleOptions* options = nullptr) {
     Json out;
     out["ok"] = false;
@@ -118,9 +111,7 @@ int emit_failure(const openocean::Status& status,
     return exit_code;
 }
 
-bool parse_probe_args(int argc,
-                      const char* const* argv,
-                      ProbeOptions& options,
+bool parse_probe_args(int argc, const char* const* argv, ProbeOptions& options,
                       std::string& error) {
     if (argc < 4) {
         error = "probe requires --store <plugin-store>";
@@ -146,9 +137,7 @@ bool parse_probe_args(int argc,
     return true;
 }
 
-bool parse_run_sample_args(int argc,
-                           const char* const* argv,
-                           RunSampleOptions& options,
+bool parse_run_sample_args(int argc, const char* const* argv, RunSampleOptions& options,
                            std::string& error) {
     if (argc < 8) {
         error = "run-sample requires --store, --plugin and --snapshot";
@@ -216,8 +205,7 @@ bool parse_run_sample_args(int argc,
     return true;
 }
 
-[[nodiscard]] openocean::Status ensure_output_parent(const fs::path& path,
-                                                     std::string field_path) {
+[[nodiscard]] openocean::Status ensure_output_parent(const fs::path& path, std::string field_path) {
     const auto parent = path.parent_path();
     if (parent.empty()) return openocean::Status::Ok();
     std::error_code ec;
@@ -234,8 +222,7 @@ bool parse_run_sample_args(int argc,
     if (ec) {
         return host_status(openocean::ErrorCode::kIoError,
                            "failed to create output parent: " + parent.string(),
-                           std::move(field_path),
-                           "Choose a writable output directory.");
+                           std::move(field_path), "Choose a writable output directory.");
     }
     return openocean::Status::Ok();
 }
@@ -243,7 +230,13 @@ bool parse_run_sample_args(int argc,
 int probe_store(const ProbeOptions& options) {
     auto entries = openocean::plugin::list_installed_plugins(options.store_root);
     if (entries.is_error()) {
-        std::cerr << entries.status().message() << "\n";
+        std::cerr << entries.status().message();
+        if (!entries.status().field_path().empty()) {
+            std::cerr << ": " << entries.status().field_path();
+        } else {
+            std::cerr << ": " << (options.store_root / "registry.json").string();
+        }
+        std::cerr << "\n";
         return 2;
     }
 
@@ -268,8 +261,8 @@ int probe_store(const ProbeOptions& options) {
 
 int run_sample(const RunSampleOptions& options) {
     const auto snapshot_parent = options.snapshot_path.parent_path().empty()
-        ? fs::current_path()
-        : options.snapshot_path.parent_path();
+                                     ? fs::current_path()
+                                     : options.snapshot_path.parent_path();
     auto parent_status = ensure_output_parent(options.snapshot_path, "snapshot");
     if (!parent_status.ok()) return emit_failure(parent_status, 2, &options);
     if (!options.report_path.empty()) {
@@ -281,12 +274,12 @@ int run_sample(const RunSampleOptions& options) {
     config.workspace_root = snapshot_parent;
     config.plugin_store_root = options.store_root;
     config.cache_root = options.cache_root.empty()
-        ? snapshot_parent / ".openocean_runtime_host_cache"
-        : options.cache_root;
+                            ? snapshot_parent / ".openocean_runtime_host_cache"
+                            : options.cache_root;
     config.snapshot_root = snapshot_parent;
     config.report_root = options.report_path.empty() || options.report_path.parent_path().empty()
-        ? snapshot_parent
-        : options.report_path.parent_path();
+                             ? snapshot_parent
+                             : options.report_path.parent_path();
     config.process_pool_root = snapshot_parent / ".openocean_runtime_host_process_pool";
     openocean::app::OpenOceanEngine engine(std::move(config));
 
@@ -300,18 +293,15 @@ int run_sample(const RunSampleOptions& options) {
     const auto session_id = "runtime-host-sample-" + std::to_string(stamp);
     auto session = engine.create_session(session_id);
     if (session.is_error()) return emit_failure(session.status(), 2, &options);
-    auto set_document = engine.set_blueprint_document_json(
-        session_id,
-        sample.value().blueprint_document_json);
+    auto set_document =
+        engine.set_blueprint_document_json(session_id, sample.value().blueprint_document_json);
     if (!set_document.ok()) return emit_failure(set_document, 2, &options);
 
     openocean::app::RunOptions run_options;
-    run_options.run_id = options.run_id.empty()
-        ? "oob-plugin-sample-" + std::to_string(stamp)
-        : options.run_id;
-    run_options.workflow_name = options.workflow_name.empty()
-        ? "OOB plugin SDK E2E sample"
-        : options.workflow_name;
+    run_options.run_id =
+        options.run_id.empty() ? "oob-plugin-sample-" + std::to_string(stamp) : options.run_id;
+    run_options.workflow_name =
+        options.workflow_name.empty() ? "OOB plugin SDK E2E sample" : options.workflow_name;
     run_options.cache_root = options.cache_root;
     run_options.snapshot_path = options.snapshot_path;
     run_options.report_path = options.report_path;
@@ -334,7 +324,7 @@ int run_sample(const RunSampleOptions& options) {
 
 }  // namespace
 
-int main(int argc, const char* const* argv) {
+int main(int argc, const char* const* argv) try {
     if (argc < 2) {
         print_usage(std::cerr);
         return 1;
@@ -374,5 +364,11 @@ int main(int argc, const char* const* argv) {
 
     std::cerr << "unknown command: " << command << "\n";
     print_usage(std::cerr);
+    return 1;
+} catch (const std::exception& error) {
+    std::cerr << "OpenOcean command failed: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "OpenOcean command failed with an unknown exception\n";
     return 1;
 }

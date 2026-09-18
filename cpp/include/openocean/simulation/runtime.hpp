@@ -1,22 +1,24 @@
 #pragma once
 
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/simulation/checkpoint.hpp"
 #include "openocean/simulation/external_event_log.hpp"
 #include "openocean/simulation/stateful_executor.hpp"
 
-#include <filesystem>
-#include <condition_variable>
-#include <chrono>
-#include <deque>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <vector>
-#include <functional>
-
-namespace openocean::runtime { class LanguageStateStore; }
+namespace openocean::runtime {
+class LanguageStateStore;
+}
 
 namespace openocean::simulation {
 
@@ -32,8 +34,7 @@ public:
     explicit SimulationEventControl(std::size_t capacity = 1024);
     [[nodiscard]] Status submit(SimulationEvent event);
     void close() noexcept;
-    [[nodiscard]] std::vector<SimulationEvent> wait_and_drain(
-        std::chrono::milliseconds timeout);
+    [[nodiscard]] std::vector<SimulationEvent> wait_and_drain(std::chrono::milliseconds timeout);
     [[nodiscard]] bool closed_and_empty() const noexcept;
 
 private:
@@ -84,21 +85,19 @@ public:
         const runtime::ContractAdapterExecutorRegistry* registry) noexcept {
         adapter_executors_ = registry;
     }
-    void set_stateful_executor_registry(
-        const StatefulExecutorFactoryRegistry* registry) noexcept {
+    void set_stateful_executor_registry(const StatefulExecutorFactoryRegistry* registry) noexcept {
         stateful_executors_ = registry;
     }
-    void set_blueprint_language_runtime(
-        runtime::BlueprintLanguageRuntime* runtime) noexcept {
+    void set_blueprint_language_runtime(runtime::BlueprintLanguageRuntime* runtime) noexcept {
         blueprint_language_runtime_ = runtime;
     }
     void set_language_state_store(runtime::LanguageStateStore* store) noexcept {
         language_state_store_ = store;
     }
 
-    [[nodiscard]] SimulationExecutionResult execute(
-        const compiler::ExecutionPlan& plan, runtime::RunContext& context,
-        const SimulationRunOptions& options = {});
+    [[nodiscard]] SimulationExecutionResult execute(const compiler::ExecutionPlan& plan,
+                                                    runtime::RunContext& context,
+                                                    const SimulationRunOptions& options = {});
 
 private:
     const runtime::NodeExecutorRegistry* node_executors_ = nullptr;

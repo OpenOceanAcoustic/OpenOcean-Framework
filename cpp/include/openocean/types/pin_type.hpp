@@ -2,12 +2,12 @@
 /// @file pin_type.hpp
 /// @brief Canonical PinType contract for M04 pre-compile validation.
 
-#include "openocean/diagnostics/diagnostic.hpp"
-
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/diagnostics/diagnostic.hpp"
 
 namespace openocean {
 namespace types {
@@ -18,7 +18,9 @@ struct UnitConstraint {
 
     [[nodiscard]] bool compatible_with(const UnitConstraint& target) const noexcept;
     [[nodiscard]] bool operator==(const UnitConstraint& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const UnitConstraint& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const UnitConstraint& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 struct SamplingConstraint {
@@ -29,7 +31,9 @@ struct SamplingConstraint {
     [[nodiscard]] bool empty() const noexcept;
     [[nodiscard]] bool compatible_with(const SamplingConstraint& target) const noexcept;
     [[nodiscard]] bool operator==(const SamplingConstraint& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const SamplingConstraint& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const SamplingConstraint& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 struct PinType {
@@ -58,11 +62,8 @@ struct TypeCheckResult {
     std::vector<diagnostics::Diagnostic> diagnostics;
 
     [[nodiscard]] bool ok() const noexcept;
-    void add_error(std::string code,
-                   std::string message,
-                   const TypeCheckContext& context,
-                   std::string field_path,
-                   std::string suggestion = {});
+    void add_error(std::string code, std::string message, const TypeCheckContext& context,
+                   std::string field_path, std::string suggestion = {});
 };
 
 [[nodiscard]] TypeCheckResult validate_pin_type(const PinType& type);

@@ -1,20 +1,28 @@
-#include "openocean/wire/stable_abi.hpp"
-
-#include <nlohmann/json.hpp>
-#include "openocean/hashing/hash_builder.hpp"
-
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <thread>
+
+#include "descendant_process.hpp"
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -26,8 +34,11 @@ constexpr const char* kProtocolV2 = "openocean.process_worker.v2";
 constexpr const char* kProtocolV3 = "openocean.process_worker.v3";
 constexpr const char* kProtocolV4 = "openocean.process_worker.v4";
 
+std::string test_executable;
+std::vector<std::string> test_arguments;
 bool fail_reset = false;
 bool fail_health = false;
+std::string malformed_control;
 
 void write_response(Json response) {
     std::cout << response.dump() << '\n';
@@ -58,35 +69,16 @@ bool read_control_response(Json& response) {
     return !response.is_discarded() && response.is_object();
 }
 
-bool write_shared_memory(const std::string& shared_name,
-                         const std::string& text,
+bool write_shared_memory(const std::string& shared_name, const std::string& text,
                          std::string& error) {
-#ifdef _WIN32
-    const auto handle = OpenFileMappingA(FILE_MAP_WRITE, FALSE, shared_name.c_str());
-    if (handle == nullptr) {
-        error = "OpenFileMappingA failed";
+    auto mapping =
+        openocean::artifact::map_named_shared_artifact_for_write(shared_name, text.size());
+    if (mapping.is_error()) {
+        error = mapping.status().message();
         return false;
     }
-    auto* view = static_cast<unsigned char*>(MapViewOfFile(handle,
-                                                           FILE_MAP_WRITE,
-                                                           0,
-                                                           0,
-                                                           text.size()));
-    if (view == nullptr) {
-        CloseHandle(handle);
-        error = "MapViewOfFile failed";
-        return false;
-    }
-    std::memcpy(view, text.data(), text.size());
-    UnmapViewOfFile(view);
-    CloseHandle(handle);
+    std::memcpy(mapping.value().data(), text.data(), text.size());
     return true;
-#else
-    (void)shared_name;
-    (void)text;
-    error = "shared memory mock write is only implemented on Windows";
-    return false;
-#endif
 }
 
 void handle_shared_artifact_run(const Json& request, const Json& payload) {
@@ -103,6 +95,9 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
         {"producer_plugin_id", "example.process.sum"},
         {"producer_plugin_version", "1.0.0"},
         {"bytes", text.size()},
+        {"shared_layout",
+         payload.value("shared_layout",
+                       std::string(openocean::artifact::kSharedArtifactLayoutVersion))},
         {"dtype", "u8"},
         {"shape", Json::array({text.size()})},
         {"layout", "contiguous"},
@@ -111,15 +106,16 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     write_response(std::move(alloc));
 
     Json alloc_response;
-    if (!read_control_response(alloc_response) ||
-        !alloc_response.value("ok", false)) {
+    if (!read_control_response(alloc_response) || !alloc_response.value("ok", false)) {
         respond_error(request, "allocation response failed");
         return;
     }
     const auto alloc_payload = alloc_response.value("payload", Json::object());
     const auto lease_id = alloc_payload.value("lease_id", "");
     const auto shared_name = alloc_payload.value("shared_name", "");
-    if (lease_id.empty() || shared_name.empty()) {
+    if (lease_id.empty() || shared_name.empty() ||
+        alloc_payload.value("shared_layout", "") !=
+            openocean::artifact::kSharedArtifactLayoutVersion) {
         respond_error(request, "allocation response is missing shared artifact identity");
         return;
     }
@@ -142,9 +138,10 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     commit["kind"] = "artifact_commit";
     commit["payload"] = Json{
         {"lease_id", lease_id},
-        {"digest", payload.value("mode", "") == "shared_artifact_digest_mismatch"
-                       ? "openocean-hash256:0000000000000000000000000000000000000000000000000000000000000000"
-                       : payload.value("digest", "sha256:mock-shared-artifact")},
+        {"digest",
+         payload.value("mode", "") == "shared_artifact_digest_mismatch"
+             ? "openocean-hash256:0000000000000000000000000000000000000000000000000000000000000000"
+             : payload.value("digest", "sha256:mock-shared-artifact")},
         {"bytes_written", payload.value("mode", "") == "shared_artifact_bytes_mismatch"
                               ? text.size() + 1U
                               : text.size()},
@@ -152,8 +149,7 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     write_response(std::move(commit));
 
     Json commit_response;
-    if (!read_control_response(commit_response) ||
-        !commit_response.value("ok", false)) {
+    if (!read_control_response(commit_response) || !commit_response.value("ok", false)) {
         respond_error(request, "artifact commit response failed");
         return;
     }
@@ -163,7 +159,8 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     response["payload"] = Json{
         {"mode", "shared_artifact"},
         {"bytes", text.size()},
-        {"descriptor", commit_response.value("payload", Json::object()).value("descriptor", Json::object())},
+        {"descriptor",
+         commit_response.value("payload", Json::object()).value("descriptor", Json::object())},
     };
     write_response(std::move(response));
 }
@@ -198,9 +195,33 @@ void handle_run(const Json& request) {
     const auto payload = request.value("payload", Json::object());
     const auto mode = payload.value("mode", "sum");
 
+    if (mode == "echo_arguments") {
+        auto response = base_response(request);
+        response["payload"] = Json{{"arguments", test_arguments}};
+        write_response(std::move(response));
+        return;
+    }
+    if (mode == "wrong_field_type") {
+        auto response = base_response(request);
+        response["ok"] = Json::array({true});
+        write_response(std::move(response));
+        return;
+    }
+    if (mode == "malformed_control") {
+        malformed_control = payload.value("fault_kind", "");
+    }
+
+    if (mode == "tree_timeout" || mode == "tree_bad_json") {
+        if (!spawn_test_descendant(test_executable, payload.at("marker").get<std::string>())) {
+            respond_error(request, "failed to spawn descendant");
+            return;
+        }
+        if (mode == "tree_timeout") std::this_thread::sleep_for(std::chrono::seconds(15));
+        std::cout << "{invalid-json\n" << std::flush;
+        return;
+    }
     if (mode == "sleep") {
-        std::this_thread::sleep_for(
-            std::chrono::milliseconds(payload.value("ms", 1000)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(payload.value("ms", 1000)));
     }
     if (mode == "bad_json") {
         std::cout << "{not-json\n";
@@ -236,10 +257,8 @@ void handle_run(const Json& request) {
     if (mode == "health_failure") {
         fail_health = true;
     }
-    if (mode == "shared_artifact" ||
-        mode == "shared_artifact_bytes_mismatch" ||
-        mode == "shared_artifact_digest_mismatch" ||
-        mode == "incomplete_artifact_commit") {
+    if (mode == "shared_artifact" || mode == "shared_artifact_bytes_mismatch" ||
+        mode == "shared_artifact_digest_mismatch" || mode == "incomplete_artifact_commit") {
         handle_shared_artifact_run(request, payload);
         return;
     }
@@ -270,20 +289,22 @@ void handle_run(const Json& request) {
         response["payload"] = Json{
             {"result", 2},
             {"diagnostics", Json::array({Json{
-                {"severity", "info"},
-                {"message", "OOB calculation finished in 74 milliseconds"},
-            }})},
+                                {"severity", "info"},
+                                {"message", "OOB calculation finished in 74 milliseconds"},
+                            }})},
         };
         write_response(std::move(response));
         return;
     }
     if (mode == "export_record") {
         auto response = base_response(request);
-        response["payload"] = Json{{"export_record", Json{
-            {"relative_path", "results/oob-output.shd"},
-            {"bytes", 4092088},
-            {"sha256", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
-        }}};
+        response["payload"] = Json{
+            {"export_record",
+             Json{
+                 {"relative_path", "results/oob-output.shd"},
+                 {"bytes", 4092088},
+                 {"sha256", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+             }}};
         write_response(std::move(response));
         return;
     }
@@ -330,6 +351,12 @@ void handle_request(const Json& request) {
         write_response(std::move(response));
         return;
     }
+    if (!malformed_control.empty() && kind == malformed_control) {
+        auto response = base_response(request);
+        response["ok"] = Json::array({true});
+        write_response(std::move(response));
+        return;
+    }
     if (kind == "reset") {
         if (fail_reset) {
             respond_error(request, "reset failed by test mode");
@@ -355,7 +382,11 @@ void handle_request(const Json& request) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--tree-descendant")
+        return write_delayed_descendant_marker(argv[2]);
+    test_executable = argv[0];
+    test_arguments.assign(argv + 1, argv + argc);
     std::string line;
     while (std::getline(std::cin, line)) {
         const auto request = Json::parse(line, nullptr, false);

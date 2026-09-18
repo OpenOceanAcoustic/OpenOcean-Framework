@@ -1,0 +1,167 @@
+{
+  "format": "openocean.sa_remediation_evidence.v1",
+  "status": "Implementing",
+  "scope": "generic blueprint only; Domain-Marine paused",
+  "source": {
+    "head": "f30770e8f5904d3e8f7878d38a1db4ef4263826f",
+    "dirty_tree": true,
+    "source_manifest": "build/sa-remediation-evidence/current-source-files.json",
+    "source_manifest_sha256": "15d129a7706a8fd36c1cc4d2c5b0e2b62a9d22bf682c6882cda568e0645a0eca"
+  },
+  "checks": {
+    "native_sdk_bundle": "compiler-integrated-build.log: passed",
+    "external_sdk": "sdk-current-build.log: compile/link passed; not executed",
+    "service": "current-focused-tests.log: 43 passed",
+    "studio": "studio-current-build.log: passed; 703 KiB chunk warning",
+    "openapi": "openapi-sync.log: generated",
+    "modules": "modules-current.log: 12 modules, 0 violations",
+    "structured_interfaces": "structured-current.log: 0 violations"
+  },
+  "not_run": [
+    "full suites",
+    "model solving",
+    "browser E2E",
+    "stress/soak",
+    "Windows production certification"
+  ],
+  "issues": [
+    {
+      "id": "SA01",
+      "status": "partial",
+      "implemented": "任务/响应异常边界、调度 RAII、有界响应与线程保护",
+      "locations": [
+        "cpp/tools/openocean_app_host/command_scheduler.cpp",
+        "cpp/tools/openocean_app_host/response_encoding.cpp",
+        "cpp/tools/openocean_app_host/run_interactive.cpp"
+      ],
+      "focused_evidence": [
+        "异常隔离工具回归、实际 stdout 背压回归"
+      ],
+      "remaining": [
+        "最终关闭/极端基础设施异常的完整故障注入覆盖"
+      ]
+    },
+    {
+      "id": "SA02",
+      "status": "partial",
+      "implemented": "业务状态分离、证据对账、持久请求防重放、旧记录准入保护",
+      "locations": [
+        "service/openocean_service/services/engine/runs.py",
+        "service/openocean_service/state/history_index.py",
+        "cpp/tools/openocean_app_host/command_receipts.cpp"
+      ],
+      "focused_evidence": [
+        "状态与回执 Service 聚焦回归"
+      ],
+      "remaining": [
+        "跨会话/重启全局 4 槽准入恢复",
+        "人工解除约束审计",
+        "完整原响应回执读取",
+        "清理 TOCTOU"
+      ]
+    },
+    {
+      "id": "SA03",
+      "status": "pending",
+      "implemented": "受管文件租约及持久提交清单尚未实现",
+      "locations": [
+        "cpp/src/python/python_worker.cpp",
+        "cpp/src/runtime/execution_context.cpp"
+      ],
+      "focused_evidence": [],
+      "remaining": [
+        "文件暂存/父帧接管/取消回收/checkpoint 引用/持久发布的统一事务"
+      ]
+    },
+    {
+      "id": "SA04",
+      "status": "partial",
+      "implemented": "作用范围故障、原提交重试、日志序号和摘要恢复",
+      "locations": [
+        "cpp/src/app/engine/run_faults.hpp",
+        "cpp/src/app/engine/run_history.cpp",
+        "cpp/src/app/engine/execution.cpp"
+      ],
+      "focused_evidence": [
+        "4 C++ cases / 105 assertions",
+        "Service 故障 API"
+      ],
+      "remaining": [
+        "故障记录跨重启持久化",
+        "超大事件附件",
+        "待提交事件总预算",
+        "重收线程极端异常路径"
+      ]
+    },
+    {
+      "id": "SA05",
+      "status": "partial",
+      "implemented": "独立本地 TCP 控制、分离背压、普通写入期限",
+      "locations": [
+        "cpp/src/process/local_control_channel.cpp",
+        "service/openocean_service/adapters/local_control_channel.py",
+        "service/openocean_service/adapters/multiplex_channel.py"
+      ],
+      "focused_evidence": [
+        "实际 stdout 背压及 3 个普通管道回归"
+      ],
+      "remaining": [
+        "Windows 平台执行证据",
+        "控制请求对不可用持久回执存储的依赖"
+      ]
+    },
+    {
+      "id": "SA06",
+      "status": "partial",
+      "implemented": "不可变精确包编译缓存、祖先/完成集合分离、累计复合包预算",
+      "locations": [
+        "cpp/src/plugin/runtime_resolver.cpp",
+        "cpp/src/app/engine/prepare_composites.cpp"
+      ],
+      "focused_evidence": [
+        "1 C++ case / 93 assertions，包含复用、累计预算、取消和 deadline"
+      ],
+      "remaining": [
+        "轻量 Runtime 调用帧",
+        "解析缓存",
+        "根图与完整分析内存统一账本",
+        "完整菱形/递归/checkpoint 兼容回归"
+      ]
+    },
+    {
+      "id": "SA07",
+      "status": "partial",
+      "implemented": "坏包诊断、热目录、刷新与安装失效",
+      "locations": [
+        "cpp/src/plugin/package_catalog.cpp",
+        "cpp/src/app/engine/prepare_catalog.cpp"
+      ],
+      "focused_evidence": [
+        "1 C++ case / 16 assertions",
+        "真实 Service 目录回归"
+      ],
+      "remaining": [
+        "编译目录仅限本次执行闭包",
+        "目录诊断 Studio 展示与元数据预算"
+      ]
+    },
+    {
+      "id": "SA08",
+      "status": "pending",
+      "implemented": "完整历史保留原则未改，稳定索引改造尚未完成",
+      "locations": [
+        "cpp/src/app/engine/run_history.cpp",
+        "cpp/src/trace/trace_archive.cpp",
+        "service/openocean_service/state/history_index.py"
+      ],
+      "focused_evidence": [],
+      "remaining": [
+        "稳定事件游标",
+        "journal/Trace 旁路索引",
+        "查询临时预算",
+        "长期身份磁盘化",
+        "清理不得自动删除发布历史"
+      ]
+    }
+  ]
+}

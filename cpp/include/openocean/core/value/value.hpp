@@ -19,13 +19,15 @@
 /// @see core/value/value_serializer.hpp — ValueSerializer 策略
 /// @see core/value/value_policy.hpp — ValuePolicy 行为策略
 
-#include "value_type.hpp"
-
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "value_type.hpp"
 
 namespace openocean {
 namespace core {
@@ -45,16 +47,15 @@ class Value {
 public:
     /// @brief 内部变体类型（8 种备选）。
     /// 注意：ParameterSet 不在此变体中（独立键值容器，避免循环依赖）。
-    using Variant = std::variant<
-        std::nullptr_t,              // kNull
-        bool,                        // kBool
-        std::int64_t,                // kInt64
-        double,                      // kFloat64
-        std::string,                 // kString
-        std::vector<double>,         // kFloat64Array
-        std::vector<std::int64_t>,   // kInt64Array
-        std::vector<std::string>     // kStringArray
-    >;
+    using Variant = std::variant<std::nullptr_t,             // kNull
+                                 bool,                       // kBool
+                                 std::int64_t,               // kInt64
+                                 double,                     // kFloat64
+                                 std::string,                // kString
+                                 std::vector<double>,        // kFloat64Array
+                                 std::vector<std::int64_t>,  // kInt64Array
+                                 std::vector<std::string>    // kStringArray
+                                 >;
 
     // -------------------------------------------------------------------------
     // 构造
@@ -74,10 +75,18 @@ public:
     [[nodiscard]] static Value from_bool(bool v) noexcept { return Value(Variant(v)); }
     [[nodiscard]] static Value from_int64(std::int64_t v) noexcept { return Value(Variant(v)); }
     [[nodiscard]] static Value from_float64(double v) noexcept { return Value(Variant(v)); }
-    [[nodiscard]] static Value from_string(std::string v) noexcept { return Value(Variant(std::move(v))); }
-    [[nodiscard]] static Value from_float64_array(std::vector<double> v) noexcept { return Value(Variant(std::move(v))); }
-    [[nodiscard]] static Value from_int64_array(std::vector<std::int64_t> v) noexcept { return Value(Variant(std::move(v))); }
-    [[nodiscard]] static Value from_string_array(std::vector<std::string> v) noexcept { return Value(Variant(std::move(v))); }
+    [[nodiscard]] static Value from_string(std::string v) noexcept {
+        return Value(Variant(std::move(v)));
+    }
+    [[nodiscard]] static Value from_float64_array(std::vector<double> v) noexcept {
+        return Value(Variant(std::move(v)));
+    }
+    [[nodiscard]] static Value from_int64_array(std::vector<std::int64_t> v) noexcept {
+        return Value(Variant(std::move(v)));
+    }
+    [[nodiscard]] static Value from_string_array(std::vector<std::string> v) noexcept {
+        return Value(Variant(std::move(v)));
+    }
 
     // -------------------------------------------------------------------------
     // 类型查询
@@ -90,7 +99,9 @@ public:
     [[nodiscard]] std::string_view type_name() const noexcept { return to_string(type()); }
 
     /// @brief 是否为 kNull。
-    [[nodiscard]] bool is_null() const noexcept { return std::holds_alternative<std::nullptr_t>(data_); }
+    [[nodiscard]] bool is_null() const noexcept {
+        return std::holds_alternative<std::nullptr_t>(data_);
+    }
 
     // -------------------------------------------------------------------------
     // 类型安全访问（零开销 std::get_if 分派）
@@ -98,16 +109,24 @@ public:
 
     /// @brief 泛型访问：返回指向内部值的指针，类型不匹配返回 nullptr。
     template <typename T>
-    [[nodiscard]] const T* as() const noexcept { return std::get_if<T>(&data_); }
+    [[nodiscard]] const T* as() const noexcept {
+        return std::get_if<T>(&data_);
+    }
 
     // 便捷类型化访问器
-    [[nodiscard]] const bool*                     as_bool()            const noexcept { return as<bool>(); }
-    [[nodiscard]] const std::int64_t*             as_int64()           const noexcept { return as<std::int64_t>(); }
-    [[nodiscard]] const double*                   as_float64()         const noexcept { return as<double>(); }
-    [[nodiscard]] const std::string*              as_string()          const noexcept { return as<std::string>(); }
-    [[nodiscard]] const std::vector<double>*      as_float64_array()  const noexcept { return as<std::vector<double>>(); }
-    [[nodiscard]] const std::vector<std::int64_t>* as_int64_array()   const noexcept { return as<std::vector<std::int64_t>>(); }
-    [[nodiscard]] const std::vector<std::string>*  as_string_array()  const noexcept { return as<std::vector<std::string>>(); }
+    [[nodiscard]] const bool* as_bool() const noexcept { return as<bool>(); }
+    [[nodiscard]] const std::int64_t* as_int64() const noexcept { return as<std::int64_t>(); }
+    [[nodiscard]] const double* as_float64() const noexcept { return as<double>(); }
+    [[nodiscard]] const std::string* as_string() const noexcept { return as<std::string>(); }
+    [[nodiscard]] const std::vector<double>* as_float64_array() const noexcept {
+        return as<std::vector<double>>();
+    }
+    [[nodiscard]] const std::vector<std::int64_t>* as_int64_array() const noexcept {
+        return as<std::vector<std::int64_t>>();
+    }
+    [[nodiscard]] const std::vector<std::string>* as_string_array() const noexcept {
+        return as<std::vector<std::string>>();
+    }
 
     // -------------------------------------------------------------------------
     // 默认值
@@ -132,10 +151,15 @@ public:
     // -------------------------------------------------------------------------
 
     /// @brief 返回紧凑 JSON 字符串。
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<Value> from_json_object(const nlohmann::json& json);
     [[nodiscard]] std::string to_json() const;
 
-    /// @brief 从 JSON 字符串解析为 Value。失败返回 kNull。
-    [[nodiscard]] static Value from_json(std::string_view json) noexcept;
+    /// @brief Strict JSON conversion. Throws std::invalid_argument on invalid input.
+    /// Use DefaultValueFactory::from_json for Result-based error handling.
+    /// Empty arrays use a typed envelope to retain their element type.
+    /// JSON container nesting is limited to 64; this is independent of runtime call depth.
+    [[nodiscard]] static Value from_json(std::string_view json);
 
     // -------------------------------------------------------------------------
     // 底层访问（供 ValueFactory / ValueSerializer 使用）

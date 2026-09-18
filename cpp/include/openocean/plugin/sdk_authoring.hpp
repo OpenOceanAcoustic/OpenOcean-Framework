@@ -1,12 +1,12 @@
 #pragma once
 
-#include "openocean/contracts/contract_validation.hpp"
-#include "openocean/plugin/sdk.hpp"
-
 #include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/contracts/contract_validation.hpp"
+#include "openocean/plugin/sdk.hpp"
 
 namespace openocean::plugin {
 
@@ -33,12 +33,10 @@ struct SdkAuthoringIndex {
     [[nodiscard]] bool ok() const noexcept { return validation.ok(); }
 };
 
-[[nodiscard]] SdkAuthoringIndex build_sdk_authoring_index(
-    const PluginSdkPackage& package,
-    const std::vector<GeneratedFile>& files);
+[[nodiscard]] SdkAuthoringIndex build_sdk_authoring_index(const PluginSdkPackage& package,
+                                                          const std::vector<GeneratedFile>& files);
 
 [[nodiscard]] const SdkAuthoringArtifact* find_authoring_artifact(
-    const SdkAuthoringIndex& index,
-    std::string_view relative_path) noexcept;
+    const SdkAuthoringIndex& index, std::string_view relative_path) noexcept;
 
 }  // namespace openocean::plugin

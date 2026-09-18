@@ -26,15 +26,12 @@ namespace resource {
 
 template <typename F>
 class ScopeGuard {
-    static_assert(std::is_nothrow_invocable_v<F>,
-                  "ScopeGuard 的回调必须标记为 noexcept");
+    static_assert(std::is_nothrow_invocable_v<F>, "ScopeGuard 的回调必须标记为 noexcept");
 
 public:
     /// @brief 构造 ScopeGuard。
     /// @param fn 析构时执行的回调（必须 noexcept）。
-    explicit ScopeGuard(F&& fn) noexcept
-        : fn_(std::forward<F>(fn))
-        , active_(true) {}
+    explicit ScopeGuard(F&& fn) noexcept : fn_(std::forward<F>(fn)), active_(true) {}
 
     /// @brief 析构：如果未 dismiss() 则执行回调。
     ~ScopeGuard() noexcept {
@@ -48,10 +45,7 @@ public:
     ScopeGuard& operator=(const ScopeGuard&) = delete;
 
     /// @brief 移动构造：接管源的回调，源被 dismiss。
-    ScopeGuard(ScopeGuard&& other) noexcept
-        : fn_(std::move(other.fn_))
-        , active_(other.active_)
-    {
+    ScopeGuard(ScopeGuard&& other) noexcept : fn_(std::move(other.fn_)), active_(other.active_) {
         other.active_ = false;
     }
 

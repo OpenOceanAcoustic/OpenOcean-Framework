@@ -1,16 +1,29 @@
+import { ParameterInput } from './ParameterInput';
+import { CommonParameters } from './CommonParameters';
+import type { CardParameters } from '../blueprint/cardParameters';
+import type { ParameterForm } from '../blueprint/parameterForm';
+export { ValidatedFieldInput } from './ValidatedFieldInput';
+import { readPath, legacyFieldPath, type FieldPath, type SocketHandleRegistry } from '../blueprint/fieldPath';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { NodeRuntimeState } from '../studio/runtimeStatus';
 import { fieldLabel, groupLabel, runtimeStateLabel } from '../i18n/zh-CN';
 import { NodeDeleteButton, type NodeDeleteAction } from './NodeDeleteButton';
 import type { BlueprintSocketDescriptor } from '../api/client';
+import { useState } from 'react';
 
 export interface PortFieldView {
+  form?: ParameterForm;
   id: string;
   label: string;
   type: string;
   required: boolean;
   defaultValue?: string;
+  defaultData?: unknown;
+  path?: FieldPath;
+  handleId?: string;
   unit?: string;
+  min?: number | null;
+  max?: number | null;
   group: string;
   parentPath?: string;
   visibility: 'primary' | 'normal' | 'advanced' | 'hidden' | string;
@@ -37,10 +50,15 @@ export interface PortView {
   schemaId: string;
   typeId?: string;
   fields: PortFieldView[];
+  wholeObject?: boolean;
+  handleId?: string;
   groups?: PortGroupView[];
 }
 
 export interface PluginNodeData extends NodeDeleteAction {
+  cardParameters?: CardParameters;
+  handleRegistry?: SocketHandleRegistry;
+  assetSessionId?: string;
   label: string;
   typeLabel?: string;
   instanceAlias?: string;
@@ -50,8 +68,10 @@ export interface PluginNodeData extends NodeDeleteAction {
   pluginId?: string;
   pluginVersion?: string;
   packageExecutionKind?: string;
+  targetAssetId?: string;
   inputs: PortView[];
   outputs: PortView[];
+  parameters?: PortView[];
   execInputs?: BlueprintSocketDescriptor[];
   execOutputs?: BlueprintSocketDescriptor[];
   disabled?: boolean;
@@ -64,9 +84,12 @@ export interface PluginNodeData extends NodeDeleteAction {
 
 export function PluginNode({ data, selected }: NodeProps) {
   const node = data as unknown as PluginNodeData;
+  const [parametersOpen, setParametersOpen] = useState(false);
   return (
     <div className={selected ? 'plugin-node selected' : 'plugin-node'}
-      onDoubleClick={() => node.onOpenComposite?.(node.nodeId)}>
+      onDoubleClick={(event) => {
+        if (node.onOpenComposite) { event.stopPropagation(); node.onOpenComposite(node.nodeId); }
+      }}>
       <div className="plugin-node-header">
         <div className="node-title-line">
           <strong>{node.label}</strong>
@@ -88,6 +111,14 @@ export function PluginNode({ data, selected }: NodeProps) {
         <PortColumn direction="input" node={node} ports={node.inputs ?? []} />
         <PortColumn direction="output" node={node} ports={node.outputs ?? []} />
       </div>
+      <CommonParameters node={node} />
+      {node.parameters?.length ? <details className="node-parameters nodrag" open={parametersOpen}
+        onDoubleClick={event => event.stopPropagation()}>
+        <summary onClick={(event) => { event.preventDefault(); setParametersOpen((open) => !open); }}>
+          {node.cardParameters ? '高级设置' : '参数设置'}
+        </summary>
+        {parametersOpen ? node.parameters.map((port) => <FieldGroups key={port.id} direction="input" node={node} port={port} startOpen />) : null}
+      </details> : null}
       {node.manifestNodeId ? <div className="plugin-node-foot">{node.manifestNodeId}</div> : null}
     </div>
   );
@@ -111,14 +142,15 @@ function ExecSocketGroup({ direction, sockets, connectedHandles }: {
 }) {
   return <div className={`plugin-exec-group ${direction}`}>
     {sockets.map((socket) => {
-      const connected = connectedHandles.has(socket.pin_id);
+      const handleId = socket.handle_id || socket.pin_id;
+      const connected = connectedHandles.has(handleId);
       const failure = direction === 'output' && socket.outcome_class === 'failure';
       return <div className={`plugin-exec-socket${failure ? ' failure-outcome' : ''}${connected ? ' connected' : ''}`}
         key={socket.socket_id}>
       <Handle className="exec-handle"
         type={direction === 'input' ? 'target' : 'source'}
         position={direction === 'input' ? Position.Left : Position.Right}
-        id={socket.pin_id} />
+        id={handleId} data-handleid={handleId} />
       <span>{socket.display_name || socket.pin_id}</span>
       {failure ? <small className="failure-route-badge">
         {connected ? '失败 → 已连接' : '默认失败路由 → 图失败'}
@@ -135,12 +167,29 @@ function PortColumn({ direction, node, ports }: {
       <div className="port-column-title">{direction === 'input' ? '输入' : '输出'}</div>
       {ports.length === 0 ? <div className="port-empty">无</div> : ports.map((port, index) => (
         <div className="port-row" key={port.id}>
-          <div className="port-label"><strong>{port.label}</strong><span>{port.schemaId}</span></div>
-          <FieldGroups direction={direction} node={node} port={port} startOpen={index === 0} />
+          <div className="port-label">
+          {port.wholeObject ? <Handle className="contract-port-handle" aria-label={`${direction} ${port.id}`}
+              type={direction === "input" ? "target" : "source"}
+              position={direction === "input" ? Position.Left : Position.Right} id={port.handleId}
+              data-handleid={port.handleId} /> : null}
+            <strong>{port.label}</strong><span>{port.schemaId}</span>
+          </div>
+          {port.wholeObject ? node.cardParameters ? null : <CollapsedPortFields direction={direction} node={node} port={port} />
+            : <FieldGroups direction={direction} node={node} port={port} startOpen={index === 0} />}
         </div>
       ))}
     </div>
   );
+}
+
+function CollapsedPortFields({ direction, node, port }: {
+  direction: 'input' | 'output'; node: PluginNodeData; port: PortView;
+}) {
+  const [open, setOpen] = useState(false);
+  return <details className="contract-port-fields nodrag" open={open}>
+    <summary onClick={(event) => { event.preventDefault(); setOpen((value) => !value); }}>查看契约字段</summary>
+    {open ? <FieldGroups direction={direction} node={node} port={port} startOpen={false} /> : null}
+  </details>;
 }
 
 function FieldGroups({ direction, node, port, startOpen }: {
@@ -219,24 +268,26 @@ function FieldRows({ direction, node, port, fields }: {
   direction: 'input' | 'output'; node: PluginNodeData; port: PortView; fields: PortFieldView[];
 }) {
   return <div className="field-rows">{fields.map((field) => {
-    const connected = node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false;
+    const handleId = field.handleId || `${port.id}::${field.id}`;
+    const connected = node.connectedHandles?.includes(handleId) ?? false;
     return <div className={fieldRowClass(field, connected)} key={`${port.id}:${field.id}`}>
       {field.connectable ? <Handle className="field-handle"
         type={direction === 'input' ? 'target' : 'source'}
         position={direction === 'input' ? Position.Left : Position.Right}
-        id={`${port.id}::${field.id}`} /> : null}
+        id={handleId} data-handleid={handleId} /> : null}
       <span title={field.description || field.id}>
         {fieldLabel(field.id) === field.id ? field.label : fieldLabel(field.id)}
       </span>
       <code>{field.type}{field.unit ? ` ${field.unit}` : ''}</code>
-      {direction === 'input' && !connected ? <FieldEditor node={node} port={port} field={field} /> : null}
+      {direction === 'input' && !connected && !port.wholeObject ? <FieldEditor key={node.assetSessionId} node={node} port={port} field={field} /> : null}
       {direction === 'input' && connected ? <span className="field-upstream">由上游提供</span> : null}
     </div>;
   })}</div>;
 }
 
 function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortView; field: PortFieldView }) {
-  const current = pathValue(node.payload ?? {}, field.id) ?? defaultFieldValue(field);
+  const supplied = readPath(node.payload ?? {}, field.path ?? legacyFieldPath(field.id));
+  const current = supplied === undefined ? field.defaultData : supplied;
   const commit = (value: unknown) => node.onFieldValueChange?.(node.nodeId, port.id, field, value);
   if (field.enumValues?.length) {
     return <select className="node-field-editor nodrag" aria-label={field.id}
@@ -250,26 +301,7 @@ function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortVi
     return <input className="node-field-editor nodrag" type="checkbox" checked={Boolean(current)}
       disabled={node.disabled} onChange={(event) => commit(event.target.checked)} />;
   }
-  return <input className="node-field-editor nodrag"
-    type={field.widget === 'number' || ['float64', 'int64'].includes(field.type) ? 'number' : 'text'}
-    defaultValue={typeof current === 'object' ? JSON.stringify(current) : String(current ?? '')}
-    disabled={node.disabled} onBlur={(event) => {
-      const raw = event.target.value;
-      if (field.widget === 'number' || ['float64', 'int64'].includes(field.type)) commit(Number(raw));
-      else if (field.widget === 'json' || field.widget === 'array' || field.type === 'json') {
-        try { commit(JSON.parse(raw)); } catch { /* Keep the previous valid value. */ }
-      } else commit(raw);
-    }} />;
-}
-
-function pathValue(root: Record<string, unknown>, path: string): unknown {
-  return path.split('.').reduce<unknown>((value, part) =>
-    typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[part] : undefined, root);
-}
-
-function defaultFieldValue(field: PortFieldView): unknown {
-  if (field.defaultValue === undefined || field.defaultValue === '') return '';
-  try { return JSON.parse(field.defaultValue); } catch { return field.defaultValue; }
+  return <ParameterInput field={field} current={current} disabled={node.disabled} commit={commit} />;
 }
 
 function fieldRowClass(field: PortFieldView, connected: boolean): string {

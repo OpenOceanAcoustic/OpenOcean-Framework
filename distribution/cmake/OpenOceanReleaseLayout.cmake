@@ -60,10 +60,10 @@ copy_component(installer openocean_plugin_installer.exe)
 file(COPY "${SERVICE_ROOT}/" DESTINATION "${STAGE_ROOT}/service/openocean_service")
 file(COPY "${UI_DIST}/" DESTINATION "${STAGE_ROOT}/ui")
 file(COPY "${SDK_ROOT}/" DESTINATION "${STAGE_ROOT}/sdk")
-copy_required("${PLUGIN_DIST}/oob_compute.apkg"
-              "plugins/bundled/oob_compute.apkg")
-copy_required("${PLUGIN_DIST}/oob_shd_writer.apkg"
-              "plugins/bundled/oob_shd_writer.apkg")
+copy_required("${PLUGIN_DIST}/bellhop_compute.apkg"
+              "plugins/bundled/bellhop_compute.apkg")
+copy_required("${PLUGIN_DIST}/bellhop_shd_writer.apkg"
+              "plugins/bundled/bellhop_shd_writer.apkg")
 file(COPY "${EXAMPLE_ROOT}/" DESTINATION "${STAGE_ROOT}/examples/oob")
 copy_required("${START_SCRIPT}" "start_openocean.ps1")
 copy_required("${VERIFY_SCRIPT}" "verify_openocean.ps1")
@@ -80,8 +80,8 @@ foreach(required_file IN ITEMS
         "service/openocean_service/openocean_service.exe"
         "ui/index.html"
         "sdk/cmake/OpenOceanSDKConfig.cmake"
-        "plugins/bundled/oob_compute.apkg"
-        "plugins/bundled/oob_shd_writer.apkg"
+        "plugins/bundled/bellhop_compute.apkg"
+        "plugins/bundled/bellhop_shd_writer.apkg"
         "start_openocean.ps1"
         "verify_openocean.ps1")
     if(NOT EXISTS "${STAGE_ROOT}/${required_file}")

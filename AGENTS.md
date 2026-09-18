@@ -190,6 +190,32 @@ snapshot provenance.
 
 ## Payload Schema And Adapter Module Rule
 
+Shared domain contracts and their ready-to-use language types belong to separately
+versioned domain libraries. Framework owns descriptor generation, registration,
+typed interface binding, exact dependency locking and generic connection analysis;
+it must not depend on Field-Core or any domain model. Domain libraries are the
+public type authority; legacy model structures connect through explicit bridges.
+
+Generated types, codecs and editor metadata come from one checked descriptor.
+Use stable contract identity, never C++ RTTI, Python class names, display labels,
+field similarity or inheritance alone to infer compatibility. A derived contract
+exports a validated public view as an explicit typed output or adapter. Model
+private options are parameter schemas, not implicit data ports.
+
+Prefer typed values, directional port descriptors and domain-specific identifiers
+in new internal/developer APIs. Closed choices use enums or tagged variants;
+extensible domain roles retain registered identities instead of a framework-wide
+marine enum. Parse textual identities at boundaries and preserve their wire
+encoding. Use functions for transformations and objects for owned lifecycles;
+both authoring styles must converge on the same contracts and managed executor.
+
+Automatic data connections enumerate candidates and commit only unambiguous,
+graph-legal choices in one revision-checked edit; report ambiguities and preserve
+occupied inputs. Do not infer execution edges. Domain validators remain managed
+worker code, and unsupported geometry/products require an explicit adapter or
+refusal. Incremental domain additions must not change unrelated generated types,
+existing package locks, prepared plans or their identities.
+
 Plugin authors define their own payload schemas for algorithm-specific inputs
 and outputs. The plugin editor or SDK may generate typed payload interfaces,
 validators, serializers, UI forms, C++ stubs, Python Pydantic models, and test
@@ -249,8 +275,8 @@ Pooling must remain generation-aware and defensive:
 - Pool keys must include plugin version, ABI version, manifest node id,
   executable identity, cache identity, protocol version, environment
   fingerprint, and M19 generation.
-- Worker communication uses the explicit `openocean.process_worker.v1` NDJSON
-  stdio protocol.
+- Worker communication uses an explicitly versioned NDJSON stdio protocol.
+  Supported versions and production capabilities are recorded in CONTEXT.md.
 - A timeout, request id mismatch, bad JSON, output overflow, reset failure, or
   health failure must destroy the worker and prevent reuse.
 - A one-shot process path must remain available as the safest fallback.
@@ -389,3 +415,175 @@ update Studio and release consumers together. External plugins and algorithm
 repositories remain separate SDK consumers. Preserve the source history refs
 listed in `docs/migration/sources.json`. Historical split documents record past
 states; `docs/framework/当前/MONOREPO_MIGRATION.md` defines the current layout.
+
+## Modular Development And Context
+
+Read root CONTEXT.md for the current implementation state, evidence and work
+packages. AGENTS.md owns durable constraints; CONTEXT.md owns current facts.
+Code proves existing behavior, not that a design requirement has been met.
+Conflicts must be recorded as a defect or an explicit design decision.
+
+Work packages progress by declared dependencies, not milestone number:
+Planned -> Implementing -> Verified -> Integrated -> Production Closed.
+Verified requires component evidence; Integrated requires consumer evidence;
+Production Closed requires every mandatory platform and production gate.
+Parallel work uses independent branches, worktrees, build directories, runtime
+stores and ports. Each module owns its target and tests. The integration owner
+maintains aggregate builds, shared contracts, root CONTEXT and release locks.
+Keep package progress in its own record to avoid a shared status-file bottleneck.
+
+Every source and public header must have one declared module owner. Dependencies
+must be explicit and acyclic; unknown modules and undeclared dependencies fail.
+Source relocation and behavior changes should be independently reviewable.
+Do not substitute disabled assertions, unsupported-success tests, or mocks for
+required production/platform evidence. Field-level wire contracts must be tested
+through their real producer and serializer, not just matching schema hashes.
+
+## Workflow, Control And Nested Calls
+
+Treat data dependencies, control flow and plugin calls as distinct typed graphs.
+Instantaneous data dependencies are acyclic; feedback requires explicit temporal
+state. Control cycles require structured bounded loops. Plugin calls allow deep
+composition and repeated/diamond dependencies, but reject direct and indirect
+recursion. Do not flatten a composite into an unbounded global graph.
+
+Resolve and lock the complete dependency closure before execution. Runtime only
+executes validated plans and call frames, never a mutable authoring graph or an
+unlocked newly published plugin version. Structural edit errors roll back the
+transaction; incomplete drafts remain saveable but are not executable.
+
+Validate input availability on the actual control path, explicit outcome routes,
+loop ownership, scope and return contracts. No implicit fan-out, hidden repair,
+zero-filling, swallowed exception or skipped node may turn invalid input into
+success. Sequence is ordered; this slice does not introduce parallel Fork/Join.
+
+Invocation locals are frame-scoped. Mutable state is scoped by run, instance path
+and state id. Child outputs and framework state publish only at a successful
+commit boundary. External side effects cannot be automatically rolled back.
+Pause is cooperative; cancellation, event queues, loops, process lifetime and
+call depth are bounded. Diagnostics preserve asset, node/pin and nested call path.
+
+Process isolation provides fault containment and owned-resource cleanup, not an
+OS permission sandbox against actively escaping malicious code. Engine-wide
+budgets must account across runs; run completion cannot clean another run's
+resources. Old identity checkpoints fail explicitly, while old snapshots remain
+available for read-only reporting.
+
+## Functional Decomposition And State Ownership
+
+Keep public Engine, SDK, Service and API-client facades as composition and
+compatibility boundaries. Extract cohesive behavior with narrow private interfaces
+and an explicit state owner, not numbered fragments or a universal mutable Context.
+Do not include implementation translation units or move them into giant headers.
+Bindings and Snapshot coordination belong to Runtime; encoding/storage use their
+own modules. Reuse Runner, Project transactions, activation/scheduling and package
+services instead of creating alternative execution paths.
+
+Session components own authoring revisions and bindings. Preparation captures
+assets and resolves immutable execution identities; execution must not read mutable
+authoring registries. Run components own controls, threads and per-run resources;
+observation receives immutable copies or read-only handles. Preserve instance and
+frame ownership through nested execution, failure, cancellation and recovery.
+
+Registry locks protect reservations, publication and state transitions only.
+Perform filesystem operations, process waits, thread joins and callbacks outside
+those locks. Use scoped, exception-safe reserve/commit/release transitions across
+components. Plugin maintenance excludes active run admission; installation owns
+its staging and writer serialization. Cleanup is idempotent, and failed cleanup
+retains ownership and observable diagnostics until reconciliation.
+
+Process owns platform handles, tree containment, pipes, deadlines and cancellation;
+Python and other execution adapters own specifications and domain serialization.
+Pool accounting must not invoke potentially reentrant cleanup callbacks under its
+registry lock. Transport limits apply before complete lines are accumulated, and
+fault notification cannot depend on capacity in the response queue. Generations
+isolate retired process responses; never replay potentially side-effecting commands.
+
+Service domains share one AppHost adapter and state repository. Each Studio asset
+session owns its edit queue and revision; observations are scoped by run identity.
+Cancel obsolete work or reject stale responses before publication. Revision conflicts
+must surface to the author, never silently replay mutations against a newer asset.
+Components receive only the capabilities/data they need; backend validation remains
+the source of connection and execution legality.
+
+Module and tool manifests own all implementation sources and private headers.
+Declare tool dependencies and shared tool headers explicitly; reject unknown owners,
+undeclared/private dependencies and cycles even when a tool is disabled. Third-party
+implementation libraries belong to their actual consumers and retain those boundaries
+in standalone SDK exports. Relocation, interface refactoring and behavior fixes must
+remain separately reviewable. File size identifies concentration, not correctness.
+
+Distinguish code inspection, compilation, test execution and production evidence.
+When execution is deferred by the user, keep authored regressions and record them
+as unrun; never promote a package to Verified using historical results or compilation.
+
+## Structured Values And Identity Boundaries
+
+Internal computations pass contract types or validated JSON objects. Lifecycle
+operations use objects with explicit ownership; transformations use typed functions
+returning Result/Status. JSON text belongs at protocol/file/legacy DTO boundaries,
+not between internal stages. Never accept a mixed object-or-encoded-string value.
+Reject simultaneous legacy and structured representations. Keep dynamic extension
+objects separate from public domain contracts.
+
+Use the Foundation bounded JSON parser and library-backed YAML conversion. Preserve
+quoted strings, reject duplicate keys, invalid numbers, unsupported tags, cycles and
+resource overruns; never synthesize success with defaults. Tensor metadata codecs
+must not claim to recover numerical contents. Parameter queries own their values
+or have an explicit lifetime, never a thread-local temporary.
+
+Use typed identifiers, endpoints and field segments for internal lookup, ownership
+and dependency graphs. An object key and an array index are different path segments.
+Parse legacy dotted paths and command templates only at compatibility/preparation
+boundaries. Log/display spellings and delimiter concatenations are not runtime
+identities. Persisted semantic identities use Identity's versioned canonical codec;
+raw external package digests retain their specified format.
+
+Maintain audit/structured-interfaces.json when a parser, serialization or composite
+key candidate changes. Each active candidate requires an owner, classification,
+reason and evidence; exceptions are explicit reviewed boundaries, not a generic
+utils escape hatch. The static inventory is not a runtime correctness proof.
+
+## Performance Ownership Rules
+
+Directory descriptions are immutable generation-scoped snapshots; executable integrity is
+checked within each run preparation. Keep request correlation independent of waiting,
+reserve bounded control capacity, and never replay timed-out mutations automatically.
+Read-only polling must not create durable writes. Retire active run objects only after
+history publication and owned cleanup; preserve failed publication ownership and admission.
+Evict only reconstructible caches, never published results or history references. Immutable
+payload references carry their resource lifetime; transport optimizations preserve physical
+values, provenance and cancellation/commit boundaries. Performance targets require measured
+evidence at the final source and dependency lock, separate from compilation.
+
+### Cancellation, observation and failure ownership
+
+Child activations share their parent's run control and resource budget. Recheck
+cancellation at atomic output commit; failed activations must not expose staged
+outputs. Owned asynchronous callbacks must finish before captured state is destroyed,
+including submission and cache-provider exception paths. Cache failure may fall back
+to computation with diagnostics, never manufacture successful output.
+
+Do not hold a session transaction while awaiting a host observation. Publish observations
+against the current record; unknown mutation outcomes retain correlation and ownership
+until reconciliation, rather than permitting automatic replay. Enforce upload limits
+while the multipart library receives bytes, before temporary storage has exceeded the
+limit. Cleanup errors preserve the original outcome and the still-owned resource.
+
+### Receipt and observation ownership
+
+A communication failure is not a computation terminal state. Keep last confirmed
+business state separate from transport health and reconciliation, retaining admission
+and resource ownership for unknown outcomes. Durable command claims bind request
+identity, semantic digest and host generation; claimed mutations never replay after
+a timeout, disconnect or restart. A submission acknowledgement is not proof that a
+run completed. Independent control I/O must remain usable under ordinary output
+backpressure. Publish bounded fallback errors without re-encoding the failing value.
+
+### Thread and deletion ownership
+
+A worker handle remains owned across join failure. Do not detach or release admission
+as a substitute for successful reclamation. Reaper failures retain diagnostics and
+block work whose safe reclamation cannot be guaranteed. Compatibility cleanup must
+not delete history, published results or author assets based on age or path labels.
+Resource deletion requires authoritative ownership and an exclusive reference check.

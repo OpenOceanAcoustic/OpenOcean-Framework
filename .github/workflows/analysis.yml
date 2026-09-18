@@ -1,7 +1,7 @@
 name: Extended native diagnostics
 on:
   pull_request:
-    paths: ['cpp/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/analysis.yml']
+    paths: ['cpp/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', 'scripts/quality_gates/**', '.github/workflows/analysis.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,12 +20,27 @@ jobs:
         preset: [gcc-asan, gcc-ubsan, gcc-coverage]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev lcov
+      - name: Install pinned GCC coverage reader
+        if: matrix.preset == 'gcc-coverage'
+        run: |
+          python3 -m venv .coverage-tools
+          .coverage-tools/bin/pip install gcovr==8.6
+          echo "$PWD/.coverage-tools/bin" >> "$GITHUB_PATH"
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }} -j 4
       - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --timeout 180
       - if: always() && matrix.preset == 'gcc-coverage'
         run: cmake --build --preset gcc-coverage --target coverage
+      - name: Enforce changed-line, branch and critical-chain coverage
+        if: always() && matrix.preset == 'gcc-coverage'
+        run: >-
+          python3 scripts/quality_gates/check_coverage.py
+          --base f5709ce526e4bbf60a57e85e5e9551e804e237de
+          --gcovr build/gcc-coverage/coverage.json
+          --report build/gcc-coverage/coverage-gate.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -33,10 +48,19 @@ jobs:
           path: |
             build/${{ matrix.preset }}/Testing/Temporary/
             build/${{ matrix.preset }}/coverage_report/
+            build/${{ matrix.preset }}/coverage*.info
+            build/${{ matrix.preset }}/coverage*.json
+            build/${{ matrix.preset }}/coverage-gate.json
   static-analysis:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev clang-tidy cppcheck
       - run: cmake --preset gcc-ci
-      - run: python3 scripts/quality_gates/run_static_analysis.py --cpp-dir cpp --build-dir build/gcc-ci
+      - run: python3 scripts/quality_gates/run_static_analysis.py --cpp-dir cpp --build-dir build/gcc-ci --report build/gcc-ci/static-analysis.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-static-analysis
+          path: build/gcc-ci/static-analysis.json

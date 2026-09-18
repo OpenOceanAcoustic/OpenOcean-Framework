@@ -2,8 +2,6 @@
 /// @file scheduler.hpp
 /// @brief Standalone deterministic simulation event scheduler.
 
-#include "openocean/simulation/contracts.hpp"
-
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -11,6 +9,8 @@
 #include <string>
 #include <unordered_set>
 #include <vector>
+
+#include "openocean/simulation/contracts.hpp"
 
 namespace openocean::simulation {
 
@@ -41,8 +41,8 @@ struct SimulationRunSummary {
     std::uint64_t pending_events = 0;
 };
 
-using SimulationEventHandler = std::function<
-    Result<std::vector<SimulationEvent>>(const SimulationEvent&)>;
+using SimulationEventHandler =
+    std::function<Result<std::vector<SimulationEvent>>(const SimulationEvent&)>;
 using SimulationBoundaryCheck = std::function<bool()>;
 
 class DeterministicScheduler {
@@ -54,8 +54,7 @@ public:
     [[nodiscard]] Result<SimulationEvent> pop_next() noexcept;
 
     [[nodiscard]] Result<SimulationRunSummary> run(
-        const SimulationEventHandler& handler,
-        const SimulationBoundaryCheck& pause_requested = {},
+        const SimulationEventHandler& handler, const SimulationBoundaryCheck& pause_requested = {},
         const SimulationBoundaryCheck& cancel_requested = {}) noexcept;
 
     [[nodiscard]] std::uint64_t pending_events() const noexcept;

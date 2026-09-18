@@ -27,7 +27,7 @@ jobs:
       - name: Configure and build all native targets
         shell: msys2 {0}
         run: |
-          cmake --preset gcc-debug
+          cmake --preset gcc-debug -DOPENOCEAN_BUILD_SDK_BUNDLE=ON
           cmake --build --preset gcc-debug -j 4
       - name: Native tests including external SDK consumption
         shell: msys2 {0}
@@ -50,3 +50,69 @@ jobs:
         with:
           name: native-test-results
           path: build/gcc-debug/Testing/Temporary/
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install native dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev
+      - name: Configure and build Linux
+        run: |
+          cmake --preset gcc-debug -DOPENOCEAN_BUILD_SDK_BUNDLE=ON
+          cmake --build --preset gcc-debug -j 4
+      - run: ctest --preset gcc-debug --output-on-failure --timeout 180
+      - run: python -m pip install -e './service[test]'
+      - name: Linux Service with real native producers
+        env:
+          OPENOCEAN_APP_HOST: ${{ github.workspace }}/bin/gcc-debug/core/openocean_app_host
+          OPENOCEAN_PLUGIN_BUILDER: ${{ github.workspace }}/bin/gcc-debug/builder/openocean_plugin_builder
+          OPENOCEAN_MOCK_WORKER: ${{ github.workspace }}/build/gcc-debug/cpp/oo_process_pool_mock_worker
+          OPENOCEAN_COMMAND_MOCK_TOOL: ${{ github.workspace }}/build/gcc-debug/cpp/oo_command_mock_tool
+        run: python -m pytest service/tests -q
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-native-test-results
+          path: build/gcc-debug/Testing/Temporary/
+  windows-msvc:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: cl
+            asan: 'OFF'
+          - compiler: clang-cl
+            asan: 'ON'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install explicit SDK dependencies
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install yaml-cpp:x64-windows libarchive:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure Windows compiler
+        shell: pwsh
+        run: |
+          cmake -S . -B build/windows-${{ matrix.compiler }} -G Ninja `
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} `
+            -DCMAKE_C_COMPILER=${{ matrix.compiler }} `
+            -DOPENOCEAN_BUILD_SDK_BUNDLE=ON `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            "-DOPENOCEAN_ENABLE_ASAN=${{ matrix.asan }}" -DOPENOCEAN_WERROR=ON
+      - run: cmake --build build/windows-${{ matrix.compiler }} -j 4
+      - name: Test native behavior
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin;$env:PATH"
+          ctest --test-dir build/windows-${{ matrix.compiler }} --output-on-failure --timeout 180
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-${{ matrix.compiler }}-results
+          path: build/windows-${{ matrix.compiler }}/Testing/Temporary/

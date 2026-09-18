@@ -1,29 +1,29 @@
 #include "openocean/cli/cli.hpp"
 
-#include "openocean/api/runner.hpp"
-#include "openocean/blueprint/graph.hpp"
-#include "openocean/contracts/payload_schema.hpp"
-#include "openocean/diagnostics/severity.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/report/html_report.hpp"
-#include "openocean/resource/atomic_file_writer.hpp"
-#include "openocean/version.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
-#include <stdexcept>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include "openocean/api/runner.hpp"
+#include "openocean/blueprint/graph.hpp"
+#include "openocean/contracts/payload_schema.hpp"
+#include "openocean/diagnostics/severity.hpp"
+#include "openocean/io/json.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/report/html_report.hpp"
+#include "openocean/resource/atomic_file_writer.hpp"
+#include "openocean/version.hpp"
 
 namespace openocean {
 namespace cli {
@@ -33,10 +33,10 @@ namespace {
 constexpr int kExitOk = 0;
 constexpr int kExitFailure = 1;
 constexpr int kExitUsage = 64;
-constexpr std::uintmax_t kMaxGraphBytes = 16U * 1024U * 1024U;
-constexpr std::uintmax_t kMaxSchemaBytes = 4U * 1024U * 1024U;
+constexpr std::uintmax_t kMaxGraphBytes = std::size_t{16U} * 1024U * 1024U;
+constexpr std::uintmax_t kMaxSchemaBytes = std::size_t{4U} * 1024U * 1024U;
 
-enum class Command {
+enum class Command : std::uint8_t {
     kNone = 0,
     kValidate,
     kRun,
@@ -81,14 +81,13 @@ bool starts_with_dash(std::string_view text) {
 }
 
 std::string usage() {
-    return
-        "Usage:\n"
-        "  openocean_cli validate <graph.json> [--payload-schema <schema.json>] "
-        "[--enable-example-executors]\n"
-        "  openocean_cli run <graph.json> --snapshot <snapshot.json> "
-        "[--cache-root <dir>] [--run-id <id>] [--workflow-name <name>] "
-        "[--payload-schema <schema.json>] [--enable-example-executors]\n"
-        "  openocean_cli report <snapshot.json> --html <report.html>\n";
+    return "Usage:\n"
+           "  openocean_cli validate <graph.json> [--payload-schema <schema.json>] "
+           "[--enable-example-executors]\n"
+           "  openocean_cli run <graph.json> --snapshot <snapshot.json> "
+           "[--cache-root <dir>] [--run-id <id>] [--workflow-name <name>] "
+           "[--payload-schema <schema.json>] [--enable-example-executors]\n"
+           "  openocean_cli report <snapshot.json> --html <report.html>\n";
 }
 
 std::optional<Command> parse_command(std::string_view text) {
@@ -100,8 +99,7 @@ std::optional<Command> parse_command(std::string_view text) {
 
 bool takes_value(std::string_view option) {
     return option == "--snapshot" || option == "--html" || option == "--cache-root" ||
-           option == "--run-id" || option == "--workflow-name" ||
-           option == "--payload-schema";
+           option == "--run-id" || option == "--workflow-name" || option == "--payload-schema";
 }
 
 ParseResult parse_args(int argc, const char* const* argv) {
@@ -182,7 +180,7 @@ ParseResult parse_args(int argc, const char* const* argv) {
                     parsed.message = "--payload-schema is not valid for report";
                     return parsed;
                 }
-                parsed.options.payload_schema_paths.push_back(*value);
+                parsed.options.payload_schema_paths.emplace_back(*value);
             }
             continue;
         }
@@ -228,7 +226,8 @@ ParseResult parse_args(int argc, const char* const* argv) {
 Result<std::string> read_text_file(const std::filesystem::path& path,
                                    std::uintmax_t max_bytes) noexcept {
     if (path.empty()) {
-        return Result<std::string>::Error(ErrorCode::kInvalidArgument, "input path must not be empty");
+        return Result<std::string>::Error(ErrorCode::kInvalidArgument,
+                                          "input path must not be empty");
     }
 
     std::error_code ec;
@@ -287,8 +286,7 @@ Status validate_output_path(const std::filesystem::path& path) noexcept {
     return Status::Ok();
 }
 
-Status write_text_file_atomic(const std::filesystem::path& path,
-                              std::string_view text) noexcept {
+Status write_text_file_atomic(const std::filesystem::path& path, std::string_view text) noexcept {
     auto validation = validate_output_path(path);
     if (!validation.ok()) return validation;
 
@@ -303,8 +301,7 @@ Status write_text_file_atomic(const std::filesystem::path& path,
     return writer.commit();
 }
 
-contracts::FieldSchema payload_field(std::string id,
-                                     contracts::PayloadValueType type,
+contracts::FieldSchema payload_field(std::string id, contracts::PayloadValueType type,
                                      bool required = true) {
     contracts::FieldSchema field;
     field.id = std::move(id);
@@ -324,21 +321,26 @@ contracts::PayloadSchema payload_schema(std::string schema_id,
 
 std::vector<contracts::PayloadSchema> example_payload_schemas() {
     return {
-        payload_schema("example.arithmetic.sum_request.v1", {
-            payload_field("lhs", contracts::PayloadValueType::kInt64),
-            payload_field("rhs", contracts::PayloadValueType::kInt64),
-        }),
-        payload_schema("example.arithmetic.sum_result.v1", {
-            payload_field("sum", contracts::PayloadValueType::kInt64),
-        }),
-        payload_schema("vendor.source.v1", {
-            payload_field("input", contracts::PayloadValueType::kJson),
-        }),
-        payload_schema("vendor.consumer.v1", {
-            payload_field("selected_channel", contracts::PayloadValueType::kFloat64),
-            payload_field("fallback_threshold", contracts::PayloadValueType::kFloat64),
-            payload_field("fixed_label", contracts::PayloadValueType::kString),
-        }),
+        payload_schema("example.arithmetic.sum_request.v1",
+                       {
+                           payload_field("lhs", contracts::PayloadValueType::kInt64),
+                           payload_field("rhs", contracts::PayloadValueType::kInt64),
+                       }),
+        payload_schema("example.arithmetic.sum_result.v1",
+                       {
+                           payload_field("sum", contracts::PayloadValueType::kInt64),
+                       }),
+        payload_schema("vendor.source.v1",
+                       {
+                           payload_field("input", contracts::PayloadValueType::kJson),
+                       }),
+        payload_schema(
+            "vendor.consumer.v1",
+            {
+                payload_field("selected_channel", contracts::PayloadValueType::kFloat64),
+                payload_field("fallback_threshold", contracts::PayloadValueType::kFloat64),
+                payload_field("fixed_label", contracts::PayloadValueType::kString),
+            }),
     };
 }
 
@@ -355,15 +357,18 @@ Result<std::vector<contracts::PayloadSchema>> load_payload_schemas(
     std::vector<contracts::PayloadSchema> schemas;
     for (const auto& path : options.payload_schema_paths) {
         auto text = read_text_file(path, kMaxSchemaBytes);
-        if (text.is_error()) return Result<std::vector<contracts::PayloadSchema>>::Error(text.status());
+        if (text.is_error())
+            return Result<std::vector<contracts::PayloadSchema>>::Error(text.status());
 
         auto parsed = contracts::PayloadSchema::from_json(text.value());
-        if (parsed.is_error()) return Result<std::vector<contracts::PayloadSchema>>::Error(parsed.status());
+        if (parsed.is_error())
+            return Result<std::vector<contracts::PayloadSchema>>::Error(parsed.status());
         schemas.push_back(std::move(parsed).value());
     }
 
     if (options.enable_example_executors) {
-        for (auto schema : example_payload_schemas()) append_unique_schema(schemas, std::move(schema));
+        for (auto schema : example_payload_schemas())
+            append_unique_schema(schemas, std::move(schema));
     }
     return Result<std::vector<contracts::PayloadSchema>>::Ok(std::move(schemas));
 }
@@ -379,60 +384,45 @@ std::string payload_text(const runtime::RunContext::DataPayload& payload) {
 
 runtime::NodeExecutorRegistry example_executor_registry() {
     runtime::NodeExecutorRegistry registry;
-    if (!registry.register_executor(
-            "ExampleLiteralPair",
-            [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        ctx.put_data(node.node_id,
-                     "out",
-                     "example.arithmetic.sum_request.v1",
-                     "example.arithmetic.SumRequest",
-                     json_payload({{"lhs", 1}, {"rhs", 1}}));
-    })) {
+    if (!registry.register_executor("ExampleLiteralPair", [](const compiler::PlanNode& node,
+                                                             runtime::RunContext& ctx) {
+            ctx.put_data(node.node_id, "out", "example.arithmetic.sum_request.v1",
+                         "example.arithmetic.SumRequest", json_payload({{"lhs", 1}, {"rhs", 1}}));
+        })) {
         throw std::runtime_error("failed to register ExampleLiteralPair executor");
     }
     if (!registry.register_executor(
-            "ExampleAdder",
-            [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        const auto payload = ctx.get_data(node.node_id,
-                                          "in",
-                                          "example.arithmetic.sum_request.v1",
-                                          "example.arithmetic.SumRequest");
-        const auto request = nlohmann::json::parse(payload_text(payload));
-        const auto sum = request.at("lhs").get<std::int64_t>() +
-                         request.at("rhs").get<std::int64_t>();
-        ctx.put_data(node.node_id,
-                     "out",
-                     "example.arithmetic.sum_result.v1",
-                     "example.arithmetic.SumResult",
-                     json_payload({{"sum", sum}}));
-    })) {
+            "ExampleAdder", [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+                const auto payload =
+                    ctx.get_data(node.node_id, "in", "example.arithmetic.sum_request.v1",
+                                 "example.arithmetic.SumRequest");
+                const auto request = io::parse_json_or_throw(payload_text(payload));
+                const auto sum =
+                    request.at("lhs").get<std::int64_t>() + request.at("rhs").get<std::int64_t>();
+                ctx.put_data(node.node_id, "out", "example.arithmetic.sum_result.v1",
+                             "example.arithmetic.SumResult", json_payload({{"sum", sum}}));
+            })) {
         throw std::runtime_error("failed to register ExampleAdder executor");
     }
     if (!registry.register_executor(
-            "PayloadProducer",
-            [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        ctx.put_data(node.node_id,
-                     "out",
-                     "vendor.source.v1",
-                     "m13.source",
-                     json_payload({{"input", {{"channels", nlohmann::json::array({10.0, 20.0})}}}}));
-    })) {
+            "PayloadProducer", [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+                ctx.put_data(
+                    node.node_id, "out", "vendor.source.v1", "m13.source",
+                    json_payload({{"input", {{"channels", nlohmann::json::array({10.0, 20.0})}}}}));
+            })) {
         throw std::runtime_error("failed to register PayloadProducer executor");
     }
     if (!registry.register_executor(
-            "PayloadConsumer",
-            [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        const auto payload = ctx.get_data(node.node_id,
-                                          "in",
-                                          "vendor.consumer.v1",
-                                          "m13.consumer");
-        const auto input = nlohmann::json::parse(payload_text(payload));
-        if (input.at("selected_channel").get<double>() != 41.0 ||
-            input.at("fallback_threshold").get<double>() != 12.5 ||
-            input.at("fixed_label").get<std::string>() != "static") {
-            throw std::runtime_error("unexpected mapped payload");
-        }
-    })) {
+            "PayloadConsumer", [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+                const auto payload =
+                    ctx.get_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer");
+                const auto input = io::parse_json_or_throw(payload_text(payload));
+                if (input.at("selected_channel").get<double>() != 41.0 ||
+                    input.at("fallback_threshold").get<double>() != 12.5 ||
+                    input.at("fixed_label").get<std::string>() != "static") {
+                    throw std::runtime_error("unexpected mapped payload");
+                }
+            })) {
         throw std::runtime_error("failed to register PayloadConsumer executor");
     }
     return registry;
@@ -449,24 +439,30 @@ compiler::CompileOptions compile_options_from_schemas(
     return options;
 }
 
-Result<LoadedGraph> load_graph_for_cli(const CliOptions& options) noexcept {
+Result<LoadedGraph> load_graph_for_cli(const CliOptions& options) noexcept try {
     auto graph_text = read_text_file(options.input_path, kMaxGraphBytes);
     if (graph_text.is_error()) return Result<LoadedGraph>::Error(graph_text.status());
 
-    const auto parsed_json = nlohmann::json::parse(graph_text.value(), nullptr, false);
-    if (parsed_json.is_discarded() || !parsed_json.is_object()) {
-        return Result<LoadedGraph>::Error(ErrorCode::kJsonSyntax,
-                                          "graph file is not a valid JSON object: " +
-                                          options.input_path.string());
+    auto parsed_json = io::parse_json(graph_text.value());
+    if (!parsed_json.ok() || !parsed_json.value().is_object()) {
+        return Result<LoadedGraph>::Error(
+            ErrorCode::kJsonSyntax,
+            "graph file is not a valid JSON object: " + options.input_path.string());
     }
 
     auto schemas = load_payload_schemas(options);
     if (schemas.is_error()) return Result<LoadedGraph>::Error(schemas.status());
 
     LoadedGraph loaded;
-    loaded.graph = blueprint::Graph::from_json(graph_text.value());
+    auto graph = blueprint::Graph::from_json_value(parsed_json.value());
+    if (!graph.ok()) return Result<LoadedGraph>::Error(graph.status());
+    loaded.graph = std::move(graph).value();
     loaded.compile_options = compile_options_from_schemas(std::move(schemas).value());
     return Result<LoadedGraph>::Ok(std::move(loaded));
+} catch (const std::exception& error) {
+    return Result<LoadedGraph>::Error(ErrorCode::kParseError, error.what());
+} catch (...) {
+    return Result<LoadedGraph>::Error(ErrorCode::kParseError, "invalid graph input");
 }
 
 nlohmann::json diagnostic_to_json(const diagnostics::Diagnostic& diagnostic) {
@@ -479,6 +475,8 @@ nlohmann::json diagnostic_to_json(const diagnostics::Diagnostic& diagnostic) {
         {"pin_id", diagnostic.pin_id},
         {"field_path", diagnostic.field_path},
         {"suggestion", diagnostic.suggestion},
+        {"asset_id", diagnostic.asset_id},
+        {"call_site_path", diagnostic.call_site_path},
     };
 }
 
@@ -534,20 +532,15 @@ nlohmann::json result_to_json(std::string_view command, const api::RunnerResult&
     return json;
 }
 
-void emit_json(std::ostream& out, const nlohmann::json& json) {
-    out << json.dump(2) << '\n';
-}
+void emit_json(std::ostream& out, const nlohmann::json& json) { out << json.dump(2) << '\n'; }
 
-int emit_status_error(const CliStreams& streams,
-                      std::string_view command,
-                      const Status& status) {
+int emit_status_error(const CliStreams& streams, std::string_view command, const Status& status) {
     err_stream(streams) << status.message() << '\n';
-    emit_json(out_stream(streams),
-              {
-                  {"command", std::string(command)},
-                  {"ok", false},
-                  {"status", status_to_json(status)},
-              });
+    emit_json(out_stream(streams), {
+                                       {"command", std::string(command)},
+                                       {"ok", false},
+                                       {"status", status_to_json(status)},
+                                   });
     return kExitFailure;
 }
 
@@ -608,13 +601,12 @@ int run_report(const CliOptions& options, const CliStreams& streams) {
     const auto status = write_text_file_atomic(options.html_path, html);
     if (!status.ok()) return emit_status_error(streams, "report", status);
 
-    emit_json(out_stream(streams),
-              {
-                  {"command", "report"},
-                  {"ok", true},
-                  {"snapshot_path", options.input_path.string()},
-                  {"html_path", options.html_path.string()},
-              });
+    emit_json(out_stream(streams), {
+                                       {"command", "report"},
+                                       {"ok", true},
+                                       {"snapshot_path", options.input_path.string()},
+                                       {"html_path", options.html_path.string()},
+                                   });
     return kExitOk;
 }
 
@@ -637,10 +629,14 @@ int run(int argc, const char* const* argv, CliStreams streams) {
     }
 
     switch (parsed.options.command) {
-        case Command::kValidate: return run_validate(parsed.options, streams);
-        case Command::kRun: return run_execute(parsed.options, streams);
-        case Command::kReport: return run_report(parsed.options, streams);
-        case Command::kNone: break;
+        case Command::kValidate:
+            return run_validate(parsed.options, streams);
+        case Command::kRun:
+            return run_execute(parsed.options, streams);
+        case Command::kReport:
+            return run_report(parsed.options, streams);
+        case Command::kNone:
+            break;
     }
 
     err_stream(streams) << "missing command\n\n" << usage();

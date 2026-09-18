@@ -67,5 +67,6 @@ class ContractResponse(BaseModel):
     graph_editing: dict = Field(description="Graph editing rules and active-run restrictions.")
     control_policy: dict = Field(description="Framework-owned default control outcome routing.")
     fact_sources: list[str] = Field(description="Audited fact sources for run results.")
+    capabilities: list[str] = Field(default_factory=lambda: ["structured_documents.v1", "field_path_segments.v1"])
     app_control_contract_version: str = Field(description="C++ Application Control command contract version.")
     app_host_commands: list[AppHostCommandDescriptor] = Field(description="Authoritative app_host command catalog.")

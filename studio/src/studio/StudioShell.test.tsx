@@ -33,11 +33,11 @@ describe('StudioShell', () => {
 
     await user.click(screen.getByRole('button', { name: '节点库' }));
     await user.click(screen.getByRole('button', { name: '监视' }));
-    await user.click(screen.getByRole('button', { name: '运行追踪' }));
+    await user.click(screen.getByRole('button', { name: '绘图' }));
 
     expect(screen.getByText('node-library-slot')).toBeVisible();
     expect(screen.getByText('watch-slot')).toBeVisible();
-    expect(screen.getByText('trace-slot')).toBeVisible();
+    expect(screen.getByText('plot-slot')).toBeVisible();
     expect(screen.getByText('editor-slot')).toBeVisible();
   });
 
@@ -69,6 +69,7 @@ function renderShell() {
         callStack={<div>call-stack-slot</div>}
         problems={<div>problems-slot</div>}
         output={<div>output-slot</div>}
+        plot={<div>plot-slot</div>}
         history={<div>history-slot</div>}
         trace={<div>trace-slot</div>}
         simulation={<div>simulation-slot</div>}

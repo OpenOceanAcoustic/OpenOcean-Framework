@@ -1537,6 +1537,31 @@ button {
 
 .project-tree-row.active { background: #dcebf0; color: #0f6f69; }
 
+.function-contract-editor {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0;
+  border: 1px solid #c9d5de;
+  border-radius: 5px;
+  background: #f8fafc;
+  padding: 8px;
+}
+.function-contract-editor header,
+.function-contract-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.function-contract-editor header span { color: #68798a; font-size: 10px; }
+.function-contract-editor > label { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 6px; font-size: 10px; }
+.function-parameter-list { display: grid; gap: 5px; }
+.function-parameter-row { display: grid; grid-template-columns: minmax(72px, 1fr) 62px minmax(72px, 1fr) minmax(60px, .8fr) 45px 25px; gap: 3px; align-items: center; }
+.function-parameter-row input,
+.function-parameter-row select { min-width: 0; width: 100%; }
+.function-parameter-required { display: flex; gap: 2px; align-items: center; font-size: 9px; }
+.function-parameter-required input { width: auto; }
+
+.local-call-breadcrumbs { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 4px 8px; border-bottom: 1px solid #cbd5df; background: #f7fafc; }
+.local-call-breadcrumbs button { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-call-breadcrumbs span { color: #758494; }
+.local-call-breadcrumbs strong { margin-left: auto; color: #9a4f17; font-size: 11px; }
+
 .studio-notice {
   display: grid;
   gap: 4px;
@@ -1702,6 +1727,101 @@ button {
 .segmented.compact { display: flex; width: auto; margin: 0; }
 .segmented.compact button { min-width: 68px; min-height: 26px; }
 .studio-output-content { overflow: auto; margin: 0; padding: 9px 12px; color: #34495b; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 Consolas, "Cascadia Code", monospace; }
+
+.plot-panel {
+  display: grid;
+  grid-template-rows: 38px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  color: #34495b;
+}
+
+.plot-panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #d2dbe3;
+  padding: 5px 10px;
+  background: #edf2f5;
+  color: #718191;
+  font-size: 10px;
+}
+
+.plot-panel-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.plot-panel-toolbar select {
+  min-width: 180px;
+  max-width: min(480px, 50vw);
+  height: 27px;
+  border: 1px solid #b8c4cf;
+  border-radius: 4px;
+  background: #fff;
+  color: #263746;
+  font-size: 11px;
+}
+
+.plot-panel-content {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.plot-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 660px) minmax(220px, 1fr);
+  gap: 4px 18px;
+  align-items: start;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.plot-grid figcaption {
+  grid-column: 1 / -1;
+  color: #263746;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.plot-grid canvas {
+  grid-column: 1;
+  width: min(100%, 640px);
+  height: auto;
+  border: 1px solid #c3ced8;
+  background: #fff;
+}
+
+.plot-grid > div,
+.plot-grid > output {
+  grid-column: 2;
+}
+
+.plot-grid > div:first-of-type {
+  grid-column: 1;
+}
+
+.plot-grid output {
+  min-height: 32px;
+  border-radius: 4px;
+  padding: 7px 8px;
+  background: #e8eef3;
+  color: #263746;
+}
+
+@media (max-width: 900px) {
+  .plot-grid { grid-template-columns: minmax(0, 1fr); }
+  .plot-grid > div,
+  .plot-grid > output,
+  .plot-grid canvas { grid-column: 1; }
+  .plot-panel-toolbar > span { display: none; }
+}
 
 .problem-row { grid-template-columns: 68px minmax(0, 1fr) 120px; }
 .problem-row strong { text-transform: uppercase; font-size: 9px; }
@@ -1909,3 +2029,48 @@ button {
     display: none;
   }
 }
+
+.composite-explorer { position: relative; display: flex; width: 100%; height: 100%; min-height: 0; }
+.composite-explorer > .canvas-region { flex: 1; width: 0; height: 100%; min-width: 0; min-height: 0; }
+.composite-explorer > .composite-package-panel { position: relative; flex: 0 0 320px; width: 320px; top: 0; right: 0; max-height: 100%; border-radius: 0; box-shadow: none; }
+.composite-view-label { position: absolute; top: 8px; left: 12px; z-index: 5; display: grid; max-width: calc(100% - 340px); padding: 8px; background: #f8fafb; border: 1px solid #d5dee6; border-radius: 4px; pointer-events: none; }
+.composite-view-label code { max-width: 340px; overflow-wrap: anywhere; }
+.composite-notice { position: absolute; top: 64px; left: 12px; right: 332px; z-index: 6; padding: 8px; background: #fff7ed; border: 1px solid #fdba74; }
+.composite-unavailable { display: grid; flex: 1; place-content: center; padding: 30px; height: 100%; color: #475569; }
+.composite-breadcrumb button, .composite-asset-list button, .composite-dependency-list button { text-align: left; overflow-wrap: anywhere; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; padding: 5px; cursor: pointer; }
+.composite-breadcrumb button[aria-current], .composite-asset-list button[aria-current] { border-color: #0284c7; background: #e0f2fe; }
+.problem-location, .call-stack-location { border: 0; background: transparent; color: #0369a1; cursor: pointer; text-align: left; }
+
+.plugin-reference-panel { min-width: 0; margin: 10px; padding: 10px; border: 1px solid #d2dbe3; border-radius: 4px; background: #f8fafb; overflow-wrap: anywhere; }
+.plugin-reference-panel select { max-width: 100%; }
+.plugin-reference-panel button { margin-top: 8px; }
+
+/* Structured parameters stay inside their owning card; lists expand on demand. */
+.field-row > .parameter-form { grid-column: 1 / -1; }
+.parameter-form { min-width: 0; width: 100%; font-size: 11px; }
+.parameter-form summary { text-transform: none; }
+.parameter-form > summary { cursor: pointer; padding: 5px 0; color: #0f766e; }
+.parameter-form-body { max-height: 460px; overflow: auto; padding: 6px; background: #f8fafc; }
+.parameter-object, .parameter-array { display: grid; gap: 8px; min-width: 0; }
+.parameter-object > details { border-left: 2px solid #dbe3ea; padding-left: 8px; }
+.parameter-object summary { cursor: pointer; padding: 5px 0; }
+.parameter-form-row { display: grid; gap: 4px; }
+.parameter-scalar, .parameter-form-actions { display: flex; gap: 4px; min-width: 0; }
+.parameter-array-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px; align-items: start; }
+.parameter-form input, .parameter-form select { width: 100%; min-width: 0; height: 28px; font-size: 11px; }
+.parameter-form button { font-size: 11px; padding: 4px 6px; }
+.parameter-form-actions { position: sticky; bottom: 0; background: #f8fafc; padding-top: 8px; }
+.parameter-form [role="alert"] { display: block; color: #b91c1c; }
+
+/* Every complete-object socket belongs to its own label, not the node midpoint. */
+.port-label { position: relative; }
+.contract-port-handle.react-flow__handle { width: 12px; height: 12px; border: 2px solid white; }
+.port-column.input .contract-port-handle { left: -17px; background: #0f766e; }
+.port-column.output .contract-port-handle { right: -17px; background: #7c3aed; }
+.contract-port-fields > summary, .node-parameters > summary { cursor: pointer; color: #475569; font-size: 11px; padding: 5px 0; }
+.node-parameters { padding: 8px 12px; border-top: 1px solid #e2e8f0; }
+
+/* Common controls edit declared parameters; existing card appearance is retained. */
+.node-common-parameters { display: grid; gap: 6px; }
+.node-common-setting { display: grid; grid-template-columns: minmax(0, 1fr) 100px; align-items: center; gap: 8px; margin: 4px 0; font-size: 11px; }
+.node-common-setting input { width: 100%; min-width: 0; }

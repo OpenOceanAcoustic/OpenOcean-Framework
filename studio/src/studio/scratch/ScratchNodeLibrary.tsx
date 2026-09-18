@@ -1,3 +1,4 @@
+import { pluginKey } from '../../blueprint/schemaInterpreter';
 import { GripVertical } from 'lucide-react';
 import type { BlueprintNodeTemplate, PluginEntry } from '../../api/client';
 import { PluginBuilderPanel } from './PluginBuilderPanel';
@@ -46,10 +47,10 @@ export function ScratchNodeLibrary({
   onExecutionModelChange: (value: 'dataflow' | 'hybrid_token') => void;
 }) {
   const installedPackageKeys = new Set(plugins.map((plugin) =>
-    `${plugin.plugin_id}@${plugin.plugin_version}`));
+    pluginKey(plugin.plugin_id, plugin.plugin_version)));
   const installedTemplates = templates.filter((item) =>
-    item.category === 'flow' || installedPackageKeys.has(`${item.plugin_id}@${item.plugin_version}`));
-  const selected = plugins.find((plugin) => `${plugin.plugin_id}@${plugin.plugin_version}` === selectedPluginKey);
+    item.category === 'flow' || installedPackageKeys.has(pluginKey(item.plugin_id, item.plugin_version)));
+  const selected = plugins.find((plugin) => pluginKey(plugin.plugin_id, plugin.plugin_version) === selectedPluginKey);
   const packageName = (plugin: PluginEntry) => installedTemplates.find((item) =>
     item.plugin_id === plugin.plugin_id && item.plugin_version === plugin.plugin_version,
   )?.plugin_display_name || plugin.plugin_id;
@@ -69,11 +70,11 @@ export function ScratchNodeLibrary({
         <label>
           <span>已安装插件</span>
           <select value={selectedPluginKey} onChange={(event) => {
-            const [pluginId, ...versionParts] = event.target.value.split('@');
-            onPluginSelect(pluginId, versionParts.join('@'));
+            const selected = plugins.find(plugin => pluginKey(plugin.plugin_id, plugin.plugin_version) === event.target.value);
+            if (selected) onPluginSelect(selected.plugin_id, selected.plugin_version);
           }}>
             {plugins.length === 0 ? <option value={selectedPluginKey}>尚无已安装插件</option> : null}
-            {plugins.map((plugin) => <option value={`${plugin.plugin_id}@${plugin.plugin_version}`} key={`${plugin.plugin_id}@${plugin.plugin_version}`}>{packageName(plugin)} · {plugin.plugin_version}</option>)}
+            {plugins.map((plugin) => <option value={pluginKey(plugin.plugin_id, plugin.plugin_version)} key={pluginKey(plugin.plugin_id, plugin.plugin_version)}>{packageName(plugin)} · {plugin.plugin_version}</option>)}
           </select>
         </label>
         <label><span>会话</span><input value={sessionId} onChange={(event) => onSessionIdChange(event.target.value)} /></label>

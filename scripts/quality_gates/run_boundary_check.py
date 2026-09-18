@@ -38,143 +38,12 @@ if hasattr(sys.stdout, 'reconfigure'):
         pass
 
 
-# ---------------------------------------------------------------------------
-# 依赖规则定义
-# ---------------------------------------------------------------------------
-DEPENDENCY_RULES: Dict[str, Set[str]] = {
-    "base":          set(),
-    "diagnostics":   {"base"},
-    "logging":       {"base", "diagnostics"},
-    "memory":        {"base"},
-    "concurrency":   {"base"},
-    "resource":      {"base"},
-    "hashing":       {"base"},
-    "cache":         {"base", "hashing", "resource"},  # 需要 AtomicFileWriter（P0 校验和写入）
-    "runtime":       {"base", "diagnostics", "logging", "memory",
-                       "concurrency", "resource", "cache", "hashing"},
-}
-
-INFRA_MODULES = list(DEPENDENCY_RULES.keys())
-FORBIDDEN_DEPENDENCIES = {"plugin", "ui", "algorithms", "domain", "core"}
+# Ownership and dependency rules have a single source: cpp/modules/*/module.json.
+from check_modules import inspect
 
 
-# ---------------------------------------------------------------------------
-# 检查函数
-# ---------------------------------------------------------------------------
-
-def module_of(path: Path) -> str:
-    """从路径提取模块名 (如 include/openocean/memory/xxx.hpp → memory)."""
-    parts = path.parts
-    try:
-        idx = parts.index("openocean")
-        return parts[idx + 1]
-    except (ValueError, IndexError):
-        return ""
-
-
-def include_module(include_line: str) -> str:
-    """从 #include 行提取被引用的 infra 模块名."""
-    m = re.search(r'#include\s+["<]openocean/([^/"]+)', include_line)
-    return m.group(1) if m else ""
-
-
-def is_framework_include(include_line: str) -> bool:
-    """检查是否为 OpenOcean 框架内部 include。"""
-    return bool(re.search(r'#include\s+["<]openocean/', include_line))
-
-
-# --- 检查 1: Include 依赖方向 ---
-def check_include_direction(cpp_dir: Path) -> List[str]:
-    """检查 include 依赖方向是否符合架构规则。"""
-    violations = []
-    include = cpp_dir / "include" / "openocean"
-    src = cpp_dir / "src"
-
-    for mod in INFRA_MODULES:
-        allowed = DEPENDENCY_RULES.get(mod, set())
-
-        # 检查头文件
-        mod_dir = include / mod
-        if mod_dir.exists():
-            for hpp in mod_dir.rglob("*.hpp"):
-                lines = hpp.read_text(encoding="utf-8", errors="replace").splitlines()
-                for i, line in enumerate(lines, 1):
-                    dep = include_module(line)
-                    if not dep or dep == mod:
-                        continue
-
-                    # 检查是否禁止的依赖
-                    if dep in FORBIDDEN_DEPENDENCIES:
-                        violations.append(
-                            f"[禁止依赖] {hpp.relative_to(cpp_dir)}:{i} "
-                            f"— 模块 '{mod}' 禁止依赖 '{dep}' (非基础设施模块)"
-                        )
-                    elif dep not in DEPENDENCY_RULES:
-                        # 未知模块 — 警告但不报错
-                        pass
-                    elif dep not in allowed:
-                        violations.append(
-                            f"[依赖越界] {hpp.relative_to(cpp_dir)}:{i} "
-                            f"— 模块 '{mod}' 依赖 '{dep}'，但只允许: {sorted(allowed)}"
-                        )
-
-        # 检查源文件
-        src_mod_dir = src / mod
-        if src_mod_dir.exists():
-            for cpp_file in src_mod_dir.rglob("*.cpp"):
-                lines = cpp_file.read_text(encoding="utf-8", errors="replace").splitlines()
-                for i, line in enumerate(lines, 1):
-                    dep = include_module(line)
-                    if not dep or dep == mod:
-                        continue
-
-                    if dep in FORBIDDEN_DEPENDENCIES:
-                        violations.append(
-                            f"[禁止依赖] {cpp_file.relative_to(cpp_dir)}:{i} "
-                            f"— 模块 '{mod}' 禁止依赖 '{dep}' (非基础设施模块)"
-                        )
-                    elif dep in DEPENDENCY_RULES and dep not in allowed:
-                        violations.append(
-                            f"[依赖越界] {cpp_file.relative_to(cpp_dir)}:{i} "
-                            f"— 模块 '{mod}' 依赖 '{dep}'，但只允许: {sorted(allowed)}"
-                        )
-
-    return violations
-
-
-# --- 检查 2: 循环依赖 ---
-def check_circular_deps(cpp_dir: Path) -> List[str]:
-    """检查两个模块是否存在循环 include。"""
-    violations = []
-    include = cpp_dir / "include" / "openocean"
-
-    # 构建模块级依赖图
-    deps_graph: Dict[str, Set[str]] = defaultdict(set)
-
-    for mod in INFRA_MODULES:
-        mod_dir = include / mod
-        if not mod_dir.exists():
-            continue
-        for hpp in mod_dir.rglob("*.hpp"):
-            lines = hpp.read_text(encoding="utf-8", errors="replace").splitlines()
-            for line in lines:
-                dep = include_module(line)
-                if dep and dep in DEPENDENCY_RULES and dep != mod:
-                    deps_graph[mod].add(dep)
-
-    # 检查直接循环: A→B 且 B→A
-    checked = set()
-    for a in deps_graph:
-        for b in deps_graph[a]:
-            if b > a and a in deps_graph.get(b, set()):
-                pair = tuple(sorted([a, b]))
-                if pair not in checked:
-                    checked.add(pair)
-                    violations.append(
-                        f"[循环依赖] 模块 '{a}' 与 '{b}' 存在循环 include"
-                    )
-
-    return violations
+def check_module_graph(cpp_dir: Path) -> List[str]:
+    return inspect(cpp_dir.resolve().parent)[1]
 
 
 # --- 检查 3: 文件命名 ---
@@ -269,8 +138,7 @@ def main():
     total = 0
 
     checks = [
-        ("依赖方向", check_include_direction),
-        ("循环依赖", check_circular_deps),
+        ("模块依赖与归属", check_module_graph),
         ("文件命名", check_file_naming),
         ("目录命名", check_dir_naming),
         ("宏命名", check_macro_naming),
@@ -284,9 +152,9 @@ def main():
         print(f"  {status} {name}: {len(violations)} 违规")
 
     if total == 0:
-        print(f"\n  ✅ 架构边界检查全部通过 ({len(INFRA_MODULES)} 个模块)")
+        print(f"\n  ✅ 架构边界检查全部通过 ({len(inspect(cpp_dir.resolve().parent)[0])} 个模块)")
         if args.json:
-            print(json.dumps({"status": "passed", "modules_checked": len(INFRA_MODULES), "checks": {k: 0 for k in all_violations}}))
+            print(json.dumps({"status": "passed", "modules_checked": len(inspect(cpp_dir.resolve().parent)[0]), "checks": {k: 0 for k in all_violations}}))
         sys.exit(0)
     else:
         print(f"\n  ❌ 发现 {total} 个违规:\n")

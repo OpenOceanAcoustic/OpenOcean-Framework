@@ -2,11 +2,11 @@
 /// @file type_registry.hpp
 /// @brief Registry and relation checker for canonical PinType contracts.
 
-#include "conversion_rule.hpp"
-#include "pin_type.hpp"
-
 #include <string_view>
 #include <vector>
+
+#include "conversion_rule.hpp"
+#include "pin_type.hpp"
 
 namespace openocean {
 namespace types {

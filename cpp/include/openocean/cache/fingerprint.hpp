@@ -18,23 +18,23 @@
 ///   Fingerprint fp = fb.finalize();
 /// @endcode
 
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/compiler/execution_plan.hpp"
-#include "openocean/hashing/digest.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
 #include <map>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
 
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/hashing/digest.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+
 namespace openocean {
 namespace cache {
+
+inline constexpr std::string_view kFingerprintIdentityVersion = "openocean.semantic_identity.v3";
 
 /// @brief 缓存指纹（256 位摘要的强类型包装）。
 struct Fingerprint {
@@ -43,9 +43,7 @@ struct Fingerprint {
     [[nodiscard]] bool operator==(const Fingerprint& rhs) const noexcept {
         return digest == rhs.digest;
     }
-    [[nodiscard]] bool operator!=(const Fingerprint& rhs) const noexcept {
-        return !(*this == rhs);
-    }
+    [[nodiscard]] bool operator!=(const Fingerprint& rhs) const noexcept { return !(*this == rhs); }
     [[nodiscard]] std::string to_hex() const { return digest.to_hex(); }
     [[nodiscard]] std::string short_hex() const { return digest.short_hex(); }
 };
@@ -76,8 +74,7 @@ public:
     void feed_param(const std::string& key, std::int64_t value);
 
     /// @brief 喂入插件版本信息。
-    void feed_plugin_version(const std::string& plugin_name,
-                             const std::string& version);
+    void feed_plugin_version(const std::string& plugin_name, const std::string& version);
 
     /// @brief 喂入 Schema 版本。
     void feed_schema_version(const std::string& schema_name, int version);
@@ -106,12 +103,11 @@ public:
 
 private:
     /// @brief 参数值类型（字符串 / 整数 / 双精度浮点 / 二进制摘要）。
-    using ParamValue = std::variant<
-        std::string,       // 字符串值
-        std::int64_t,      // 整数值
-        double,            // 双精度浮点
-        hashing::Digest    // 上游摘要
-    >;
+    using ParamValue = std::variant<std::string,     // 字符串值
+                                    std::int64_t,    // 整数值
+                                    double,          // 双精度浮点
+                                    hashing::Digest  // 上游摘要
+                                    >;
     enum class ParamKind : std::uint8_t { kString = 0, kInt64 = 1, kDouble = 2, kDigest = 3 };
 
     /// @brief 带类型标签的参数值。
@@ -141,10 +137,6 @@ private:
     /// @brief 将排序后的参数喂入 HashBuilder。
     void feed_sorted_params(hashing::HashBuilder& builder) const;
 };
-
-/// @brief 为编译后的 ExecutionPlan 生成语义指纹。
-[[nodiscard]] Result<Fingerprint> fingerprint_execution_plan(
-    const compiler::ExecutionPlan& plan);
 
 }  // namespace cache
 }  // namespace openocean

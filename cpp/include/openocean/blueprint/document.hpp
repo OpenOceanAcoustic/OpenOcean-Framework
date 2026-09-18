@@ -2,22 +2,20 @@
 /// @file document.hpp
 /// @brief Versioned Blueprint authoring document and semantic identity.
 
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
+
 #include "graph.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/simulation/contracts.hpp"
 
-#include <nlohmann/json.hpp>
-
-#include <cstddef>
-#include <cstdint>
-#include <map>
-#include <string>
-#include <string_view>
-
 namespace openocean::blueprint {
 
-inline constexpr std::string_view kBlueprintDocumentFormat =
-    "openocean.blueprint_document";
+inline constexpr std::string_view kBlueprintDocumentFormat = "openocean.blueprint_document";
 inline constexpr std::uint32_t kBlueprintDocumentFormatVersion = 2;
 inline constexpr std::size_t kDefaultMaxBlueprintDocumentBytes = 64U * 1024U * 1024U;
 
@@ -35,10 +33,13 @@ struct BlueprintDocument {
         std::size_t max_document_bytes = kDefaultMaxBlueprintDocumentBytes) const;
     [[nodiscard]] Result<std::string> compute_content_digest() const;
     [[nodiscard]] Result<std::string> compute_execution_digest() const;
-    [[nodiscard]] Result<std::string> node_configuration_digest(
-        std::string_view node_id) const;
+    [[nodiscard]] Result<std::string> node_configuration_digest(std::string_view node_id) const;
     [[nodiscard]] Status refresh_content_digest();
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_value() const;
+    [[nodiscard]] static Result<BlueprintDocument> from_json_value(
+        const nlohmann::json& value,
+        std::size_t max_document_bytes = kDefaultMaxBlueprintDocumentBytes);
 
     [[nodiscard]] static Result<BlueprintDocument> from_graph(Graph graph);
     [[nodiscard]] static Result<BlueprintDocument> from_json(

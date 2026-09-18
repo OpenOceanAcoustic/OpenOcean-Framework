@@ -3,6 +3,7 @@ import { FileCode2, FunctionSquare, GitFork, PackagePlus, Share2, Waves } from '
 
 import type { ProjectAssetEntry, ProjectResponse } from '../../api/client';
 import { useStudio } from '../StudioContext';
+import { FunctionContractEditor } from './FunctionContractEditor';
 
 export function ProjectExplorer({
   projectRoot,
@@ -15,6 +16,7 @@ export function ProjectExplorer({
   onCreateAsset,
   onOpenAsset,
   onPublishAsset,
+  onFunctionContractUpdated,
 }: {
   projectRoot: string;
   project: ProjectResponse['project'] | null;
@@ -26,6 +28,7 @@ export function ProjectExplorer({
   onCreateAsset: (name: string, type: ProjectAssetEntry['asset_type']) => void;
   onOpenAsset: (asset: ProjectAssetEntry) => void;
   onPublishAsset?: (asset: ProjectAssetEntry) => void;
+  onFunctionContractUpdated?: () => Promise<void> | void;
 }) {
   const { state } = useStudio();
   const [projectName, setProjectName] = useState('OpenOceanProject');
@@ -81,6 +84,9 @@ export function ProjectExplorer({
           );
         })}
       </div>
+      {project && activeAsset?.asset_type === 'function_blueprint' ? <FunctionContractEditor
+        projectId={project.project_id} asset={activeAsset} disabled={busy}
+        onUpdated={onFunctionContractUpdated ?? (() => {})} /> : null}
       {activeAsset && onPublishAsset ? <button
         type="button"
         className="project-publish-action"

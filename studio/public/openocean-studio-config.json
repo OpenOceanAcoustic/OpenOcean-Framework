@@ -1,8 +1,8 @@
 {
   "format": "openocean.studio.runtime_config.v1",
   "api_base": "/api",
-  "product_version": "0.0.1-alpha.1",
+  "product_version": "0.0.2-alpha.1",
   "framework_version": "unknown",
   "service_version": "unknown",
-  "studio_version": "0.0.1-alpha.1"
+  "studio_version": "0.0.2-alpha.1"
 }

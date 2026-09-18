@@ -1,3 +1,4 @@
+import { ParameterInput } from '../../components/ParameterInput';
 import type { Node } from '@xyflow/react';
 
 import {
@@ -79,7 +80,7 @@ export function SocketInspector({
           <summary>{group}</summary>
           <div className="socket-field-list">
             {groupFields.map(({ direction, port, field }) => {
-              const connected = connectedHandles.has(`${port.id}::${field.id}`);
+              const connected = connectedHandles.has(field.handleId ?? '');
               return (
                 <div className="socket-field-row" key={`${direction}:${port.id}:${field.id}`}>
                   <div><strong>{field.label}</strong><span>{direction === 'input' ? '输入' : '输出'} / {port.id}</span></div>
@@ -122,7 +123,7 @@ function FieldInput({
     return <input type="checkbox" checked={Boolean(value)} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />;
   }
   if (field.widget === 'json' || field.widget === 'array' || field.widget === 'object') {
-    return <textarea value={formatInputValue(value)} disabled={disabled} rows={3} onChange={(event) => onChange(event.target.value)} />;
+    return <ParameterInput field={field} current={value} disabled={disabled} commit={onChange} />;
   }
   const numeric = field.widget === 'number' || field.type === 'float64' || field.type === 'int64';
   return <input type={numeric ? 'number' : 'text'} value={formatInputValue(value)} disabled={disabled} onChange={(event) => onChange(event.target.value)} />;

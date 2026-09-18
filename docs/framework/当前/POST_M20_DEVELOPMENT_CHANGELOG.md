@@ -1,5 +1,7 @@
 # Post-M20 Development Changelog
 
+- [2026-09-14 Domain-Marine 与通用契约 SDK](后M20开发日志/2026-09-14_DOMAIN_INTEGRATION.md)：独立公共类型、精确闭包、完整对象自动连线、Python 模型包、静态证据及暂缓测试。
+
 - [2026-09-13 Framework 单仓迁移](后M20开发日志/2026-09-13_Framework_Monorepo_Migration.md)：完整历史、同仓契约和发行入口。
 
 ## 2026-07-18 - OpenOcean Framework Family Repository Rename
@@ -112,13 +114,7 @@ Post-M20 changelog 覆盖：
 - Acceptance：执行过或必须执行的命令。
 - Follow-ups：后续风险、未完成项、下一步切片。
 
-旧式散落计划若有保留价值，先移入：
-
-```text
-预归档/YYYY-MM-DD_M20后原始文档预归档/
-```
-
-然后在本 changelog 中写出当前事实口径。预归档不作为默认执行依据。
+旧式散落计划中仍有效的事实必须写入本 changelog 和对应日期日志；完成固化后删除重复计划，避免产生第二套执行入口。
 
 ## Entries
 
@@ -358,3 +354,52 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 - Verification: Core CTest 97/97, plugin CTest 2/2, both APKG static checks, real compute smoke, and real Compute -> SHD E2E passed with quiescent final resources.
 - Status: Source-model plugin slice Verified. Studio/Distribution identity migration and PBE-09B certification remain pending.
 - Evidence: [development and audit log](后M20开发日志/2026-07-18_Macro_Free_Source_Model_Plugin_Architecture.md).
+
+
+# 2026-09-13 - Functional Decomposition And Static Stability Audit
+
+- Status: Implementing; functional decomposition and static audit completed in the development branch. Runtime tests, E2E, benchmarks and soaks are explicitly deferred by the user, not passed.
+- Nine large Engine/SDK/Runtime/Process/AppHost/Service/Studio entry files delegate to domain implementations with explicit state ownership, private interfaces and module/tool manifests.
+- Confirmed lock, transport-bound, stale-response and cleanup defects have fixes and unrun regression cases. Public formats and generic acoustic boundaries remain compatible; Process byte transport and owner cleanup diagnostics are additive C++ APIs.
+- Evidence and unresolved SDK transaction/history/performance/platform risks: [audit index](后M20开发日志/2026-09-13_FUNCTIONAL_DECOUPLING_AUDIT.md). Current facts: [CONTEXT](../../../CONTEXT.md).
+- Changes are committed separately for extraction, stability and integration. No Verified or Production Closed claim.
+
+# 2026-09-14 - Typed SDK Authoring Follow-up
+
+- Directional C++ port objects and Python function/bound-method/callable-instance interfaces reduce repeated string metadata. Private options use an explicitly selected registered type.
+- Existing wire formats and managed execution paths remain unchanged. SDK compilation/static checks only; regressions unrun.
+- [Scope, evidence and remaining string APIs](后M20开发日志/2026-09-14_TYPED_INTERFACE_FOLLOWUP.md).
+
+## 2026-09-14：全局结构化接口审计
+
+全仓对象 codec、路径/身份/请求类型化及兼容 DTO 已合入开发分支。新增候选审计账本与静态门禁；领域桥接同批升级。见[结构化集成证据](后M20开发日志/2026-09-14_STRUCTURED_INTEGRATION.md)。本轮只做编译、类型、静态及包构建；所有运行测试暂缓，不标记 Verified 或 Production Closed。
+
+
+# 2026-09-15 - 后端性能与冗余设计静态审计
+
+- 全后端范围候选扫描、关键路径人工核验：16 项问题/成本，区分 6 项 P1、10 项 P2 与待确认取舍。
+- 模块门禁：12 modules，0 ownership/dependency violations。无实现改动；测试/压力/新增基准未运行。
+- 复用前轮浏览器耗时并保存文件哈希；不把历史演示当作全后端性能证明。
+- 未提交、未修复、不标记 Verified / Production Closed。
+- 证据：[审计记录](后M20开发日志/2026-09-15_BACKEND_PERFORMANCE_AUDIT.md)。
+
+# 2026-09-16 - P01—P10 性能缺陷修复
+
+- 状态：Implemented and focused-verified；不是 Production Closed。
+- 修复 volatile 控制回执、Trace 不可变热页、有界事件页/段索引/异步 writer、依赖闭包编译目录、
+  共享不可变 callable 和轻量帧、Project checkpoint v3 历史段、Service 元数据/lifecycle 索引以及
+  Studio 模板索引。
+- 受影响 GCC Debug C++ 目标、聚焦 C++/Service/Studio 回归、Studio 生产构建、OpenAPI lock、
+  12 模块门禁和结构化接口门禁通过。已知广泛回归失败与未执行的全量/压力/浏览器/
+  模型/跨平台门禁均在记录中单独列出。
+- 证据：[实施记录](后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_IMPLEMENTATION.md)、
+  [修复计划](后M20开发日志/2026-09-16_PERFORMANCE_REMEDIATION_PLAN.md)。
+
+# 2026-09-18 - 分层函数蓝图、控制流与性能实施
+
+- 状态：功能实现完成并通过本轮全量门禁；热运行性能和规模 P95 仍待修复/认证，不是 Production Closed。
+- 项目函数蓝图区分 pure function / procedure，自动 Entry/Return，事务式签名迁移；Studio 支持函数钻取、面包屑和独立视图状态。
+- ExecutionPlan v6 增加确定性 ParallelFork/Join、失败取消与 checkpoint；完整精确依赖闭包、callable 编译缓存、阶段计时和可选常驻 worker 同步落地。
+- 完整门禁：Release/Debug CTest 各 110/110，pytest 224 passed/2 skipped，Vitest 108/108，标准 Playwright 5/5，真实 AppHost Playwright 2/2，OpenAPI/模块/边界/结构化接口通过。
+- Release 基准：3 次预热、30 次热运行、10 次冷运行；冷 Framework P95 0.572 s 通过，热 Framework P95 0.820 s 未通过。
+- 证据：[实施记录](后M20开发日志/2026-09-18_FUNCTION_BLUEPRINT_CONTROL_PERFORMANCE.md)。

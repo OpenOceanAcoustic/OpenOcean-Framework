@@ -15,11 +15,8 @@ namespace {
 }
 
 [[nodiscard]] Status asset_id_error(std::string message) {
-    return Status::Error(ErrorCode::kInvalidArgument,
-                         std::move(message),
-                         "project.asset_id",
-                         {}, {}, "asset_id",
-                         "Use a lowercase RFC 4122 UUID v4 value.");
+    return Status::Error(ErrorCode::kInvalidArgument, std::move(message), "project.asset_id", {},
+                         {}, "asset_id", "Use a lowercase RFC 4122 UUID v4 value.");
 }
 
 }  // namespace
@@ -31,11 +28,12 @@ Result<AssetId> AssetId::parse(std::string_view value) {
     for (std::size_t index = 0; index < value.size(); ++index) {
         const bool separator = index == 8 || index == 13 || index == 18 || index == 23;
         if (separator ? value[index] != '-' : !is_lower_hex(value[index])) {
-            return Result<AssetId>::Error(asset_id_error("AssetId is not canonical lowercase UUID text"));
+            return Result<AssetId>::Error(
+                asset_id_error("AssetId is not canonical lowercase UUID text"));
         }
     }
-    if (value[14] != '4' || (value[19] != '8' && value[19] != '9' &&
-                             value[19] != 'a' && value[19] != 'b')) {
+    if (value[14] != '4' ||
+        (value[19] != '8' && value[19] != '9' && value[19] != 'a' && value[19] != 'b')) {
         return Result<AssetId>::Error(asset_id_error("AssetId must be an RFC 4122 UUID v4"));
     }
     return Result<AssetId>::Ok(AssetId(std::string(value)));

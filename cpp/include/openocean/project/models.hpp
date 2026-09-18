@@ -1,16 +1,15 @@
 #pragma once
 
-#include "openocean/blueprint/document.hpp"
-#include "openocean/project/asset_id.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <cstdint>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/blueprint/document.hpp"
+#include "openocean/project/asset_id.hpp"
 
 namespace openocean::project {
 
@@ -56,6 +55,8 @@ struct BlueprintAsset {
 
     [[nodiscard]] Status validate() const;
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_value() const;
+    [[nodiscard]] static Result<BlueprintAsset> from_json_value(const nlohmann::json& value);
     [[nodiscard]] static Result<BlueprintAsset> from_json(std::string_view text);
 };
 

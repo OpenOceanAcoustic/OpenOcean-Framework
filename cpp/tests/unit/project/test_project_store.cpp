@@ -1,12 +1,11 @@
-#include "openocean/project/project_store.hpp"
-#include "openocean/resource/atomic_file_writer.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+
+#include "openocean/project/project_store.hpp"
+#include "openocean/resource/atomic_file_writer.hpp"
 
 using namespace openocean;
 using namespace openocean::project;
@@ -26,9 +25,7 @@ struct TempRoot {
     std::filesystem::path path;
 };
 
-AssetId fixed_id(std::string_view value) {
-    return AssetId::parse(value).value();
-}
+AssetId fixed_id(std::string_view value) { return AssetId::parse(value).value(); }
 
 blueprint::BlueprintDocument document_fixture(std::string id) {
     blueprint::Graph graph;
@@ -60,16 +57,13 @@ TEST_CASE("ProjectStore creates the fixed layout and opens it read-only",
     auto created = ProjectStore::create(ProjectCreateOptions{
         .root = temp.path,
         .name = "demo",
-        .asset_id_generator = [] {
-            return Result<AssetId>::Ok(
-                fixed_id("11111111-1111-4111-8111-111111111111"));
-        },
+        .asset_id_generator =
+            [] { return Result<AssetId>::Ok(fixed_id("11111111-1111-4111-8111-111111111111")); },
     });
     REQUIRE(created.ok());
     auto writer = std::move(created).value();
     REQUIRE(writer.mode() == ProjectOpenMode::kReadWrite);
-    REQUIRE(writer.manifest().project_id ==
-            fixed_id("11111111-1111-4111-8111-111111111111"));
+    REQUIRE(writer.manifest().project_id == fixed_id("11111111-1111-4111-8111-111111111111"));
     REQUIRE(std::filesystem::exists(temp.path / "demo.ooproject.json"));
     REQUIRE(std::filesystem::exists(temp.path / "Assets/Blueprints"));
     REQUIRE(std::filesystem::exists(temp.path / ".openocean/registry.json"));
@@ -91,13 +85,15 @@ TEST_CASE("ProjectStore writes assets atomically inside the project root",
           "[unit][project][store][atomic]") {
     TempRoot temp;
     auto store = ProjectStore::create(ProjectCreateOptions{
-        .root = temp.path,
-        .name = "atomic",
-        .asset_id_generator = [] {
-            return Result<AssetId>::Ok(
-                fixed_id("11111111-1111-4111-8111-111111111111"));
-        },
-    }).value();
+                                          .root = temp.path,
+                                          .name = "atomic",
+                                          .asset_id_generator =
+                                              [] {
+                                                  return Result<AssetId>::Ok(fixed_id(
+                                                      "11111111-1111-4111-8111-111111111111"));
+                                              },
+                                      })
+                     .value();
 
     auto asset = asset_fixture("22222222-2222-4222-8222-222222222222", "Main");
     REQUIRE(store.write_asset(asset, "Assets/Blueprints/main.oobp.json").ok());
@@ -111,7 +107,8 @@ TEST_CASE("ProjectStore writes assets atomically inside the project root",
     REQUIRE(asset.document.refresh_content_digest().ok());
     REQUIRE(store.write_asset(asset, "Assets/Blueprints/main.oobp.json").ok());
     REQUIRE(ProjectStore::read_asset_file(temp.path / "Assets/Blueprints/main.oobp.json")
-                .value().display_name == "Renamed");
+                .value()
+                .display_name == "Renamed");
     for (const auto& entry : std::filesystem::directory_iterator(temp.path / "Assets/Blueprints")) {
         REQUIRE(entry.path().filename().string().find(".tmp.") == std::string::npos);
     }
@@ -132,10 +129,10 @@ TEST_CASE("ProjectStore writer lock records auditable ownership metadata",
         auto created = ProjectStore::create(ProjectCreateOptions{
             .root = temp.path,
             .name = "lock",
-            .asset_id_generator = [] {
-                return Result<AssetId>::Ok(
-                    fixed_id("11111111-1111-4111-8111-111111111111"));
-            },
+            .asset_id_generator =
+                [] {
+                    return Result<AssetId>::Ok(fixed_id("11111111-1111-4111-8111-111111111111"));
+                },
         });
         REQUIRE(created.ok());
     }
@@ -149,13 +146,15 @@ TEST_CASE("ProjectStore rebuilds registry from canonical blueprint assets",
           "[unit][project][store][rebuild]") {
     TempRoot temp;
     auto store = ProjectStore::create(ProjectCreateOptions{
-        .root = temp.path,
-        .name = "rebuild",
-        .asset_id_generator = [] {
-            return Result<AssetId>::Ok(
-                fixed_id("11111111-1111-4111-8111-111111111111"));
-        },
-    }).value();
+                                          .root = temp.path,
+                                          .name = "rebuild",
+                                          .asset_id_generator =
+                                              [] {
+                                                  return Result<AssetId>::Ok(fixed_id(
+                                                      "11111111-1111-4111-8111-111111111111"));
+                                              },
+                                      })
+                     .value();
     auto first = asset_fixture("22222222-2222-4222-8222-222222222222", "First");
     REQUIRE(store.write_asset(first, "Assets/Blueprints/first.oobp.json").ok());
 
@@ -178,15 +177,13 @@ TEST_CASE("ProjectStore rebuilds registry from canonical blueprint assets",
 TEST_CASE("ProjectStore refuses malformed projects and writes from read-only handles",
           "[unit][project][store][defensive]") {
     TempRoot temp;
-    REQUIRE(ProjectStore::create(ProjectCreateOptions{.root = temp.path,
-                                                       .name = "../bad",
-                                                       .asset_id_generator = {}})
+    REQUIRE(ProjectStore::create(
+                ProjectCreateOptions{.root = temp.path, .name = "../bad", .asset_id_generator = {}})
                 .is_error());
     REQUIRE(ProjectStore::open(temp.path / "missing", ProjectOpenMode::kReadOnly).is_error());
 
-    auto created = ProjectStore::create(ProjectCreateOptions{.root = temp.path,
-                                                              .name = "readonly",
-                                                              .asset_id_generator = {}});
+    auto created = ProjectStore::create(
+        ProjectCreateOptions{.root = temp.path, .name = "readonly", .asset_id_generator = {}});
     REQUIRE(created.ok());
     created = Result<ProjectStore>::Error(ErrorCode::kUnknown, "release writer");
     auto reader = ProjectStore::open(temp.path, ProjectOpenMode::kReadOnly);

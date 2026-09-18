@@ -7,10 +7,10 @@
 ///   - 支持按 Severity、NodeId、RunId 过滤。
 ///   - 最终输出为 JSON 数组格式（通过 nlohmann/json）。
 
-#include "diagnostic.hpp"
-
 #include <mutex>
 #include <vector>
+
+#include "diagnostic.hpp"
 
 namespace openocean {
 namespace diagnostics {

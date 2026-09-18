@@ -1,0 +1,17 @@
+{
+  "format": "openocean.modules.v1",
+  "modules": [
+    "foundation",
+    "contracts",
+    "identity",
+    "storage",
+    "observability",
+    "project",
+    "compiler",
+    "process",
+    "runtime",
+    "plugin_package",
+    "plugin_execution",
+    "application"
+  ]
+}

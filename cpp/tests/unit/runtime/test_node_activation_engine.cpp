@@ -1,20 +1,18 @@
-#include "openocean/runtime/node_activation_engine.hpp"
-
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/execution_context.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/debug/debug_controller.hpp"
-#include "openocean/trace/trace_recorder.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
-#include <stdexcept>
 #include <atomic>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
+#include <nlohmann/json.hpp>
+#include <stdexcept>
 #include <string>
 #include <thread>
+
+#include "openocean/debug/debug_controller.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/execution_context.hpp"
+#include "openocean/runtime/node_activation_engine.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 using namespace openocean;
 using namespace openocean::blueprint;
@@ -34,13 +32,9 @@ PlanPinContract pin(std::string id, PinKind kind = PinKind::kData) {
     return value;
 }
 
-RunContext::DataPayload payload(std::string text) {
-    return {text.begin(), text.end()};
-}
+RunContext::DataPayload payload(std::string text) { return {text.begin(), text.end()}; }
 
-std::string text(const RunContext::DataPayload& value) {
-    return {value.begin(), value.end()};
-}
+std::string text(const RunContext::DataPayload& value) { return {value.begin(), value.end()}; }
 
 ExecutionPlan plan_with_action() {
     ExecutionPlan plan;
@@ -109,8 +103,7 @@ TEST_CASE("NodeActivationEngine commits declared outputs into the activation sco
     REQUIRE(context.ok());
 
     RunContext run("activation-success", "workflow");
-    run.put_data(context.value(), "source", "out", "test.schema.v1", "json",
-                 payload("input"));
+    run.put_data(context.value(), "source", "out", "test.schema.v1", "json", payload("input"));
 
     NodeExecutorRegistry registry;
     REQUIRE(registry.register_executor("Action", [](const PlanNode& node, RunContext& child) {
@@ -121,8 +114,8 @@ TEST_CASE("NodeActivationEngine commits declared outputs into the activation sco
     NodeActivationEngine engine(&registry, nullptr);
     const auto status = engine.execute(plan, plan.nodes[1], run, context.value(), "activation-1");
     REQUIRE(status.ok());
-    REQUIRE(text(run.get_data(context.value(), "action", "out",
-                              "test.schema.v1", "json")) == "input");
+    REQUIRE(text(run.get_data(context.value(), "action", "out", "test.schema.v1", "json")) ==
+            "input");
 }
 
 TEST_CASE("NodeActivationEngine rolls back legacy executor output on failure",
@@ -132,8 +125,7 @@ TEST_CASE("NodeActivationEngine rolls back legacy executor output on failure",
     REQUIRE(context.ok());
 
     RunContext run("activation-failure", "workflow");
-    run.put_data(context.value(), "source", "out", "test.schema.v1", "json",
-                 payload("input"));
+    run.put_data(context.value(), "source", "out", "test.schema.v1", "json", payload("input"));
 
     NodeExecutorRegistry registry;
     REQUIRE(registry.register_executor("Action", [](const PlanNode& node, RunContext& child) {
@@ -144,8 +136,7 @@ TEST_CASE("NodeActivationEngine rolls back legacy executor output on failure",
     NodeActivationEngine engine(&registry, nullptr);
     const auto status = engine.execute(plan, plan.nodes[1], run, context.value(), "activation-2");
     REQUIRE_FALSE(status.ok());
-    REQUIRE_FALSE(run.has_data(context.value(), "action", "out",
-                               "test.schema.v1", "json"));
+    REQUIRE_FALSE(run.has_data(context.value(), "action", "out", "test.schema.v1", "json"));
 }
 
 TEST_CASE("NodeActivationEngine materializes mapped inputs across distinct schemas",
@@ -162,16 +153,15 @@ TEST_CASE("NodeActivationEngine materializes mapped inputs across distinct schem
     bool saw_mapped_value = false;
     NodeExecutorRegistry registry;
     REQUIRE(registry.register_executor("Action", [&](const PlanNode& node, RunContext& child) {
-        const auto input = child.get_data(
-            node.node_id, "in", "vendor.target.v1", "vendor.target");
+        const auto input = child.get_data(node.node_id, "in", "vendor.target.v1", "vendor.target");
         const auto decoded = nlohmann::json::parse(text(input));
         saw_mapped_value = decoded.at("selected") == 7;
         child.put_data(node.node_id, "out", "test.schema.v1", "json", payload("ok"));
     }));
 
     NodeActivationEngine engine(&registry, nullptr);
-    const auto status = engine.execute(
-        plan, plan.nodes[1], run, context.value(), "activation-mapping-1");
+    const auto status =
+        engine.execute(plan, plan.nodes[1], run, context.value(), "activation-mapping-1");
     REQUIRE(status.ok());
     REQUIRE(saw_mapped_value);
 }
@@ -182,16 +172,16 @@ TEST_CASE("NodeActivationEngine preserves child executor trace events",
     const auto context = ContextAddress::root().child(ContextSegmentKind::kBranch, "trace");
     REQUIRE(context.ok());
 
-    const auto trace_path = std::filesystem::temp_directory_path() /
-        ("openocean-hybrid-activation-" + std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count()) + ".ootrace");
+    const auto trace_path =
+        std::filesystem::temp_directory_path() /
+        ("openocean-hybrid-activation-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".ootrace");
     trace::TraceSessionConfig trace_config;
     trace_config.output_path = trace_path;
 
     RunContext run("activation-trace", "workflow");
     run.set_trace_recorder(std::make_shared<trace::TraceRecorder>(trace_config));
-    run.put_data(context.value(), "source", "out", "test.schema.v1", "json",
-                 payload("input"));
+    run.put_data(context.value(), "source", "out", "test.schema.v1", "json", payload("input"));
 
     bool trace_recorded = false;
     NodeExecutorRegistry registry;
@@ -206,8 +196,7 @@ TEST_CASE("NodeActivationEngine preserves child executor trace events",
     }));
 
     NodeActivationEngine engine(&registry, nullptr);
-    REQUIRE(engine.execute(
-        plan, plan.nodes[1], run, context.value(), "activation-trace-1").ok());
+    REQUIRE(engine.execute(plan, plan.nodes[1], run, context.value(), "activation-trace-1").ok());
     REQUIRE(trace_recorded);
     REQUIRE(run.finalize_trace().ok());
     const auto artifact = trace::read_trace_artifact(trace_path);
@@ -241,8 +230,7 @@ TEST_CASE("NodeActivationEngine reports hybrid node boundaries to the debugger",
 
     RunContext run("activation-debug", "workflow");
     run.set_debug_controller(controller);
-    run.put_data(context.value(), "source", "out", "test.schema.v1", "json",
-                 payload("input"));
+    run.put_data(context.value(), "source", "out", "test.schema.v1", "json", payload("input"));
 
     std::atomic<bool> executed{false};
     NodeExecutorRegistry registry;
@@ -254,11 +242,11 @@ TEST_CASE("NodeActivationEngine reports hybrid node boundaries to the debugger",
     NodeActivationEngine engine(&registry, nullptr);
     Status execution_status = Status::Ok();
     std::jthread worker([&] {
-        execution_status = engine.execute(
-            plan, plan.nodes[1], run, context.value(), "activation-debug-1");
+        execution_status =
+            engine.execute(plan, plan.nodes[1], run, context.value(), "activation-debug-1");
     });
-    for (int i = 0; i < 100 &&
-         controller->status().state != debug::DebugSessionState::kPaused; ++i) {
+    for (int i = 0; i < 100 && controller->status().state != debug::DebugSessionState::kPaused;
+         ++i) {
         std::this_thread::sleep_for(1ms);
     }
     REQUIRE(controller->status().state == debug::DebugSessionState::kPaused);
@@ -268,4 +256,28 @@ TEST_CASE("NodeActivationEngine reports hybrid node boundaries to the debugger",
     worker.join();
     REQUIRE(execution_status.ok());
     CHECK(executed.load());
+}
+
+TEST_CASE("Parent cancellation reaches active child and prevents output commit",
+          "[runtime][performance][activation]") {
+    const auto plan = plan_with_action();
+    RunContext run("cancel-parent", "generic");
+    RunContext other("unrelated", "generic");
+    run.put_data("source", "out", "test.schema.v1", "json", payload("input"));
+    bool child_observed = false;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("Action", [&](const PlanNode& node, RunContext& child) {
+        run.request_cancel();
+        child_observed = child.cancellation_token().is_cancelled();
+        child.put_data(node.node_id, "out", "test.schema.v1", "json", payload("uncommitted"));
+    }));
+    NodeActivationEngine engine(&registry, nullptr);
+    const auto status =
+        engine.execute(plan, plan.nodes[1], run, ContextAddress::root(), "cancel-activation");
+    REQUIRE(child_observed);
+    REQUIRE_FALSE(status.ok());
+    REQUIRE(status.code() == ErrorCode::kCancelled);
+    REQUIRE_FALSE(run.has_data("action", "out", "test.schema.v1", "json"));
+    REQUIRE(run.has_data("source", "out", "test.schema.v1", "json"));
+    REQUIRE_FALSE(other.cancellation_token().is_cancelled());
 }

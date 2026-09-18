@@ -1,17 +1,16 @@
 #pragma once
 
-#include "openocean/simulation/scheduler.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
 
+#include "openocean/simulation/scheduler.hpp"
+
 namespace openocean::simulation {
 
-inline constexpr std::string_view kExternalEventLogContract =
-    "openocean.external_event_log";
+inline constexpr std::string_view kExternalEventLogContract = "openocean.external_event_log";
 inline constexpr std::uint32_t kExternalEventLogVersion = 1;
 
 struct ExternalEventRecord {
@@ -41,8 +40,8 @@ private:
     ExternalEventLog log_;
 };
 
-[[nodiscard]] Result<ExternalEventLog> read_external_event_log(
-    const std::filesystem::path& path,
-    std::size_t max_bytes = 64 * 1024 * 1024);
+[[nodiscard]] Result<ExternalEventLog> read_external_event_log(const std::filesystem::path& path,
+                                                               std::size_t max_bytes = 64 * 1024 *
+                                                                                       1024);
 
 }  // namespace openocean::simulation

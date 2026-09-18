@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from .structured import StructuredRequest, validate_path
 
 
-class SetGraphRequest(BaseModel):
+class SetGraphRequest(StructuredRequest):
+    legacy_fields = {"graph_json": "graph"}
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
@@ -20,14 +22,19 @@ class SetGraphRequest(BaseModel):
         }
     )
 
-    graph_json: dict[str, Any] | str = Field(description="Blueprint Graph JSON object or serialized JSON string.")
+    graph: dict[str, Any] = Field(description="Structured Blueprint graph.")
 
 
 class GraphResponse(BaseModel):
     ok: bool = Field(default=True, description="True when graph export succeeded.")
     session_id: str = Field(description="Session owning the graph.")
     graph_revision: int = Field(description="Current graph revision.")
-    graph_json: dict[str, Any] | str = Field(description="Blueprint Graph JSON.")
+    graph: dict[str, Any] = Field(description="Structured Blueprint graph.")
+
+    @computed_field(deprecated=True)
+    @property
+    def graph_json(self) -> dict[str, Any]:
+        return self.graph
 
 
 class GraphPatchRequest(BaseModel):
@@ -57,8 +64,9 @@ class GraphPatchRequest(BaseModel):
     operations: list[dict[str, Any]] = Field(default_factory=list, description="Typed graph patch operations.")
 
 
-class SetBlueprintDocumentRequest(BaseModel):
-    blueprint_document_json: dict[str, Any] | str = Field(
+class SetBlueprintDocumentRequest(StructuredRequest):
+    legacy_fields = {"blueprint_document_json": "blueprint_document"}
+    blueprint_document: dict[str, Any] = Field(
         description="Versioned openocean.blueprint_document JSON."
     )
 
@@ -67,17 +75,34 @@ class BlueprintDocumentResponse(BaseModel):
     ok: bool = True
     session_id: str
     graph_revision: int
-    blueprint_document_json: dict[str, Any] | str
-    graph_json: dict[str, Any] | str
+    blueprint_document: dict[str, Any]
+    graph: dict[str, Any]
+
+    @computed_field(deprecated=True)
+    @property
+    def blueprint_document_json(self) -> dict[str, Any]:
+        return self.blueprint_document
+
+    @computed_field(deprecated=True)
+    @property
+    def graph_json(self) -> dict[str, Any]:
+        return self.graph
 
 
 class BlueprintSocketDescriptor(BaseModel):
-    socket_id: str = Field(description="Stable socket id: <pin_id>::<field_path>.")
+    socket_id: str = Field(description="Opaque descriptor identity; do not parse it.")
+    path: list[str | int] = Field(default_factory=list)
+    has_default: bool = False
+    default_data: Any = None
     node_template_id: str = Field(description="Owning node template id.")
     pin_id: str = Field(description="Blueprint pin id that owns this field socket.")
     field_path: str = Field(description="Dot-path field inside the pin payload.")
     direction: str = Field(description="Socket direction: input or output.")
-    socket_kind: str = Field(default="data", description="Socket transport: data or exec.")
+    socket_kind: str = Field(default="data", description="Socket kind: data, exec, or private parameter.")
+    schema_version: str = ""
+    min: float | None = None
+    max: float | None = None
+    role: str = ""
     schema_id: str = Field(description="Payload schema id.")
     type_id: str = Field(description="Pin or payload type id.")
     value_type: str = Field(description="Field value type from plugin schema.")
@@ -109,6 +134,7 @@ class BlueprintSocketDescriptor(BaseModel):
 
 
 class BlueprintNodeTemplate(BaseModel):
+    package_execution_kind: str = Field(default="unknown", description="Backend package execution kind: native_worker, python_worker, generic_cli, or blueprint_program.")
     node_template_id: str = Field(description="Stable backend template id.")
     manifest_node_id: str = Field(description="Manifest node kind.")
     display_name: str = Field(description="Human-readable node template name.")
@@ -161,7 +187,8 @@ class AdapterRecommendationsResponse(BaseModel):
     recommendations: list[AdapterRecommendation]
 
 
-class SocketControlRequest(BaseModel):
+class SocketControlRequest(StructuredRequest):
+    legacy_paths = {'target_field': 'target_path'}
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
@@ -176,12 +203,15 @@ class SocketControlRequest(BaseModel):
 
     target_node_id: str = Field(description="Target plugin node id.")
     target_pin_id: str = Field(description="Target input pin id.")
-    target_field: str = Field(description="Target field path, e.g. sample_count.")
-    control_kind: str | None = Field(default=None, description="Optional control kind; backend infers when omitted.")
+    target_path: list[str | int] = Field(description="Field path segments; empty means whole object.")
+    control_kind: Literal["auto", "number", "string", "bool", "enum", "json", "array", "file_path", "filepath"] | None = Field(default=None, description="Optional control kind; backend infers when omitted.")
     value: Any | None = Field(default=None, description="Optional initial value for the created control node.")
 
 
-class SocketSinkRequest(BaseModel):
+    _paths = field_validator('target_path', mode="before")(validate_path)
+
+class SocketSinkRequest(StructuredRequest):
+    legacy_paths = {'source_field': 'source_path'}
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
@@ -196,12 +226,24 @@ class SocketSinkRequest(BaseModel):
 
     source_node_id: str = Field(description="Source plugin node id.")
     source_pin_id: str = Field(description="Source output pin id.")
-    source_field: str = Field(description="Source field path, e.g. artifacts.")
-    sink_kind: str = Field(description="save_json, save_artifact, or plot_preview.")
+    source_path: list[str | int] = Field(description="Field path segments; empty means whole object.")
+    sink_kind: Literal["save_json", "save_artifact", "plot_preview"] = Field(description="Declared output sink kind.")
     path: str | None = Field(
         default=None,
         description="Optional output path. Domain output plugins define and validate their own path contract.",
     )
+
+
+    _paths = field_validator('source_path', mode="before")(validate_path)
+
+class ConnectionCandidate(StructuredRequest):
+    legacy_paths = {"source_field": "source_path", "target_field": "target_path"}
+    source_pin_id: str = ""
+    source_path: list[str | int] = Field(default_factory=list)
+    target_pin_id: str
+    target_path: list[str | int] = Field(default_factory=list)
+    status: str = ""
+    _paths = field_validator('source_path', 'target_path', mode="before")(validate_path)
 
 
 class GraphMutationResponse(BaseModel):
@@ -210,14 +252,42 @@ class GraphMutationResponse(BaseModel):
     graph_revision: int = Field(description="New graph revision.")
     created_node_id: str = Field(description="Node id created by the backend.")
     created_edge_id: str = Field(description="Edge id created by the backend.")
-    affected_binding_count: int = Field(default=0, description="Number of field bindings created or changed atomically.")
-    graph_json: dict[str, Any] | str = Field(description="Updated Blueprint Graph JSON.")
+    updated_node_id: str = Field(default="", description="Existing call site explicitly updated by the backend.")
+    affected_binding_count: int = Field(default=0, description="Number of connections created atomically.")
+    connection_candidates: list[ConnectionCandidate] = Field(default_factory=list)
+    graph: dict[str, Any] = Field(
+        validation_alias=AliasChoices("graph", "graph_json"),
+        description="Updated structured Blueprint graph.",
+    )
+
+    @computed_field(deprecated=True)
+    @property
+    def graph_json(self) -> dict[str, Any]:
+        return self.graph
 
 
-class CreateNodeFromTemplateRequest(BaseModel):
-    template_id: str
+class NodeTemplateReference(BaseModel):
+    plugin_id: str = Field(min_length=1)
+    plugin_version: str = Field(min_length=1)
+    manifest_node_id: str = Field(min_length=1)
+    target_asset_id: str = ""
+
+class TemplateSelection(BaseModel):
+    template: NodeTemplateReference | None = None
+    template_id: str | None = None  # Compatibility DTO only; never split.
+    @model_validator(mode="after")
+    def single_representation(self):
+        if (self.template is None) == (self.template_id is None):
+            raise ValueError("provide exactly one template representation")
+        return self
+
+class CreateNodeFromTemplateRequest(TemplateSelection):
     position_x: float = 0.0
     position_y: float = 0.0
+
+
+class UpdatePluginReferenceRequest(TemplateSelection):
+    expected_revision: int = Field(ge=0)
 
 
 class SetExecutionModelRequest(BaseModel):
@@ -238,25 +308,33 @@ class ConnectExecSocketsRequest(BaseModel):
     target_pin_id: str
 
 
-class ConnectSocketsRequest(BaseModel):
+class ConnectSocketsRequest(StructuredRequest):
+    legacy_paths = {'source_field': 'source_path', 'target_field': 'target_path'}
     source_node_id: str
     source_pin_id: str
-    source_field: str
+    source_path: list[str | int] = Field(description="Field path segments; empty means whole object.")
     target_node_id: str
     target_pin_id: str
-    target_field: str
+    target_path: list[str | int] = Field(description="Field path segments; empty means whole object.")
 
+
+    _paths = field_validator('source_path', 'target_path', mode="before")(validate_path)
 
 class ConnectCompatibleFieldsRequest(BaseModel):
     source_node_id: str
     target_node_id: str
+    expected_revision: int | None = Field(default=None, ge=0)
+    selected_connections: list[ConnectionCandidate] = Field(default_factory=list)
 
 
-class UpdateNodeFieldRequest(BaseModel):
+class UpdateNodeFieldRequest(StructuredRequest):
+    legacy_paths = {'field_path': 'path'}
     pin_id: str
-    field_path: str
+    path: list[str | int] = Field(description="Field path segments; empty means whole object.")
     value: Any
 
+
+    _paths = field_validator('path', mode="before")(validate_path)
 
 class LoadInstalledSampleRequest(BaseModel):
     plugin_id: str = Field(description="Installed plugin id.")

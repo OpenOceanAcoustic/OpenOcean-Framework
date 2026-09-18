@@ -1,11 +1,11 @@
-#include "openocean/resource/failure_artifact_materializer.hpp"
-#include "openocean/resource/resource_manager.hpp"
-
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
-
+#include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <chrono>
+
+#include "openocean/resource/failure_artifact_materializer.hpp"
+#include "openocean/resource/resource_manager.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -24,8 +24,7 @@ struct TempTree {
 
     TempTree() {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        root = fs::temp_directory_path() /
-               ("oo_failure_artifact_test_" + std::to_string(stamp));
+        root = fs::temp_directory_path() / ("oo_failure_artifact_test_" + std::to_string(stamp));
         std::error_code ec;
         fs::remove_all(root, ec);
         REQUIRE(fs::create_directories(root));
@@ -93,8 +92,7 @@ TEST_CASE("FailureArtifactMaterializer records over-budget files without copying
     CHECK(fs::is_regular_file(report.value().manifest_path));
 }
 
-TEST_CASE("ResourceManager exposes a stable snapshot of managed directories",
-          "[resource][unit]") {
+TEST_CASE("ResourceManager exposes a stable snapshot of managed directories", "[resource][unit]") {
     ResourceManager manager;
     const auto first = manager.create_temp_dir("oo_snapshot_a_");
     const auto second = manager.create_temp_dir("oo_snapshot_b_");
@@ -114,8 +112,8 @@ TEST_CASE("Failure resource finalization materializes then releases every manage
     const auto managed = fs::path(manager.create_temp_dir("oo_failure_finalize_"));
     write_file(managed / "diagnostic.txt", "failure evidence");
 
-    auto report = finalize_failure_resources(
-        manager, tree.root / "run.failure_artifacts", FailureArtifactLimits{});
+    auto report = finalize_failure_resources(manager, tree.root / "run.failure_artifacts",
+                                             FailureArtifactLimits{});
 
     REQUIRE(report.ok());
     CHECK(report.value().copied_files == 1);
@@ -167,8 +165,8 @@ TEST_CASE("FailureArtifactMaterializer validates budgets roots and source kinds"
 
     const auto parent_file = tree.root / "parent-file";
     write_file(parent_file, "not a directory");
-    auto bad_destination = FailureArtifactMaterializer{}.materialize(
-        {}, parent_file / "failure_artifacts");
+    auto bad_destination =
+        FailureArtifactMaterializer{}.materialize({}, parent_file / "failure_artifacts");
     REQUIRE(bad_destination.is_error());
     CHECK(bad_destination.status().code() == openocean::ErrorCode::kIoError);
 
@@ -185,8 +183,7 @@ TEST_CASE("FailureArtifactMaterializer validates budgets roots and source kinds"
     CHECK(fs::is_regular_file(bad_sources.value().manifest_path));
 }
 
-TEST_CASE("FailureArtifactMaterializer enforces file count budget",
-          "[resource][unit][defensive]") {
+TEST_CASE("FailureArtifactMaterializer enforces file count budget", "[resource][unit][defensive]") {
     TempTree tree;
     const auto source = tree.root / "worker";
     write_file(source / "a.txt", "a");
@@ -214,24 +211,25 @@ TEST_CASE("FailureArtifactMaterializer skips symbolic link entries and rejects l
     std::error_code ec;
     fs::create_symlink(external, source / "external-link", ec);
     if (ec) {
-        SUCCEED("symbolic link creation is unavailable on this Windows configuration");
+        SKIP("symbolic link creation is unavailable on this Windows configuration");
         return;
     }
 
-    auto report = FailureArtifactMaterializer{}.materialize(
-        {source}, tree.root / "links.failure_artifacts");
+    auto report =
+        FailureArtifactMaterializer{}.materialize({source}, tree.root / "links.failure_artifacts");
     REQUIRE(report.ok());
     CHECK(report.value().copied_files == 1);
     CHECK(report.value().skipped_files == 1);
-    CHECK(report.value().items[1].message.find("symbolic") != std::string::npos);
+    CHECK(std::any_of(
+        report.value().items.begin(), report.value().items.end(),
+        [](const auto& item) { return item.message.find("symbolic") != std::string::npos; }));
 
     const auto destination_target = tree.root / "destination-target";
     fs::create_directories(destination_target);
     const auto destination_link = tree.root / "destination-link";
     fs::create_directory_symlink(destination_target, destination_link, ec);
     REQUIRE_FALSE(ec);
-    auto linked_destination = FailureArtifactMaterializer{}.materialize(
-        {source}, destination_link);
+    auto linked_destination = FailureArtifactMaterializer{}.materialize({source}, destination_link);
     REQUIRE(linked_destination.is_error());
     CHECK(linked_destination.status().message().find("symbolic") != std::string::npos);
 
@@ -251,17 +249,12 @@ TEST_CASE("FailureArtifactMaterializer records an exclusively locked source file
     const auto source = tree.root / "worker";
     const auto locked_path = source / "locked.txt";
     write_file(locked_path, "locked evidence");
-    const HANDLE handle = CreateFileW(locked_path.c_str(),
-                                      GENERIC_READ,
-                                      0,
-                                      nullptr,
-                                      OPEN_EXISTING,
-                                      FILE_ATTRIBUTE_NORMAL,
-                                      nullptr);
+    const HANDLE handle = CreateFileW(locked_path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
     REQUIRE(handle != INVALID_HANDLE_VALUE);
 
-    auto report = FailureArtifactMaterializer{}.materialize(
-        {source}, tree.root / "locked.failure_artifacts");
+    auto report =
+        FailureArtifactMaterializer{}.materialize({source}, tree.root / "locked.failure_artifacts");
 
     CloseHandle(handle);
     REQUIRE(report.ok());

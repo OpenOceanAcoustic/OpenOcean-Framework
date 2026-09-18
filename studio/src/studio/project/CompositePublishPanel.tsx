@@ -14,7 +14,7 @@ export interface CompositePublicPortCandidate {
   internalAssetId: string;
   internalNodeId: string;
   internalPinId: string;
-  fieldPath: string;
+  path: (string | number)[];
 }
 
 export interface CompositePublishDraft {
@@ -63,7 +63,7 @@ export function CompositePublishPanel({
       internal_asset_id: candidate.internalAssetId,
       internal_node_id: candidate.internalNodeId,
       internal_pin_id: candidate.internalPinId,
-      field_path: candidate.fieldPath,
+      path: candidate.path,
     } satisfies CompositePublicPortBinding)), [publicPortCandidates, selectedPublicPorts]);
 
   return <aside className="composite-package-panel" aria-label="发布复合蓝图">

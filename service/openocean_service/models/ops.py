@@ -84,11 +84,20 @@ class OpsRunsResponse(BaseModel):
     ok: bool
     lifecycle: str | None = None
     runs: list[OpsRunSummary]
+    next_cursor: str | None = None
+
+
+class OpsRunsPageResponse(BaseModel):
+    ok: bool
+    runs: list[OpsRunSummary]
+    next_cursor: str | None = None
 
 
 class ReconcileRequest(BaseModel):
     dry_run: bool = True
     stuck_seconds: int = Field(default=600, ge=1, le=86_400)
+    after: str = Field(default="", max_length=4096)
+    limit: int = Field(default=100, ge=1, le=1000)
 
 
 class ReconcileResponse(BaseModel):
@@ -97,6 +106,7 @@ class ReconcileResponse(BaseModel):
     stuck_seconds: int
     reconciled: list[str]
     candidates: list[str]
+    next_cursor: str | None = None
 
 
 class CleanupRequest(BaseModel):
@@ -126,3 +136,22 @@ class RecentLogsResponse(BaseModel):
     log_path: str
     limit: int
     lines: list[str]
+
+
+class RunFaultResponse(BaseModel):
+    run_id: str
+    scope: str
+    resource: str
+    recovery_condition: str
+    attempts: int
+    retry_state: str
+
+
+class FaultListResponse(BaseModel):
+    ok: bool
+    faults: list[RunFaultResponse]
+
+
+class FaultRetryResponse(BaseModel):
+    ok: bool
+    retry_accepted: bool

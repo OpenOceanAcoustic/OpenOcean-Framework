@@ -46,8 +46,7 @@ public:
     /// @brief 构造持有 raw 指针和归还回调的 PooledPtr。
     /// @param ptr 裸指针（通常由 ObjectPool::acquire() 返回）。
     /// @param deleter 析构时调用的归还回调。
-    PooledPtr(T* ptr, Deleter deleter)
-        : ptr_(ptr), deleter_(std::move(deleter)) {}
+    PooledPtr(T* ptr, Deleter deleter) : ptr_(ptr), deleter_(std::move(deleter)) {}
 
     /// @brief 析构时自动归还对象。
     /// 注意：不标记 noexcept — 归还失败时捕获异常避免 terminate。
@@ -65,10 +64,7 @@ public:
     // -------------------------------------------------------------------------
 
     /// @brief 移动构造：接管所有权，源指针置空。
-    PooledPtr(PooledPtr&& other) noexcept
-        : ptr_(other.ptr_)
-        , deleter_(std::move(other.deleter_))
-    {
+    PooledPtr(PooledPtr&& other) noexcept : ptr_(other.ptr_), deleter_(std::move(other.deleter_)) {
         other.ptr_ = nullptr;
     }
 

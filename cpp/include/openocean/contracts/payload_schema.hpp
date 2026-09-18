@@ -1,12 +1,14 @@
 #pragma once
 
-#include "contract_validation.hpp"
-#include "openocean/base/result.hpp"
-
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "contract_validation.hpp"
+#include "openocean/base/result.hpp"
+#include "openocean/core/field_path.hpp"
 
 namespace openocean::contracts {
 
@@ -37,9 +39,12 @@ struct FieldSchema {
     std::vector<int> shape;
     std::vector<std::string> semantic_tags;
     std::string description;
+    std::optional<core::FieldPath> path{};
 
-    [[nodiscard]] bool operator==(const FieldSchema& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const FieldSchema& rhs) const noexcept { return !(*this == rhs); }
+    std::optional<nlohmann::json> default_value_object{};
+    [[nodiscard]] Result<std::optional<nlohmann::json>> resolved_default() const;
+    [[nodiscard]] bool operator==(const FieldSchema& rhs) const;
+    [[nodiscard]] bool operator!=(const FieldSchema& rhs) const { return !(*this == rhs); }
 };
 
 struct PayloadSchema {
@@ -47,14 +52,19 @@ struct PayloadSchema {
     std::string schema_version;
     std::string description;
     std::vector<FieldSchema> fields;
+    std::vector<std::string> contract_package_closure{};
 
     [[nodiscard]] const FieldSchema* field(std::string_view id) const noexcept;
+    [[nodiscard]] const FieldSchema* field(const core::FieldPath& path) const;
     [[nodiscard]] ContractValidationResult validate() const;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<PayloadSchema> from_json_object(
+        const nlohmann::json& value) noexcept;
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Result<PayloadSchema> from_json(std::string_view json_text) noexcept;
 
-    [[nodiscard]] bool operator==(const PayloadSchema& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const PayloadSchema& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator==(const PayloadSchema& rhs) const;
+    [[nodiscard]] bool operator!=(const PayloadSchema& rhs) const { return !(*this == rhs); }
 };
 
 }  // namespace openocean::contracts

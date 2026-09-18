@@ -1,13 +1,13 @@
 #pragma once
 
-#include "manifest.hpp"
-#include "openocean/contracts/payload_schema.hpp"
-
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "manifest.hpp"
+#include "openocean/contracts/payload_schema.hpp"
 
 namespace openocean::plugin {
 
@@ -63,7 +63,17 @@ struct EditorFieldSpec {
     EditorFieldImportance importance = EditorFieldImportance::kNormal;
     std::string widget;
     bool connectable = true;
+    std::optional<nlohmann::json> default_value_object{};
 };
+
+[[nodiscard]] inline Result<std::optional<nlohmann::json>> editor_field_default_object(
+    const EditorFieldSpec& field) {
+    contracts::FieldSchema schema;
+    schema.type = field.type;
+    schema.default_value = field.default_value;
+    schema.default_value_object = field.default_value_object;
+    return schema.resolved_default();
+}
 
 struct EditorPayloadSpec {
     std::string schema_id;
@@ -71,7 +81,10 @@ struct EditorPayloadSpec {
     std::string description;
     std::vector<EditorFieldSpec> fields;
     std::vector<EditorFieldGroupSpec> groups;
+    std::vector<std::string> contract_package_closure{};
 };
+
+using EditorPortSpec = ManifestPortSpec;
 
 struct EditorNodeSpec {
     std::string id;
@@ -81,6 +94,10 @@ struct EditorNodeSpec {
     std::vector<std::string> output_schema_ids;
     std::vector<InputMode> input_modes{InputMode::kMemory};
     std::vector<StreamingMode> streaming_modes{StreamingMode::kNone};
+    std::vector<EditorPortSpec> input_ports{};
+    std::vector<EditorPortSpec> output_ports{};
+    // Authoring-only collection, merged into plugin payloads by the SDK builder.
+    std::vector<EditorPayloadSpec> contract_payloads{};
 };
 
 struct EditorPluginSpec {
@@ -101,7 +118,8 @@ struct EditorExportOptions {
 
 struct EditorPayloadExport {
     contracts::PayloadSchema schema;
-    std::string editor_json;
+    std::string editor_json;  // Legacy external text view.
+    std::optional<nlohmann::ordered_json> editor_object{};
 };
 
 struct EditorExportResult {
@@ -113,20 +131,16 @@ struct EditorExportResult {
     [[nodiscard]] bool ok() const noexcept { return validation.ok(); }
 };
 
-[[nodiscard]] contracts::ContractValidationResult
-validate_editor_plugin_spec(const EditorPluginSpec& spec,
-                            const EditorExportOptions& options = {});
+[[nodiscard]] contracts::ContractValidationResult validate_editor_plugin_spec(
+    const EditorPluginSpec& spec, const EditorExportOptions& options = {});
 
-[[nodiscard]] EditorExportResult
-export_editor_plugin(const EditorPluginSpec& spec,
-                     const EditorExportOptions& options = {});
+[[nodiscard]] EditorExportResult export_editor_plugin(const EditorPluginSpec& spec,
+                                                      const EditorExportOptions& options = {});
 
-[[nodiscard]] contracts::PayloadSchema
-export_editor_payload_schema(const EditorPayloadSpec& spec,
-                             const EditorExportOptions& options = {});
+[[nodiscard]] contracts::PayloadSchema export_editor_payload_schema(
+    const EditorPayloadSpec& spec, const EditorExportOptions& options = {});
 
-[[nodiscard]] std::string
-export_editor_payload_json(const EditorPayloadSpec& spec,
-                           const EditorExportOptions& options = {});
+[[nodiscard]] std::string export_editor_payload_json(const EditorPayloadSpec& spec,
+                                                     const EditorExportOptions& options = {});
 
 }  // namespace openocean::plugin

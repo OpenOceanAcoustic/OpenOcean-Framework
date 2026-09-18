@@ -2,6 +2,7 @@
 /// @brief Version 和 BuildInfo 的实现 — C++20 std::format（降级兼容）。
 
 #include "openocean/version.hpp"
+
 #include "openocean/product_build.hpp"
 
 #if __has_include(<format>)
@@ -26,21 +27,17 @@ std::string Version::to_string() const {
 
 std::string BuildInfo::to_string() const {
 #if OO_USE_STD_FORMAT
-    return std::format("OpenOcean {} | {} {} | {} | built {}",
-        library_version().to_string(), compiler,
-        compiler_version, build_type, build_time);
+    return std::format("OpenOcean {} | {} {} | {} | built {}", library_version().to_string(),
+                       compiler, compiler_version, build_type, build_time);
 #else
     std::ostringstream oss;
-    oss << "OpenOcean " << library_version().to_string()
-        << " | " << compiler << " " << compiler_version
-        << " | " << build_type << " | built " << build_time;
+    oss << "OpenOcean " << library_version().to_string() << " | " << compiler << " "
+        << compiler_version << " | " << build_type << " | built " << build_time;
     return oss.str();
 #endif
 }
 
-Version library_version() noexcept {
-    return Version{0, 0, 1};
-}
+Version library_version() noexcept { return Version{0, 0, 1}; }
 
 ProductBuildFacts product_build_facts() {
     return ProductBuildFacts{

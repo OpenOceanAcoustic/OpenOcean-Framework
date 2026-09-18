@@ -1,10 +1,10 @@
-#include "openocean/io/path_encoding.hpp"
-#include "openocean/plugin/sdk.hpp"
-#include "openocean/version.hpp"
-
 #include <filesystem>
 #include <iostream>
 #include <string>
+
+#include "openocean/io/path_encoding.hpp"
+#include "openocean/plugin/sdk.hpp"
+#include "openocean/version.hpp"
 
 namespace {
 
@@ -20,8 +20,7 @@ struct InstallOptions {
 };
 
 template <typename Char>
-[[nodiscard]] bool ascii_equals(std::basic_string_view<Char> value,
-                                std::string_view expected) {
+[[nodiscard]] bool ascii_equals(std::basic_string_view<Char> value, std::string_view expected) {
     if (value.size() != expected.size()) return false;
     for (std::size_t index = 0; index < value.size(); ++index) {
         if (value[index] != static_cast<Char>(expected[index])) return false;
@@ -41,10 +40,7 @@ template <typename Char>
 }
 
 template <typename Char>
-bool parse_install_args(int argc,
-                        Char* const* argv,
-                        InstallOptions& options,
-                        std::string& error) {
+bool parse_install_args(int argc, Char* const* argv, InstallOptions& options, std::string& error) {
     if (argc < 5) {
         error = "install requires <package.apkg> and --store <plugin-store>";
         return false;
@@ -61,8 +57,7 @@ bool parse_install_args(int argc,
             continue;
         }
         const auto printable = ascii_argument(arg);
-        error = printable.empty() ? "unknown non-ASCII argument"
-                                  : "unknown argument: " + printable;
+        error = printable.empty() ? "unknown non-ASCII argument" : "unknown argument: " + printable;
         return false;
     }
     if (options.package_root.empty()) {
@@ -76,14 +71,12 @@ bool parse_install_args(int argc,
     return true;
 }
 
-int install_package(const InstallOptions& parsed,
-                    openocean::plugin::PluginInstallMode mode) {
+int install_package(const InstallOptions& parsed, openocean::plugin::PluginInstallMode mode) {
     openocean::plugin::PluginInstallOptions options;
     options.plugin_store_root = parsed.store_root;
     options.mode = mode;
 
-    auto installed =
-        openocean::plugin::install_apkg_package(parsed.package_root, options);
+    auto installed = openocean::plugin::install_apkg_package(parsed.package_root, options);
     if (installed.is_error()) {
         const auto& status = installed.status();
         std::cerr << "install failed: " << status.message();
@@ -99,8 +92,7 @@ int install_package(const InstallOptions& parsed,
 
     const auto& value = installed.value();
     std::cout << (value.already_installed ? "already installed " : "installed ")
-              << value.manifest.plugin_id << "@"
-              << value.manifest.version << "\n"
+              << value.manifest.plugin_id << "@" << value.manifest.version << "\n"
               << "root=" << openocean::io::path_to_utf8(value.install_root) << "\n"
               << "digest=" << value.package_digest << "\n";
     if (value.generation != 0) {
@@ -143,21 +135,15 @@ int run_installer(int argc, Char* const* argv) {
         print_usage(std::cerr);
         return 1;
     }
-    return install_package(
-        options,
-        command == "ensure"
-            ? openocean::plugin::PluginInstallMode::kEnsureExisting
-            : openocean::plugin::PluginInstallMode::kRejectExisting);
+    return install_package(options, command == "ensure"
+                                        ? openocean::plugin::PluginInstallMode::kEnsureExisting
+                                        : openocean::plugin::PluginInstallMode::kRejectExisting);
 }
 
 }  // namespace
 
 #ifdef _WIN32
-int wmain(int argc, wchar_t* argv[]) {
-    return run_installer(argc, argv);
-}
+int wmain(int argc, wchar_t* argv[]) { return run_installer(argc, argv); }
 #else
-int main(int argc, char* argv[]) {
-    return run_installer(argc, argv);
-}
+int main(int argc, char* argv[]) { return run_installer(argc, argv); }
 #endif

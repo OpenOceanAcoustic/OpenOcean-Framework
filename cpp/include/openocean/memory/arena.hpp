@@ -7,14 +7,14 @@
 ///
 /// 不支持释放单个分配（这是 Arena 的本质特征：极简、极快）。
 
-#include "buffer.hpp"
-#include "allocation_stats.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <vector>
+
+#include "allocation_stats.hpp"
+#include "buffer.hpp"
 
 namespace openocean {
 namespace memory {

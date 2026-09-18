@@ -2,15 +2,14 @@
 /// @file schema.hpp
 /// @brief Schema object for data and node parameter contracts.
 
-#include "field.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "field.hpp"
 
 namespace openocean {
 namespace schema {
@@ -26,7 +25,7 @@ struct Schema {
     [[nodiscard]] bool operator!=(const Schema& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static Schema from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static Schema from_json(std::string_view json_text);
 };
 
 void to_json(nlohmann::json& j, const Schema& schema);

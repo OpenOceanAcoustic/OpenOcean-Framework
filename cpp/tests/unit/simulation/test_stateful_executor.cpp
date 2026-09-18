@@ -1,8 +1,7 @@
-#include "openocean/simulation/stateful_executor.hpp"
+#include <catch2/catch_test_macros.hpp>
 
 #include "openocean/hashing/hash_builder.hpp"
-
-#include <catch2/catch_test_macros.hpp>
+#include "openocean/simulation/stateful_executor.hpp"
 
 using namespace openocean;
 
@@ -15,11 +14,10 @@ hashing::Digest digest_bytes(const std::vector<std::uint8_t>& bytes) {
 }
 class CountingExecutor final : public simulation::StatefulExecutor {
 public:
-    Result<simulation::ActivationResult> activate(
-        const simulation::SimulationEvent& event, runtime::RunContext&) override {
+    Result<simulation::ActivationResult> activate(const simulation::SimulationEvent& event,
+                                                  runtime::RunContext&) override {
         ++count_;
-        return Result<simulation::ActivationResult>::Ok({{}, event.payload_digest,
-                                                          state_digest()});
+        return Result<simulation::ActivationResult>::Ok({{}, event.payload_digest, state_digest()});
     }
 
     hashing::Digest state_digest() const override {
@@ -51,8 +49,7 @@ private:
 TEST_CASE("state checkpoint payload validates schema bounds and digest",
           "[unit][simulation][stateful][defensive]") {
     std::vector<std::uint8_t> bytes{1, 2, 3};
-    simulation::StateCheckpointPayload payload{
-        "schema.counter", 1, bytes, digest_bytes(bytes)};
+    simulation::StateCheckpointPayload payload{"schema.counter", 1, bytes, digest_bytes(bytes)};
     REQUIRE(payload.validate().ok());
 
     payload.schema_id.clear();
@@ -70,12 +67,17 @@ TEST_CASE("state checkpoint payload validates schema bounds and digest",
 TEST_CASE("stateful executor registry creates isolated instances and rejects bad factories",
           "[unit][simulation][stateful][registry]") {
     simulation::StatefulExecutorFactoryRegistry registry;
-    REQUIRE_FALSE(registry.register_factory({}, [] { return std::make_unique<CountingExecutor>(); }).ok());
+    REQUIRE_FALSE(
+        registry
+            .register_factory(std::string{}, [] { return std::make_unique<CountingExecutor>(); })
+            .ok());
     REQUIRE_FALSE(registry.register_factory("counter", {}).ok());
-    REQUIRE(registry.register_factory(
-        "counter", [] { return std::make_unique<CountingExecutor>(); }).ok());
-    REQUIRE_FALSE(registry.register_factory(
-        "counter", [] { return std::make_unique<CountingExecutor>(); }).ok());
+    REQUIRE(
+        registry.register_factory("counter", [] { return std::make_unique<CountingExecutor>(); })
+            .ok());
+    REQUIRE_FALSE(
+        registry.register_factory("counter", [] { return std::make_unique<CountingExecutor>(); })
+            .ok());
 
     auto first = registry.create("counter");
     auto second = registry.create("counter");
@@ -85,6 +87,9 @@ TEST_CASE("stateful executor registry creates isolated instances and rejects bad
     REQUIRE_FALSE(registry.create("missing").ok());
 
     simulation::StatefulExecutorFactoryRegistry null_product;
-    REQUIRE(null_product.register_factory("null", [] { return std::unique_ptr<simulation::StatefulExecutor>{}; }).ok());
+    REQUIRE(null_product
+                .register_factory("null",
+                                  [] { return std::unique_ptr<simulation::StatefulExecutor>{}; })
+                .ok());
     REQUIRE_FALSE(null_product.create("null").ok());
 }

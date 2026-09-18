@@ -12,13 +12,13 @@ inside `App.tsx`.
 ## Code Facts
 
 - New Studio interpreter:
-  - `ui/src/blueprint/schemaInterpreter.ts`
+  - `studio/src/blueprint/schemaInterpreter.ts`
 - Updated graph conversion:
-  - `ui/src/blueprint/toReactFlow.ts`
+  - `studio/src/blueprint/toReactFlow.ts`
 - Updated Studio orchestration:
-  - `ui/src/App.tsx`
+  - `studio/src/studio/ScratchStudio.tsx`
 - Test fixture:
-  - `ui/src/tests/schemaInterpreter.test.ts`
+  - `studio/src/blueprint/schemaInterpreter.test.ts`
 
 ## Design Boundary
 
@@ -46,7 +46,7 @@ remain owned by plugin schema/editor metadata.
 Executed verification:
 
 ```powershell
-npm run test:schema
+npm test
 npm run build
 ```
 
@@ -58,7 +58,6 @@ Observed result:
 
 ## Follow-ups
 
-- Add a first-class npm test script for Studio pure tests.
 - Move remaining graph node authoring helpers, such as plugin node creation, out
   of `App.tsx` if they grow.
 - Let Studio consume `/contract.app_host_commands` before enabling advanced

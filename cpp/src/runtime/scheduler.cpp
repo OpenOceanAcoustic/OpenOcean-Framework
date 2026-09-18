@@ -17,8 +17,7 @@ void Scheduler::register_task(TaskId id, const std::vector<TaskId>& dependencies
 
     auto& info = tasks_[id];
     info.dependencies = dependencies;
-    info.remaining.store(static_cast<int>(dependencies.size()),
-                         std::memory_order_release);
+    info.remaining.store(static_cast<int>(dependencies.size()), std::memory_order_release);
 
     // 构建反向依赖边（dep → 被谁依赖）
     for (auto dep_id : dependencies) {
@@ -105,20 +104,17 @@ void Scheduler::mark_cancelled(TaskId id) {
 }
 
 void Scheduler::cancel_downstream_locked(TaskId id) {
-    auto it = tasks_.find(id);
-    if (it == tasks_.end()) return;
-
-    // 已完成的（成功/失败）不再取消
-    if (it->second.completed) return;
-
-    it->second.completed = true;
-    it->second.failed = true;
-    completed_count_.fetch_add(1, std::memory_order_release);
-    cancelled_list_.push_back(id);
-
-    // 递归取消下游
-    for (auto dep_id : it->second.dependents) {
-        cancel_downstream_locked(dep_id);
+    std::vector<TaskId> pending{id};
+    while (!pending.empty()) {
+        const auto current = pending.back();
+        pending.pop_back();
+        auto it = tasks_.find(current);
+        if (it == tasks_.end() || it->second.completed) continue;
+        it->second.completed = true;
+        it->second.failed = true;
+        completed_count_.fetch_add(1, std::memory_order_release);
+        cancelled_list_.push_back(current);
+        pending.insert(pending.end(), it->second.dependents.rbegin(), it->second.dependents.rend());
     }
 }
 
@@ -142,9 +138,7 @@ std::size_t Scheduler::ready_count() const noexcept {
     return ready_list_.size();
 }
 
-bool Scheduler::all_done() const noexcept {
-    return pending_count() == 0;
-}
+bool Scheduler::all_done() const noexcept { return pending_count() == 0; }
 
 bool Scheduler::is_stranded(std::size_t active_workers) const noexcept {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -155,9 +149,8 @@ bool Scheduler::is_stranded(std::size_t active_workers) const noexcept {
 
 bool Scheduler::wait_for_work(int timeout_ms) {
     std::unique_lock<std::mutex> lock(mutex_);
-    return cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this] {
-        return !ready_list_.empty() || !cancelled_list_.empty();
-    });
+    return cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                        [this] { return !ready_list_.empty() || !cancelled_list_.empty(); });
 }
 
 }  // namespace runtime

@@ -2,13 +2,12 @@
 /// @file field.hpp
 /// @brief Schema field contract for M02 Schema / Plugin Manifest.
 
-#include "openocean/core/value/value.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
+
+#include "openocean/core/value/value.hpp"
 
 namespace openocean {
 namespace schema {

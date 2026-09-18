@@ -1,9 +1,12 @@
 /// @file test_resource_manager.cpp
 /// @brief ResourceManager 的完整测试。
 
-#include "openocean/resource/resource_manager.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <thread>
+#include <vector>
+
+#include "openocean/resource/resource_manager.hpp"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -13,16 +16,16 @@
 using namespace openocean::resource;
 
 namespace {
-    bool dir_exists(const std::string& path) {
+bool dir_exists(const std::string& path) {
 #ifdef _WIN32
-        DWORD attr = GetFileAttributesA(path.c_str());
-        return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
+    DWORD attr = GetFileAttributesA(path.c_str());
+    return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
 #else
-        struct stat st;
-        return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 #endif
-    }
 }
+}  // namespace
 
 TEST_CASE("ResourceManager: 默认构造", "[resource]") {
     ResourceManager rm;
@@ -91,4 +94,43 @@ TEST_CASE("ResourceManager: 析构时 cleanup", "[resource]") {
         REQUIRE(dir_exists(dir));
     }  // 析构调用 cleanup
     REQUIRE_FALSE(dir_exists(dir));
+}
+
+TEST_CASE("ResourceManager rejects prefixes outside a filename component",
+          "[resource][performance]") {
+    ResourceManager manager;
+    REQUIRE(manager.create_temp_dir("../escape_").empty());
+    REQUIRE(manager.create_temp_dir("/absolute_").empty());
+    REQUIRE(manager.create_temp_dir(std::string("bad\0suffix", 10)).empty());
+    REQUIRE(manager.active_resource_count() == 0);
+}
+
+TEST_CASE("ResourceManager concurrent cleanup preserves newly registered ownership",
+          "[resource][performance]") {
+    ResourceManager manager;
+    const auto retained = manager.create_temp_dir("retained_");
+    REQUIRE_FALSE(retained.empty());
+    std::vector<std::string> directories(8);
+    std::thread creator([&] {
+        for (auto& path : directories) {
+            path = manager.create_temp_dir("parallel_");
+            manager.mark_for_cleanup(path);
+        }
+    });
+    std::thread cleaner([&] {
+        for (int i = 0; i < 8; ++i) manager.cleanup();
+    });
+    creator.join();
+    cleaner.join();
+    manager.cleanup();
+    for (const auto& path : directories) {
+        REQUIRE_FALSE(path.empty());
+        REQUIRE_FALSE(std::filesystem::exists(path));
+    }
+    REQUIRE(manager.active_resource_count() == 1);
+    REQUIRE(std::filesystem::exists(retained));
+    manager.force_release_all();
+    manager.force_release_all();
+    REQUIRE(manager.active_resource_count() == 0);
+    REQUIRE(manager.cleanup_status().ok());
 }

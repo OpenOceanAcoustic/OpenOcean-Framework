@@ -1,12 +1,10 @@
-#include "openocean/compiler/execution_plan_validator.hpp"
-
-#include "openocean/contracts/field_binding.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <string_view>
 #include <vector>
+
+#include "openocean/compiler/execution_plan_validator.hpp"
+#include "openocean/contracts/field_binding.hpp"
 
 using namespace openocean;
 using namespace openocean::compiler;
@@ -99,11 +97,9 @@ ExecutionPlan valid_hybrid_plan() {
     return plan;
 }
 
-bool has_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
-              std::string_view code) {
-    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
-        return diagnostic.code == code;
-    });
+bool has_code(const std::vector<diagnostics::Diagnostic>& diagnostics, std::string_view code) {
+    return std::any_of(diagnostics.begin(), diagnostics.end(),
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
 }  // namespace
@@ -400,13 +396,19 @@ TEST_CASE("ExecutionPlanValidator: rejects malformed hybrid v4 contracts",
         loop.outputs = {exec_pin("body"), exec_pin("completed")};
         plan.nodes.push_back(loop);
         plan.topological_order.push_back("loop");
-        plan.control_flow.successors.insert(
-            plan.control_flow.successors.begin(),
-            {"entry-loop", "entry", "out", "loop", "in"});
+        plan.control_flow.successors.insert(plan.control_flow.successors.begin(),
+                                            {"entry-loop", "entry", "out", "loop", "in"});
         plan.control_flow.successors.erase(plan.control_flow.successors.begin() + 1);
-        plan.control_flow.loops.push_back(
-            {"loop", blueprint::ControlNodeKind::kWhile, 0, 0, {}, "condition",
-             "body", "continue", "break", "completed"});
+        plan.control_flow.loops.push_back({"loop",
+                                           blueprint::ControlNodeKind::kWhile,
+                                           0,
+                                           0,
+                                           {},
+                                           "condition",
+                                           "body",
+                                           "continue",
+                                           "break",
+                                           "completed"});
         const auto diagnostics = validate_execution_plan(plan);
         REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-089"));
     }
@@ -445,9 +447,16 @@ TEST_CASE("ExecutionPlanValidator: rejects malformed hybrid v4 contracts",
             {"continue-wrong", "continue", "out", "loop", "break"},
             {"loop-done", "loop", "completed", "done", "in"},
         };
-        plan.control_flow.loops = {{
-            "loop", blueprint::ControlNodeKind::kWhile, 8, 1000, {}, "condition",
-            "body", "continue", "break", "completed"}};
+        plan.control_flow.loops = {{"loop",
+                                    blueprint::ControlNodeKind::kWhile,
+                                    8,
+                                    1000,
+                                    {},
+                                    "condition",
+                                    "body",
+                                    "continue",
+                                    "break",
+                                    "completed"}};
         const auto diagnostics = validate_execution_plan(plan);
         REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-094"));
     }

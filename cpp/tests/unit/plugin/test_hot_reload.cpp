@@ -1,6 +1,6 @@
-#include "openocean/plugin/hot_reload.hpp"
-
 #include <catch2/catch_test_macros.hpp>
+
+#include "openocean/plugin/hot_reload.hpp"
 
 using namespace openocean;
 using namespace openocean::plugin;
@@ -68,14 +68,13 @@ TEST_CASE("M19 HotReloadManager: restart-safe generation swap preserves old leas
     REQUIRE(events.back().new_generation == 2);
 }
 
-TEST_CASE("M19 HotReloadManager: rejects invalid generations",
-          "[unit][plugin][m19][defensive]") {
+TEST_CASE("M19 HotReloadManager: rejects invalid generations", "[unit][plugin][m19][defensive]") {
     HotReloadManager manager;
     REQUIRE(to_string(ReloadPolicy::kRestartSafe) == "restart_safe");
     REQUIRE(to_string(static_cast<ReloadPolicy>(99)) == "restart_safe");
 
-    auto bad_policy = manager.install_generation({manifest("1.0.0")},
-                                                 static_cast<ReloadPolicy>(99));
+    auto bad_policy =
+        manager.install_generation({manifest("1.0.0")}, static_cast<ReloadPolicy>(99));
     REQUIRE(bad_policy.is_error());
 
     auto empty = manager.install_generation({});

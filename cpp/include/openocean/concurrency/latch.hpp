@@ -10,8 +10,7 @@ namespace concurrency {
 
 class Latch {
 public:
-    explicit Latch(std::ptrdiff_t count) noexcept
-        : count_(count) {}
+    explicit Latch(std::ptrdiff_t count) noexcept : count_(count) {}
 
     Latch(const Latch&) = delete;
     Latch& operator=(const Latch&) = delete;
@@ -30,9 +29,7 @@ public:
         if (count_.load(std::memory_order_acquire) <= 0) return;
 
         std::unique_lock<std::mutex> lock(mutex_);
-        cv_.wait(lock, [this] {
-            return count_.load(std::memory_order_acquire) <= 0;
-        });
+        cv_.wait(lock, [this] { return count_.load(std::memory_order_acquire) <= 0; });
     }
 
     [[nodiscard]] bool try_wait() const noexcept {

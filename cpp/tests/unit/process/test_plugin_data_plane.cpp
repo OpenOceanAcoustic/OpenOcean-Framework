@@ -1,8 +1,7 @@
-#include "openocean/process/plugin_data_plane.hpp"
-
-#include "openocean/wire/stable_abi.hpp"
-
 #include <catch2/catch_test_macros.hpp>
+
+#include "openocean/process/plugin_data_plane.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 using namespace openocean;
 using namespace openocean::process;
@@ -63,8 +62,7 @@ artifact::ArtifactDescriptor shared_descriptor() {
 TEST_CASE("PluginDataPlane: materializes worker, envelope, and artifact facts",
           "[unit][process][data_plane][cache][snapshot]") {
     const auto schema = sum_schema();
-    auto envelope = wire::make_inline_payload_envelope(schema,
-                                                       "SumRequest",
+    auto envelope = wire::make_inline_payload_envelope(schema, "SumRequest",
                                                        R"json({"lhs":1.0,"rhs":2.0})json");
     REQUIRE(envelope.ok());
 
@@ -83,8 +81,7 @@ TEST_CASE("PluginDataPlane: materializes worker, envelope, and artifact facts",
     REQUIRE(attrs.at("data_plane.input.stable_abi_version") == wire::kStableAbiVersion);
     REQUIRE(attrs.at("data_plane.input.encoding") == wire::kStablePayloadEncoding);
     REQUIRE(attrs.at("data_plane.input.schema_id") == schema.schema_id);
-    REQUIRE(attrs.at("data_plane.input.interface_hash") ==
-            wire::interface_hash_for_schema(schema));
+    REQUIRE(attrs.at("data_plane.input.interface_hash") == wire::interface_hash_for_schema(schema));
     REQUIRE(attrs.at("data_plane.output.artifact.0.artifact_id") == "artifact-1");
     REQUIRE(attrs.at("data_plane.output.artifact.0.transport.kind") == "shared_memory");
 
@@ -94,8 +91,7 @@ TEST_CASE("PluginDataPlane: materializes worker, envelope, and artifact facts",
     changed.output_artifacts.front().artifact.digest = "xxh256:changed-artifact";
     auto changed_materialized = materialize_plugin_data_plane(changed);
     REQUIRE(changed_materialized.ok());
-    REQUIRE(changed_materialized.cache_identity_fragment !=
-            materialized.cache_identity_fragment);
+    REQUIRE(changed_materialized.cache_identity_fragment != materialized.cache_identity_fragment);
 }
 
 TEST_CASE("PluginDataPlane: rejects invalid envelope facts defensively",

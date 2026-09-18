@@ -2,10 +2,10 @@
 /// @file html_report.hpp
 /// @brief Offline HTML renderer for RunSnapshot reports.
 
-#include "openocean/provenance/run_snapshot.hpp"
-
 #include <string>
 #include <string_view>
+
+#include "openocean/provenance/run_snapshot.hpp"
 
 namespace openocean {
 namespace report {
@@ -14,7 +14,7 @@ namespace report {
 
 class HtmlReportBuilder {
 public:
-    [[nodiscard]] std::string render(const provenance::RunSnapshot& snapshot) const;
+    [[nodiscard]] static std::string render(const provenance::RunSnapshot& snapshot);
 };
 
 }  // namespace report

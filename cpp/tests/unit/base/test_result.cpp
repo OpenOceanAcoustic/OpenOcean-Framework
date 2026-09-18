@@ -1,9 +1,8 @@
-#include "openocean/base/result.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <string>
 #include <utility>
+
+#include "openocean/base/result.hpp"
 
 using namespace openocean;
 
@@ -51,13 +50,8 @@ TEST_CASE("Result Error stores status", "[result]") {
 }
 
 TEST_CASE("Result Error preserves full status context", "[result]") {
-    auto status = Status::Error(ErrorCode::kInvalidArgument,
-                                "bad cache key",
-                                "cache",
-                                "node_a",
-                                "pin_b",
-                                "fingerprint.params",
-                                "Use a stable non-empty key.");
+    auto status = Status::Error(ErrorCode::kInvalidArgument, "bad cache key", "cache", "node_a",
+                                "pin_b", "fingerprint.params", "Use a stable non-empty key.");
     auto r = Result<int>::Error(std::move(status));
     REQUIRE(r.is_error());
 

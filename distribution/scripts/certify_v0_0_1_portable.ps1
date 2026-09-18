@@ -203,7 +203,7 @@ function Invoke-ReleaseVerify([string]$ReleaseRoot) {
     }
 }
 
-function Invoke-RealOobE2E(
+function Invoke-RealRayModeE2E(
     [string]$BaseUrl,
     [string]$Workspace,
     [string]$BundledPluginRoot
@@ -213,17 +213,17 @@ function Invoke-RealOobE2E(
     }
     $savedBaseUrl = $env:PBE08_E2E_BASE_URL
     $savedWorkspace = $env:PBE08_E2E_WORKSPACE
-    $savedPluginDist = $env:OPENOCEAN_OOB_PLUGIN_DIST
+    $savedPluginDist = $env:OPENOCEAN_RAYMODE_PLUGIN_DIST
     try {
         $env:PBE08_E2E_BASE_URL = $BaseUrl
         $env:PBE08_E2E_WORKSPACE = $Workspace.Replace('\', '/')
-        $env:OPENOCEAN_OOB_PLUGIN_DIST = $BundledPluginRoot.Replace('\', '/')
+        $env:OPENOCEAN_RAYMODE_PLUGIN_DIST = $BundledPluginRoot.Replace('\', '/')
         Push-Location $DistributionRoot
         try {
-            & $NodeCommand playwright test e2e/real/oob-visual-closure.spec.ts `
+            & $NodeCommand playwright test e2e/real/raymode-visual-closure.spec.ts `
                 --config playwright.real.config.ts
             if ($LASTEXITCODE -ne 0) {
-                throw "Portable OOB browser E2E failed with exit code $LASTEXITCODE"
+                throw "Portable RayMode browser E2E failed with exit code $LASTEXITCODE"
             }
         } finally {
             Pop-Location
@@ -231,7 +231,7 @@ function Invoke-RealOobE2E(
     } finally {
         $env:PBE08_E2E_BASE_URL = $savedBaseUrl
         $env:PBE08_E2E_WORKSPACE = $savedWorkspace
-        $env:OPENOCEAN_OOB_PLUGIN_DIST = $savedPluginDist
+        $env:OPENOCEAN_RAYMODE_PLUGIN_DIST = $savedPluginDist
     }
 }
 
@@ -286,15 +286,15 @@ try {
     $plugins = Invoke-Json "$baseUrl/api/plugins"
     $pluginIds = @($plugins.packages | ForEach-Object { $_.plugin_id })
     foreach ($requiredPlugin in @(
-        'openocean.demo.oob',
-        'openocean.demo.oob_shd_writer'
+        'openocean.bellhop.compute',
+        'openocean.bellhop.shd_writer'
     )) {
         if ($requiredPlugin -notin $pluginIds) {
             throw "Bundled plugin was not registered: $requiredPlugin"
         }
     }
 
-    Invoke-RealOobE2E `
+    Invoke-RealRayModeE2E `
         -BaseUrl $baseUrl `
         -Workspace $firstWorkspace `
         -BundledPluginRoot (Join-Path $releaseRoot 'plugins\bundled')
@@ -305,7 +305,7 @@ try {
     $runs = Invoke-Json "$baseUrl/api/ops/runs"
     $completedRuns = @($runs.runs | Where-Object { $_.lifecycle -eq 'completed' })
     if ($completedRuns.Count -eq 0) {
-        throw 'Portable OOB run did not produce a completed run record.'
+        throw 'Portable RayMode run did not produce a completed run record.'
     }
 } finally {
     if ($null -ne $firstService -and -not $firstService.process.HasExited) {

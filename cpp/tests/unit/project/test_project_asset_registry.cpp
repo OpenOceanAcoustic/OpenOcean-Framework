@@ -1,18 +1,15 @@
-#include "openocean/project/asset_registry.hpp"
-
 #include <catch2/catch_test_macros.hpp>
+
+#include "openocean/project/asset_registry.hpp"
 
 using namespace openocean;
 using namespace openocean::project;
 
 namespace {
 
-AssetId id(std::string_view value) {
-    return AssetId::parse(value).value();
-}
+AssetId id(std::string_view value) { return AssetId::parse(value).value(); }
 
-AssetRegistryEntry entry(std::string_view asset_id,
-                         std::string path,
+AssetRegistryEntry entry(std::string_view asset_id, std::string path,
                          std::string digest = "xxh256:document") {
     return AssetRegistryEntry{
         .asset_id = id(asset_id),
@@ -55,8 +52,10 @@ TEST_CASE("AssetRegistry rejects duplicate identity path and invalid dependencie
     const auto second_id = id("22222222-2222-4222-8222-222222222222");
     AssetRegistry registry;
     REQUIRE(registry.insert(entry(first_id.value(), "Assets/Blueprints/first.oobp.json")).ok());
-    REQUIRE(registry.insert(entry(first_id.value(), "Assets/Blueprints/other.oobp.json")).is_error());
-    REQUIRE(registry.insert(entry(second_id.value(), "assets/blueprints/FIRST.oobp.json")).is_error());
+    REQUIRE(
+        registry.insert(entry(first_id.value(), "Assets/Blueprints/other.oobp.json")).is_error());
+    REQUIRE(
+        registry.insert(entry(second_id.value(), "assets/blueprints/FIRST.oobp.json")).is_error());
 
     auto dangling = entry(second_id.value(), "Assets/Blueprints/second.oobp.json");
     dangling.dependencies.push_back(id("33333333-3333-4333-8333-333333333333"));
@@ -67,10 +66,10 @@ TEST_CASE("AssetRegistry rejects duplicate identity path and invalid dependencie
 TEST_CASE("AssetRegistry rejects non-project relative paths and corrupt JSON",
           "[unit][project][registry][path]") {
     AssetRegistry registry;
-    REQUIRE(registry.insert(entry("11111111-1111-4111-8111-111111111111",
-                                  "../escape.oobp.json")).is_error());
-    REQUIRE(registry.insert(entry("22222222-2222-4222-8222-222222222222",
-                                  "C:/outside.oobp.json")).is_error());
+    REQUIRE(registry.insert(entry("11111111-1111-4111-8111-111111111111", "../escape.oobp.json"))
+                .is_error());
+    REQUIRE(registry.insert(entry("22222222-2222-4222-8222-222222222222", "C:/outside.oobp.json"))
+                .is_error());
     REQUIRE(AssetRegistry::from_json("{broken").is_error());
     REQUIRE(AssetRegistry::from_json(
                 R"({"format":"openocean.asset_registry","format_version":"one","entries":[]})")

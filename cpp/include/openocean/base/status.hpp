@@ -83,12 +83,9 @@ public:
                                       std::string location) noexcept;
 
     /// @brief 完整上下文错误（module/node/pin/field/suggestion）。
-    [[nodiscard]] static Status Error(ErrorCode code, std::string message,
-                                      std::string location,
-                                      std::string node_id,
-                                      std::string pin_id,
-                                      std::string field_path,
-                                      std::string suggestion) noexcept;
+    [[nodiscard]] static Status Error(ErrorCode code, std::string message, std::string location,
+                                      std::string node_id, std::string pin_id,
+                                      std::string field_path, std::string suggestion) noexcept;
 
     // ---- 查询 ----
 
@@ -107,18 +104,16 @@ public:
     [[nodiscard]] bool operator==(const Status& rhs) const noexcept {
         return code_ == rhs.code_ && message_ == rhs.message_;
     }
-    [[nodiscard]] bool operator!=(const Status& rhs) const noexcept {
-        return !(*this == rhs);
-    }
+    [[nodiscard]] bool operator!=(const Status& rhs) const noexcept { return !(*this == rhs); }
 
 private:
     ErrorCode code_ = ErrorCode::kOk;
     std::string message_;
-    std::string location_;      ///< 模块/文件名（如 "base/status.cpp" 或 "schema"）
-    std::string node_id_;       ///< 图内节点 ID
-    std::string pin_id_;        ///< Pin ID
-    std::string field_path_;    ///< 字段路径（点分隔）
-    std::string suggestion_;    ///< 修复建议
+    std::string location_;    ///< 模块/文件名（如 "base/status.cpp" 或 "schema"）
+    std::string node_id_;     ///< 图内节点 ID
+    std::string pin_id_;      ///< Pin ID
+    std::string field_path_;  ///< 字段路径（点分隔）
+    std::string suggestion_;  ///< 修复建议
 };
 
 // =============================================================================
@@ -132,11 +127,11 @@ class Error {
 public:
     ErrorCode code = ErrorCode::kUnknown;
     std::string message;
-    std::string module;         ///< 模块名（如 "schema"/"runtime"/"cache"）
-    std::string node_id;        ///< 图内节点 ID
-    std::string pin_id;         ///< Pin ID
-    std::string field_path;     ///< 字段路径（点分隔）
-    std::string suggestion;     ///< 修复建议
+    std::string module;      ///< 模块名（如 "schema"/"runtime"/"cache"）
+    std::string node_id;     ///< 图内节点 ID
+    std::string pin_id;      ///< Pin ID
+    std::string field_path;  ///< 字段路径（点分隔）
+    std::string suggestion;  ///< 修复建议
 
     /// @brief 从 Status 构建 Error（保留全部上下文字段）。
     [[nodiscard]] static Error from_status(const Status& status) noexcept;
@@ -150,12 +145,12 @@ public:
 // =============================================================================
 
 enum class ErrorCategory : std::uint8_t {
-    kNone      = 0,
-    kUser      = 1,
-    kModel     = 2,
-    kSystem    = 3,
+    kNone = 0,
+    kUser = 1,
+    kModel = 2,
+    kSystem = 3,
     kCancelled = 4,
-    kInternal  = 5,
+    kInternal = 5,
 };
 
 [[nodiscard]] ErrorCategory categorize(ErrorCode code) noexcept;

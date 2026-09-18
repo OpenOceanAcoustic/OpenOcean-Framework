@@ -35,16 +35,20 @@ class EventRing:
             self._events.append(event)
             return event
 
-    def since(self, run_id: str, sequence: int) -> dict:
+    def since(self, run_id: str, sequence: int, limit: int = 500) -> dict:
         with self._lock:
             events = [
                 event
                 for event in self._events
                 if event.run_id == run_id and event.sequence > sequence
-            ]
+            ][:min(1000, max(1, limit))]
+            cursor = events[-1].sequence if events else sequence
+            last = max((event.sequence for event in self._events if event.run_id == run_id),
+                       default=sequence)
             return {
                 "events": [event.__dict__ for event in events],
                 "event_count": len(events),
                 "dropped_count": self._dropped,
-                "next_sequence": self._next,
+                "next_sequence": cursor,
+                "exhausted": cursor >= last,
             }

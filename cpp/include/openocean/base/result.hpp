@@ -1,12 +1,12 @@
 #pragma once
 
-#include "status.hpp"
-
 #include <cassert>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <variant>
+
+#include "status.hpp"
 
 namespace openocean {
 
@@ -26,8 +26,7 @@ public:
 
     [[nodiscard]] static Result Error(Status status) noexcept {
         if (status.ok()) {
-            status = Status::Error(ErrorCode::kUnknown,
-                                   "Result::Error received an OK status");
+            status = Status::Error(ErrorCode::kUnknown, "Result::Error received an OK status");
         }
         return Result(std::move(status));
     }
@@ -56,18 +55,16 @@ public:
     }
 
     template <typename U>
-    [[nodiscard]] T value_or(U&& default_value) const&
-        noexcept(std::is_nothrow_copy_constructible_v<T>)
-    {
+    [[nodiscard]] T value_or(U&& default_value) const& noexcept(
+        std::is_nothrow_copy_constructible_v<T>) {
         static_assert(std::is_convertible_v<U&&, T>, "default_value must convert to T");
         if (ok()) return value();
         return static_cast<T>(std::forward<U>(default_value));
     }
 
     template <typename U>
-    [[nodiscard]] T value_or(U&& default_value) &&
-        noexcept(std::is_nothrow_move_constructible_v<T>)
-    {
+    [[nodiscard]] T value_or(U&& default_value) && noexcept(
+        std::is_nothrow_move_constructible_v<T>) {
         static_assert(std::is_convertible_v<U&&, T>, "default_value must convert to T");
         if (ok()) return std::move(value());
         return static_cast<T>(std::forward<U>(default_value));
@@ -85,8 +82,7 @@ private:
     explicit Result(T value) noexcept(std::is_nothrow_move_constructible_v<T>)
         : data_(std::move(value)) {}
 
-    explicit Result(Status status) noexcept
-        : data_(std::move(status)) {}
+    explicit Result(Status status) noexcept : data_(std::move(status)) {}
 
     std::variant<T, Status> data_;
 };

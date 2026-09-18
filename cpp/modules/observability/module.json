@@ -1,0 +1,41 @@
+{
+  "target": "openocean_observability",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "identity"
+  ],
+  "sources": [
+    "cpp/src/debug/debug_controller.cpp",
+    "cpp/src/provenance/provenance_writer.cpp",
+    "cpp/src/provenance/run_snapshot_comparator.cpp",
+    "cpp/src/report/html_report.cpp",
+    "cpp/src/trace/trace_recorder.cpp",
+    "cpp/src/trace/trace_codec.cpp",
+    "cpp/src/trace/trace_query.cpp",
+    "cpp/src/trace/trace_storage.cpp",
+    "cpp/src/trace/trace_archive.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/debug/debug_controller.hpp",
+    "cpp/include/openocean/provenance/provenance_writer.hpp",
+    "cpp/include/openocean/provenance/run_snapshot_comparator.hpp",
+    "cpp/include/openocean/report/html_report.hpp",
+    "cpp/include/openocean/trace/trace_recorder.hpp",
+    "cpp/src/trace/trace_codec.hpp",
+    "cpp/src/trace/trace_storage.hpp",
+    "cpp/include/openocean/trace/trace_archive.hpp"
+  ],
+  "tests": [
+    "test_debug_controller",
+    "test_html_report",
+    "test_run_snapshot_comparator",
+    "test_trace_query",
+    "test_trace_recorder"
+  ],
+  "test_dependencies": {
+    "test_trace_recorder": [
+      "foundation"
+    ]
+  }
+}

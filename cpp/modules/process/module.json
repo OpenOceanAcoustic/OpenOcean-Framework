@@ -1,0 +1,50 @@
+{
+  "target": "openocean_process",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "storage",
+    "identity"
+  ],
+  "sources": [
+    "cpp/src/process/plugin_data_plane.cpp",
+    "cpp/src/process/process_pool.cpp",
+    "cpp/src/process/bounded_worker_io.cpp",
+    "cpp/src/process/persistent_worker.cpp",
+    "cpp/src/process/process_pool_policy.cpp",
+    "cpp/src/process/worker_budget.cpp",
+    "cpp/src/process/worker_lease.cpp",
+    "cpp/src/process/one_shot_process.cpp",
+    "cpp/src/process/local_control_channel.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/process/plugin_data_plane.hpp",
+    "cpp/include/openocean/process/process_pool.hpp",
+    "cpp/include/openocean/process/process_lifecycle.hpp",
+    "cpp/src/process/bounded_worker_io.hpp",
+    "cpp/src/process/persistent_worker.hpp",
+    "cpp/src/process/pool_state.hpp",
+    "cpp/src/process/pool_validation.hpp",
+    "cpp/src/process/worker_budget_state.hpp",
+    "cpp/include/openocean/process/one_shot_process.hpp",
+    "cpp/src/process/windows_arguments.hpp",
+    "cpp/include/openocean/process/local_control_channel.hpp"
+  ],
+  "tests": [
+    "test_plugin_data_plane",
+    "test_process_pool"
+  ],
+  "test_dependencies": {
+    "test_process_pool": [
+      "storage"
+    ],
+    "test_plugin_data_plane": [
+      "storage"
+    ]
+  },
+  "platform_libraries": {
+    "Windows": [
+      "ws2_32"
+    ]
+  }
+}

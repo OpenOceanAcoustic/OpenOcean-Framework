@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openocean-service"
-version = "0.0.1a1"
+version = "0.0.2a1"
 description = "Local REST control plane for the OpenOcean Blueprint Simulation Platform"
 requires-python = ">=3.12"
 dependencies = [

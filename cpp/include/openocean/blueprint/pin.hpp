@@ -2,9 +2,8 @@
 /// @file pin.hpp
 /// @brief Blueprint pin contract for the user expression graph.
 
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 
@@ -31,8 +30,7 @@ enum class ExecOutcomeClass : std::uint8_t {
 };
 
 [[nodiscard]] std::string_view to_string(ExecOutcomeClass value) noexcept;
-[[nodiscard]] ExecOutcomeClass exec_outcome_class_from_string(
-    std::string_view text) noexcept;
+[[nodiscard]] ExecOutcomeClass exec_outcome_class_from_string(std::string_view text) noexcept;
 
 struct ExecPinSemantics {
     std::string outcome_id;
@@ -40,8 +38,7 @@ struct ExecPinSemantics {
     bool terminal_allowed = false;
 
     [[nodiscard]] bool empty() const noexcept {
-        return outcome_id.empty() && outcome_class == ExecOutcomeClass::kNone &&
-               !terminal_allowed;
+        return outcome_id.empty() && outcome_class == ExecOutcomeClass::kNone && !terminal_allowed;
     }
     [[nodiscard]] bool operator==(const ExecPinSemantics&) const = default;
 };

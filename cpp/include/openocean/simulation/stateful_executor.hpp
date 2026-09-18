@@ -1,9 +1,5 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-#include "openocean/hashing/digest.hpp"
-#include "openocean/simulation/scheduler.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -12,7 +8,14 @@
 #include <unordered_map>
 #include <vector>
 
-namespace openocean::runtime { class RunContext; }
+#include "openocean/base/result.hpp"
+#include "openocean/hashing/digest.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
+#include "openocean/simulation/scheduler.hpp"
+
+namespace openocean::runtime {
+class RunContext;
+}
 
 namespace openocean::simulation {
 
@@ -36,8 +39,8 @@ struct ActivationResult {
 class StatefulExecutor {
 public:
     virtual ~StatefulExecutor() = default;
-    [[nodiscard]] virtual Result<ActivationResult> activate(
-        const SimulationEvent& event, runtime::RunContext& context) = 0;
+    [[nodiscard]] virtual Result<ActivationResult> activate(const SimulationEvent& event,
+                                                            runtime::RunContext& context) = 0;
     [[nodiscard]] virtual hashing::Digest state_digest() const = 0;
     [[nodiscard]] virtual Result<StateCheckpointPayload> checkpoint() const = 0;
     [[nodiscard]] virtual Status restore(const StateCheckpointPayload& payload) = 0;
@@ -49,11 +52,14 @@ public:
     using Factory = std::function<std::unique_ptr<StatefulExecutor>()>;
 
     [[nodiscard]] Status register_factory(std::string manifest_node_id, Factory factory);
+    [[nodiscard]] Status register_factory(runtime::ExecutorKey key, Factory factory);
+    [[nodiscard]] Result<std::unique_ptr<StatefulExecutor>> create(
+        const runtime::ExecutorKey& key) const;
     [[nodiscard]] Result<std::unique_ptr<StatefulExecutor>> create(
         const std::string& manifest_node_id) const;
 
 private:
-    std::unordered_map<std::string, Factory> factories_;
+    std::unordered_map<runtime::ExecutorKey, Factory> factories_;
 };
 
 }  // namespace openocean::simulation

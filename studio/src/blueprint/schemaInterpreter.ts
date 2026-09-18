@@ -1,3 +1,6 @@
+import { parameterForms } from './parameterForm';
+import { parseJsonInput, validateJsonValue } from './jsonInput';
+import { legacyFieldPath, readPath, assignPath, type FieldPath, type SocketHandleRegistry } from './fieldPath';
 import { parse as parseYaml } from 'yaml';
 import type { PluginInspectResponse, PluginPayloadField, PluginPayloadGroup } from '../api/client';
 import type { PluginNodeData, PortFieldView, PortGroupView, PortView } from '../components/PluginNode';
@@ -12,7 +15,7 @@ export interface StudioNodeLike {
 
 export interface ParsedFieldHandle {
   pin: string;
-  field: string;
+  path: FieldPath;
 }
 
 export interface SocketFieldItem {
@@ -28,10 +31,12 @@ export function fieldsForSchema(
   if (!metadata || !schemaId) return [];
   const iface = metadata.interfaces.find((item) => item.schema_id === schemaId);
   const yamlFields = fieldsFromEditorYaml(iface?.editor_yaml);
-  if (yamlFields.length > 0) return normalizeFields(yamlFields);
+  const forms = parameterForms(metadata, schemaId);
+  const withForms = (fields: PortFieldView[]) => fields.map(field => ({ ...field, form: forms?.[field.id] }));
+  if (yamlFields.length > 0) return withForms(normalizeFields(yamlFields));
   const editorFields = iface?.editor_payload.fields;
   const canonicalFields = iface?.interface_json.canonical_schema?.fields;
-  return normalizeFields(editorFields ?? canonicalFields ?? []);
+  return withForms(normalizeFields(editorFields ?? canonicalFields ?? []));
 }
 
 export function groupsForSchema(
@@ -90,6 +95,13 @@ export function normalizeGroups(groups: PluginPayloadGroup[]): PortGroupView[] {
   }));
 }
 
+function decodeLegacyDefault(field: PluginPayloadField): unknown {
+  if (Object.hasOwn(field, 'default_value_object')) return structuredClone(field.default_value_object);
+  if (field.default_value === undefined || field.default_value === '') return undefined;
+  try { return parseJsonInput(field.default_value); }
+  catch (error) { if (field.type === 'string') return field.default_value; throw error; }
+}
+
 export function normalizeFields(fields: PluginPayloadField[]): PortFieldView[] {
   return [...fields]
     .sort((left, right) => {
@@ -100,6 +112,8 @@ export function normalizeFields(fields: PluginPayloadField[]): PortFieldView[] {
     })
     .map((field) => ({
       id: field.id,
+      path: field.path ?? legacyFieldPath(field.id),
+      defaultData: field.has_default ? field.default_data : decodeLegacyDefault(field),
       label: field.display_name ?? field.id,
       type: field.type ?? 'unknown',
       required: Boolean(field.required),
@@ -155,7 +169,7 @@ export function defaultPayloadForNode(node: PluginNodeData) {
   node.inputs.forEach((port) => {
     port.fields.forEach((field) => {
       if (field.defaultValue === undefined || field.defaultValue === '') return;
-      setPathValue(payload, field.id, parseDefaultValue(field));
+      setPathValue(payload, field.path ?? legacyFieldPath(field.id), parseDefaultValue(field));
     });
   });
   return payload;
@@ -240,55 +254,28 @@ export function sanitizeId(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'field';
 }
 
-export function parseDefaultValue(field: PortFieldView): unknown {
-  if (field.defaultValue === undefined) return '';
-  try {
-    return JSON.parse(field.defaultValue);
-  } catch {
-    return field.defaultValue;
-  }
-}
+export function parseDefaultValue(field: PortFieldView): unknown { return field.defaultData; }
 
 export function normalizeFieldInput(field: PortFieldView, rawValue: unknown): unknown {
   if (field.widget === 'checkbox' || field.type === 'bool') return Boolean(rawValue);
   if (field.widget === 'number' || field.type === 'float64' || field.type === 'int64') {
-    const parsed = Number(rawValue);
-    return Number.isFinite(parsed) ? parsed : rawValue;
+    const parsed = typeof rawValue === 'string' ? parseJsonInput(rawValue) : rawValue;
+    validateJsonValue(parsed);
+    if (typeof parsed !== 'number' || !Number.isFinite(parsed)) throw new Error('Invalid numeric input');
+    return parsed;
   }
   if (field.widget === 'json' || field.widget === 'array' || field.widget === 'object') {
-    if (typeof rawValue !== 'string') return rawValue;
+    if (typeof rawValue !== 'string') { validateJsonValue(rawValue); return rawValue; }
     try {
-      return JSON.parse(rawValue);
-    } catch {
-      return rawValue;
-    }
+      return parseJsonInput(rawValue);
+    } catch { throw new Error('Invalid structured input'); }
   }
   return rawValue;
 }
 
-export function setPathValue(payload: Record<string, unknown>, path: string, value: unknown) {
-  const parts = path.split('.').filter(Boolean);
-  if (parts.length === 0) return;
-  let cursor: Record<string, unknown> = payload;
-  parts.slice(0, -1).forEach((part) => {
-    const existing = cursor[part];
-    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
-      cursor[part] = {};
-    }
-    cursor = cursor[part] as Record<string, unknown>;
-  });
-  cursor[parts[parts.length - 1]] = value;
-}
+export function setPathValue(payload: Record<string, unknown>, path: FieldPath, value: unknown) { assignPath(payload, path, value); }
 
-export function getPathValue(payload: Record<string, unknown>, path: string): unknown {
-  const parts = path.split('.').filter(Boolean);
-  let cursor: unknown = payload;
-  for (const part of parts) {
-    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) return '';
-    cursor = (cursor as Record<string, unknown>)[part];
-  }
-  return cursor ?? '';
-}
+export function getPathValue(payload: Record<string, unknown>, path: FieldPath): unknown { return readPath(payload, path); }
 
 export function formatInputValue(value: unknown): string {
   if (value === undefined || value === null) return '';
@@ -296,16 +283,21 @@ export function formatInputValue(value: unknown): string {
   return String(value);
 }
 
-export function parseFieldHandle(handle?: string | null): ParsedFieldHandle | null {
-  if (!handle) return null;
-  const [pin, ...fieldParts] = handle.split('::');
-  const field = fieldParts.join('::');
-  if (!pin || !field) return null;
-  return { pin, field };
+export function parseFieldHandle(handle?: string | null, registry?: SocketHandleRegistry): ParsedFieldHandle | null {
+  return registry?.resolve(handle) ?? null;
 }
 
+const pluginIdentities = new Map<string, Map<string, string>>();
+let nextPluginIdentity = 0;
 export function pluginKey(pluginId: string, pluginVersion: string): string {
-  return `${pluginId}@${pluginVersion}`;
+  let versions = pluginIdentities.get(pluginId);
+  if (!versions) { versions = new Map(); pluginIdentities.set(pluginId, versions); }
+  let key = versions.get(pluginVersion);
+  if (!key) {
+    if (nextPluginIdentity >= 65536) throw new Error('Plugin identity budget exceeded');
+    key = `plugin-selection-${nextPluginIdentity++}`; versions.set(pluginVersion, key);
+  }
+  return key;
 }
 
 function normalizeYamlField(field: Record<string, unknown>): PluginPayloadField {
@@ -317,6 +309,8 @@ function normalizeYamlField(field: Record<string, unknown>): PluginPayloadField 
     type: optionalString(field.type),
     required: optionalBoolean(field.required),
     default_value: optionalString(field.default_value),
+    ...(Object.hasOwn(field, 'default_value_object') ? { default_value_object: structuredClone(field.default_value_object) } : {}),
+    ...(Array.isArray(field.path) ? { path: [...field.path] as (string | number)[] } : {}),
     unit: optionalString(field.unit),
     description: optionalString(field.description),
     enum_values: Array.isArray(field.enum_values)

@@ -38,7 +38,7 @@ def service_config(tmp_path: Path, repo_root: Path) -> ServiceConfig:
         workspace_root=tmp_path / "workspace",
         plugin_store_root=tmp_path / "store",
         app_host_path=app_host,
-        studio_version="0.0.1-alpha.1",
+        studio_version="0.0.2-alpha.1",
         plugin_builder_path=plugin_builder,
         command_timeout_seconds=30.0,
     )

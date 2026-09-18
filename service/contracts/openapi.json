@@ -231,9 +231,7 @@
       "AssetResponse": {
         "properties": {
           "asset": {
-            "additionalProperties": true,
-            "title": "Asset",
-            "type": "object"
+            "$ref": "#/components/schemas/BlueprintAssetPayload"
           },
           "ok": {
             "default": true,
@@ -258,31 +256,77 @@
         "title": "AuthorRequest",
         "type": "object"
       },
+      "BlueprintAssetPayload": {
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "asset_type": {
+            "enum": [
+              "workflow_blueprint",
+              "function_blueprint",
+              "blueprint_interface"
+            ],
+            "title": "Asset Type",
+            "type": "string"
+          },
+          "dependencies": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "document": {
+            "additionalProperties": true,
+            "title": "Document",
+            "type": "object"
+          },
+          "language": {
+            "$ref": "#/components/schemas/BlueprintLanguageContractModel"
+          }
+        },
+        "required": [
+          "asset_id",
+          "asset_type",
+          "display_name",
+          "document",
+          "language"
+        ],
+        "title": "BlueprintAssetPayload",
+        "type": "object"
+      },
       "BlueprintDocumentResponse": {
         "properties": {
+          "blueprint_document": {
+            "additionalProperties": true,
+            "title": "Blueprint Document",
+            "type": "object"
+          },
           "blueprint_document_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Blueprint Document Json"
+            "additionalProperties": true,
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Blueprint Document Json",
+            "type": "object"
+          },
+          "graph": {
+            "additionalProperties": true,
+            "title": "Graph",
+            "type": "object"
           },
           "graph_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Graph Json"
+            "additionalProperties": true,
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Graph Json",
+            "type": "object"
           },
           "graph_revision": {
             "title": "Graph Revision",
@@ -301,10 +345,42 @@
         "required": [
           "session_id",
           "graph_revision",
+          "blueprint_document",
+          "graph",
           "blueprint_document_json",
           "graph_json"
         ],
         "title": "BlueprintDocumentResponse",
+        "type": "object"
+      },
+      "BlueprintLanguageContractModel": {
+        "properties": {
+          "callable": {
+            "$ref": "#/components/schemas/FunctionSignatureModel"
+          },
+          "interface_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/InterfaceBindingModel"
+            },
+            "title": "Interface Bindings",
+            "type": "array"
+          },
+          "interface_methods": {
+            "items": {
+              "$ref": "#/components/schemas/InterfaceMethodModel"
+            },
+            "title": "Interface Methods",
+            "type": "array"
+          },
+          "state_cells": {
+            "items": {
+              "$ref": "#/components/schemas/StateCellModel"
+            },
+            "title": "State Cells",
+            "type": "array"
+          }
+        },
+        "title": "BlueprintLanguageContractModel",
         "type": "object"
       },
       "BlueprintNodeTemplate": {
@@ -395,6 +471,12 @@
             "title": "Node Template Id",
             "type": "string"
           },
+          "package_execution_kind": {
+            "default": "unknown",
+            "description": "Backend package execution kind: native_worker, python_worker, generic_cli, or blueprint_program.",
+            "title": "Package Execution Kind",
+            "type": "string"
+          },
           "plugin_display_name": {
             "default": "",
             "description": "Package display name from the installed APKG manifest.",
@@ -445,6 +527,9 @@
             "title": "Connectable",
             "type": "boolean"
           },
+          "default_data": {
+            "title": "Default Data"
+          },
           "default_route": {
             "default": "",
             "description": "Backend-derived route used while this outcome is unconnected.",
@@ -493,11 +578,38 @@
             "title": "Group",
             "type": "string"
           },
+          "has_default": {
+            "default": false,
+            "title": "Has Default",
+            "type": "boolean"
+          },
           "importance": {
             "default": "normal",
             "description": "primary, normal, advanced, or hidden editor importance.",
             "title": "Importance",
             "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
           },
           "node_template_id": {
             "description": "Owning node template id.",
@@ -516,6 +628,20 @@
             "title": "Outcome Id",
             "type": "string"
           },
+          "path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Path",
+            "type": "array"
+          },
           "pin_id": {
             "description": "Blueprint pin id that owns this field socket.",
             "title": "Pin Id",
@@ -527,9 +653,19 @@
             "title": "Required",
             "type": "boolean"
           },
+          "role": {
+            "default": "",
+            "title": "Role",
+            "type": "string"
+          },
           "schema_id": {
             "description": "Payload schema id.",
             "title": "Schema Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "",
+            "title": "Schema Version",
             "type": "string"
           },
           "semantic_tags": {
@@ -549,13 +685,13 @@
             "type": "array"
           },
           "socket_id": {
-            "description": "Stable socket id: <pin_id>::<field_path>.",
+            "description": "Opaque descriptor identity; do not parse it.",
             "title": "Socket Id",
             "type": "string"
           },
           "socket_kind": {
             "default": "data",
-            "description": "Socket transport: data or exec.",
+            "description": "Socket kind: data, exec, or private parameter.",
             "title": "Socket Kind",
             "type": "string"
           },
@@ -668,8 +804,7 @@
           },
           "public_bindings": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/CompositePortBinding"
             },
             "title": "Public Bindings",
             "type": "array"
@@ -736,6 +871,57 @@
           "package_path"
         ],
         "title": "BuildPluginResponse",
+        "type": "object"
+      },
+      "CanvasViewportModel": {
+        "properties": {
+          "x": {
+            "default": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "default": 0.0,
+            "title": "Y",
+            "type": "number"
+          },
+          "zoom": {
+            "default": 1.0,
+            "maximum": 8.0,
+            "minimum": 0.05,
+            "title": "Zoom",
+            "type": "number"
+          }
+        },
+        "title": "CanvasViewportModel",
+        "type": "object"
+      },
+      "CatalogDiagnostic": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_version": {
+            "title": "Plugin Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "plugin_version",
+          "code",
+          "message"
+        ],
+        "title": "CatalogDiagnostic",
         "type": "object"
       },
       "CleanupItem": {
@@ -923,6 +1109,69 @@
         "title": "CompositeInspectionResponse",
         "type": "object"
       },
+      "CompositePortBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "internal_asset_id": {
+            "title": "Internal Asset Id",
+            "type": "string"
+          },
+          "internal_node_id": {
+            "title": "Internal Node Id",
+            "type": "string"
+          },
+          "internal_pin_id": {
+            "title": "Internal Pin Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "public_pin_id": {
+            "title": "Public Pin Id",
+            "type": "string"
+          },
+          "schema_id": {
+            "default": "",
+            "title": "Schema Id",
+            "type": "string"
+          },
+          "type_id": {
+            "default": "",
+            "title": "Type Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "public_pin_id",
+          "direction",
+          "kind",
+          "internal_asset_id",
+          "internal_node_id",
+          "internal_pin_id"
+        ],
+        "title": "CompositePortBinding",
+        "type": "object"
+      },
       "CompositeValidationResponse": {
         "properties": {
           "ok": {
@@ -945,6 +1194,25 @@
       },
       "ConnectCompatibleFieldsRequest": {
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "selected_connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionCandidate"
+            },
+            "title": "Selected Connections",
+            "type": "array"
+          },
           "source_node_id": {
             "title": "Source Node Id",
             "type": "string"
@@ -990,26 +1258,49 @@
         "type": "object"
       },
       "ConnectSocketsRequest": {
+        "additionalProperties": false,
         "properties": {
-          "source_field": {
-            "title": "Source Field",
-            "type": "string"
-          },
           "source_node_id": {
             "title": "Source Node Id",
             "type": "string"
+          },
+          "source_path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Source Path",
+            "type": "array"
           },
           "source_pin_id": {
             "title": "Source Pin Id",
             "type": "string"
           },
-          "target_field": {
-            "title": "Target Field",
-            "type": "string"
-          },
           "target_node_id": {
             "title": "Target Node Id",
             "type": "string"
+          },
+          "target_path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Target Path",
+            "type": "array"
           },
           "target_pin_id": {
             "title": "Target Pin Id",
@@ -1019,13 +1310,73 @@
         "required": [
           "source_node_id",
           "source_pin_id",
-          "source_field",
+          "source_path",
           "target_node_id",
           "target_pin_id",
-          "target_field"
+          "target_path"
         ],
         "title": "ConnectSocketsRequest",
         "type": "object"
+      },
+      "ConnectionCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "source_path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Source Path",
+            "type": "array"
+          },
+          "source_pin_id": {
+            "default": "",
+            "title": "Source Pin Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "target_path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Target Path",
+            "type": "array"
+          },
+          "target_pin_id": {
+            "title": "Target Pin Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_pin_id"
+        ],
+        "title": "ConnectionCandidate",
+        "type": "object"
+      },
+      "ConnectionState": {
+        "enum": [
+          "healthy",
+          "unavailable"
+        ],
+        "title": "ConnectionState",
+        "type": "string"
       },
       "ContractEndpoint": {
         "properties": {
@@ -1087,6 +1438,13 @@
             "description": "C++ product build type.",
             "title": "Build Type",
             "type": "string"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
           },
           "contract_version": {
             "description": "Stable UI control plane contract version.",
@@ -1273,14 +1631,12 @@
           "language": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/BlueprintLanguageContractModel"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Language"
+            ]
           },
           "relative_path": {
             "anyOf": [
@@ -1337,14 +1693,28 @@
             "title": "Position Y",
             "type": "number"
           },
+          "template": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeTemplateReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "template_id": {
-            "title": "Template Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
           }
         },
-        "required": [
-          "template_id"
-        ],
         "title": "CreateNodeFromTemplateRequest",
         "type": "object"
       },
@@ -1700,6 +2070,11 @@
             "title": "Events",
             "type": "array"
           },
+          "exhausted": {
+            "description": "True when the page reaches the current event tail.",
+            "title": "Exhausted",
+            "type": "boolean"
+          },
           "next_sequence": {
             "description": "Pass this as sequence on the next poll.",
             "title": "Next Sequence",
@@ -1722,9 +2097,49 @@
           "event_count",
           "dropped_count",
           "next_sequence",
+          "exhausted",
           "events"
         ],
         "title": "EventsResponse",
+        "type": "object"
+      },
+      "FaultListResponse": {
+        "properties": {
+          "faults": {
+            "items": {
+              "$ref": "#/components/schemas/RunFaultResponse"
+            },
+            "title": "Faults",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "faults"
+        ],
+        "title": "FaultListResponse",
+        "type": "object"
+      },
+      "FaultRetryResponse": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "retry_accepted": {
+            "title": "Retry Accepted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "retry_accepted"
+        ],
+        "title": "FaultRetryResponse",
         "type": "object"
       },
       "FileContentResponse": {
@@ -1753,13 +2168,104 @@
         "title": "FileContentResponse",
         "type": "object"
       },
+      "FunctionParameterModel": {
+        "properties": {
+          "default_value": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Value"
+          },
+          "direction": {
+            "default": "input",
+            "enum": [
+              "input",
+              "output"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "schema_id": {
+            "minLength": 1,
+            "title": "Schema Id",
+            "type": "string"
+          },
+          "type_id": {
+            "minLength": 1,
+            "title": "Type Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "schema_id",
+          "type_id"
+        ],
+        "title": "FunctionParameterModel",
+        "type": "object"
+      },
+      "FunctionSignatureModel": {
+        "properties": {
+          "kind": {
+            "default": "none",
+            "enum": [
+              "none",
+              "pure_function",
+              "procedure",
+              "event_handler"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/FunctionParameterModel"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "signature_id": {
+            "default": "",
+            "title": "Signature Id",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "title": "FunctionSignatureModel",
+        "type": "object"
+      },
       "GraphMutationResponse": {
         "properties": {
           "affected_binding_count": {
             "default": 0,
-            "description": "Number of field bindings created or changed atomically.",
+            "description": "Number of connections created atomically.",
             "title": "Affected Binding Count",
             "type": "integer"
+          },
+          "connection_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionCandidate"
+            },
+            "title": "Connection Candidates",
+            "type": "array"
           },
           "created_edge_id": {
             "description": "Edge id created by the backend.",
@@ -1771,18 +2277,18 @@
             "title": "Created Node Id",
             "type": "string"
           },
+          "graph": {
+            "additionalProperties": true,
+            "description": "Updated structured Blueprint graph.",
+            "title": "Graph",
+            "type": "object"
+          },
           "graph_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Updated Blueprint Graph JSON.",
-            "title": "Graph Json"
+            "additionalProperties": true,
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Graph Json",
+            "type": "object"
           },
           "graph_revision": {
             "description": "New graph revision.",
@@ -1799,6 +2305,12 @@
             "description": "Mutated UI session id.",
             "title": "Session Id",
             "type": "string"
+          },
+          "updated_node_id": {
+            "default": "",
+            "description": "Existing call site explicitly updated by the backend.",
+            "title": "Updated Node Id",
+            "type": "string"
           }
         },
         "required": [
@@ -1806,6 +2318,7 @@
           "graph_revision",
           "created_node_id",
           "created_edge_id",
+          "graph",
           "graph_json"
         ],
         "title": "GraphMutationResponse",
@@ -1854,18 +2367,18 @@
       },
       "GraphResponse": {
         "properties": {
+          "graph": {
+            "additionalProperties": true,
+            "description": "Structured Blueprint graph.",
+            "title": "Graph",
+            "type": "object"
+          },
           "graph_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Blueprint Graph JSON.",
-            "title": "Graph Json"
+            "additionalProperties": true,
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Graph Json",
+            "type": "object"
           },
           "graph_revision": {
             "description": "Current graph revision.",
@@ -1887,6 +2400,7 @@
         "required": [
           "session_id",
           "graph_revision",
+          "graph",
           "graph_json"
         ],
         "title": "GraphResponse",
@@ -1967,6 +2481,59 @@
         "title": "InstallPluginRequest",
         "type": "object"
       },
+      "InterfaceBindingModel": {
+        "properties": {
+          "implementation_asset_id": {
+            "minLength": 1,
+            "title": "Implementation Asset Id",
+            "type": "string"
+          },
+          "interface_asset_id": {
+            "minLength": 1,
+            "title": "Interface Asset Id",
+            "type": "string"
+          },
+          "method_id": {
+            "minLength": 1,
+            "title": "Method Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interface_asset_id",
+          "method_id",
+          "implementation_asset_id"
+        ],
+        "title": "InterfaceBindingModel",
+        "type": "object"
+      },
+      "InterfaceMethodModel": {
+        "properties": {
+          "kind": {
+            "default": "function",
+            "enum": [
+              "function",
+              "event"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "method_id": {
+            "minLength": 1,
+            "title": "Method Id",
+            "type": "string"
+          },
+          "signature": {
+            "$ref": "#/components/schemas/FunctionSignatureModel"
+          }
+        },
+        "required": [
+          "method_id",
+          "signature"
+        ],
+        "title": "InterfaceMethodModel",
+        "type": "object"
+      },
       "LoadInstalledSampleRequest": {
         "properties": {
           "node_id": {
@@ -1991,6 +2558,37 @@
           "plugin_id"
         ],
         "title": "LoadInstalledSampleRequest",
+        "type": "object"
+      },
+      "NodeTemplateReference": {
+        "properties": {
+          "manifest_node_id": {
+            "minLength": 1,
+            "title": "Manifest Node Id",
+            "type": "string"
+          },
+          "plugin_id": {
+            "minLength": 1,
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_version": {
+            "minLength": 1,
+            "title": "Plugin Version",
+            "type": "string"
+          },
+          "target_asset_id": {
+            "default": "",
+            "title": "Target Asset Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "plugin_version",
+          "manifest_node_id"
+        ],
+        "title": "NodeTemplateReference",
         "type": "object"
       },
       "NodeTemplatesResponse": {
@@ -2271,6 +2869,38 @@
         "title": "OpsRunSummary",
         "type": "object"
       },
+      "OpsRunsPageResponse": {
+        "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/OpsRunSummary"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "runs"
+        ],
+        "title": "OpsRunsPageResponse",
+        "type": "object"
+      },
       "OpsRunsResponse": {
         "properties": {
           "lifecycle": {
@@ -2283,6 +2913,17 @@
               }
             ],
             "title": "Lifecycle"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "ok": {
             "title": "Ok",
@@ -2356,6 +2997,54 @@
           }
         },
         "title": "PauseRunRequest",
+        "type": "object"
+      },
+      "PluginCatalogResponse": {
+        "properties": {
+          "diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogDiagnostic"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
+          "identity": {
+            "description": "Opaque generation identity; consumers compare it as a whole.",
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Identity",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/PluginEntry"
+            },
+            "title": "Packages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "identity",
+          "packages",
+          "diagnostics"
+        ],
+        "title": "PluginCatalogResponse",
         "type": "object"
       },
       "PluginEntry": {
@@ -2476,6 +3165,17 @@
             "description": "Plugin ABI version.",
             "title": "Abi Version",
             "type": "string"
+          },
+          "cleanup_warnings": {
+            "description": "Installation receipt remains valid; these owned upload paths require cleanup reconciliation.",
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Cleanup Warnings",
+            "type": "array"
           },
           "generation": {
             "default": 0,
@@ -2627,6 +3327,51 @@
         "title": "PluginRemovalResponse",
         "type": "object"
       },
+      "ProjectAssetViewStateModel": {
+        "properties": {
+          "collapsed_groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collapsed Groups",
+            "type": "array"
+          },
+          "expanded_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Expanded Nodes",
+            "type": "array"
+          },
+          "selected_node_id": {
+            "default": "",
+            "title": "Selected Node Id",
+            "type": "string"
+          },
+          "viewport": {
+            "$ref": "#/components/schemas/CanvasViewportModel"
+          }
+        },
+        "title": "ProjectAssetViewStateModel",
+        "type": "object"
+      },
+      "ProjectAssetViewStateResponse": {
+        "properties": {
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProjectAssetViewStateModel"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ProjectAssetViewStateResponse",
+        "type": "object"
+      },
       "ProjectResponse": {
         "properties": {
           "ok": {
@@ -2679,10 +3424,23 @@
       },
       "ReconcileRequest": {
         "properties": {
+          "after": {
+            "default": "",
+            "maxLength": 4096,
+            "title": "After",
+            "type": "string"
+          },
           "dry_run": {
             "default": true,
             "title": "Dry Run",
             "type": "boolean"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
           },
           "stuck_seconds": {
             "default": 600,
@@ -2707,6 +3465,17 @@
           "dry_run": {
             "title": "Dry Run",
             "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "ok": {
             "title": "Ok",
@@ -2733,6 +3502,17 @@
         ],
         "title": "ReconcileResponse",
         "type": "object"
+      },
+      "ReconciliationState": {
+        "enum": [
+          "none",
+          "required",
+          "in_progress",
+          "resolved",
+          "manual_required"
+        ],
+        "title": "ReconciliationState",
+        "type": "string"
       },
       "RecoveryListResponse": {
         "properties": {
@@ -2839,6 +3619,44 @@
         "title": "ResumeRunRequest",
         "type": "object"
       },
+      "RunFaultResponse": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "recovery_condition": {
+            "title": "Recovery Condition",
+            "type": "string"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          },
+          "retry_state": {
+            "title": "Retry State",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "scope",
+          "resource",
+          "recovery_condition",
+          "attempts",
+          "retry_state"
+        ],
+        "title": "RunFaultResponse",
+        "type": "object"
+      },
       "RunRequest": {
         "example": {
           "run_id": "ui-run-001",
@@ -2911,20 +3729,84 @@
           "snapshot_path": "E:/workspace/service_state/runs/ui-run-001/snapshot.json"
         },
         "properties": {
+          "command_receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command Receipt"
+          },
+          "confirmed_lifecycle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Lifecycle"
+          },
+          "connection_state": {
+            "$ref": "#/components/schemas/ConnectionState",
+            "default": "healthy"
+          },
+          "host_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Generation"
+          },
           "lifecycle": {
             "description": "Run lifecycle state.",
             "title": "Lifecycle",
             "type": "string"
+          },
+          "observation_error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Error"
           },
           "ok": {
             "description": "True only for accepted starts or completed successful runs.",
             "title": "Ok",
             "type": "boolean"
           },
+          "reconciliation_attempts": {
+            "default": 0,
+            "title": "Reconciliation Attempts",
+            "type": "integer"
+          },
+          "reconciliation_state": {
+            "$ref": "#/components/schemas/ReconciliationState",
+            "default": "none"
+          },
           "report_path": {
             "default": "",
             "description": "HTML report path inside workspace.",
             "title": "Report Path",
+            "type": "string"
+          },
+          "request_id": {
+            "default": "",
+            "title": "Request Id",
             "type": "string"
           },
           "result": {
@@ -3048,23 +3930,17 @@
         "type": "object"
       },
       "SetBlueprintDocumentRequest": {
+        "additionalProperties": false,
         "properties": {
-          "blueprint_document_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
+          "blueprint_document": {
+            "additionalProperties": true,
             "description": "Versioned openocean.blueprint_document JSON.",
-            "title": "Blueprint Document Json"
+            "title": "Blueprint Document",
+            "type": "object"
           }
         },
         "required": [
-          "blueprint_document_json"
+          "blueprint_document"
         ],
         "title": "SetBlueprintDocumentRequest",
         "type": "object"
@@ -3096,6 +3972,7 @@
         "type": "object"
       },
       "SetGraphRequest": {
+        "additionalProperties": false,
         "example": {
           "graph_json": {
             "edges": [],
@@ -3111,22 +3988,15 @@
           }
         },
         "properties": {
-          "graph_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Blueprint Graph JSON object or serialized JSON string.",
-            "title": "Graph Json"
+          "graph": {
+            "additionalProperties": true,
+            "description": "Structured Blueprint graph.",
+            "title": "Graph",
+            "type": "object"
           }
         },
         "required": [
-          "graph_json"
+          "graph"
         ],
         "title": "SetGraphRequest",
         "type": "object"
@@ -3213,6 +4083,7 @@
         "type": "object"
       },
       "SocketControlRequest": {
+        "additionalProperties": false,
         "example": {
           "control_kind": "number",
           "target_field": "sample_count",
@@ -3224,6 +4095,17 @@
           "control_kind": {
             "anyOf": [
               {
+                "enum": [
+                  "auto",
+                  "number",
+                  "string",
+                  "bool",
+                  "enum",
+                  "json",
+                  "array",
+                  "file_path",
+                  "filepath"
+                ],
                 "type": "string"
               },
               {
@@ -3233,15 +4115,25 @@
             "description": "Optional control kind; backend infers when omitted.",
             "title": "Control Kind"
           },
-          "target_field": {
-            "description": "Target field path, e.g. sample_count.",
-            "title": "Target Field",
-            "type": "string"
-          },
           "target_node_id": {
             "description": "Target plugin node id.",
             "title": "Target Node Id",
             "type": "string"
+          },
+          "target_path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Target Path",
+            "type": "array"
           },
           "target_pin_id": {
             "description": "Target input pin id.",
@@ -3262,12 +4154,13 @@
         "required": [
           "target_node_id",
           "target_pin_id",
-          "target_field"
+          "target_path"
         ],
         "title": "SocketControlRequest",
         "type": "object"
       },
       "SocketSinkRequest": {
+        "additionalProperties": false,
         "example": {
           "path": "D:/OpenOcean/exports/oob-output.shd",
           "sink_kind": "save_artifact",
@@ -3289,19 +4182,34 @@
             "title": "Path"
           },
           "sink_kind": {
-            "description": "save_json, save_artifact, or plot_preview.",
+            "description": "Declared output sink kind.",
+            "enum": [
+              "save_json",
+              "save_artifact",
+              "plot_preview"
+            ],
             "title": "Sink Kind",
-            "type": "string"
-          },
-          "source_field": {
-            "description": "Source field path, e.g. artifacts.",
-            "title": "Source Field",
             "type": "string"
           },
           "source_node_id": {
             "description": "Source plugin node id.",
             "title": "Source Node Id",
             "type": "string"
+          },
+          "source_path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Source Path",
+            "type": "array"
           },
           "source_pin_id": {
             "description": "Source output pin id.",
@@ -3312,10 +4220,47 @@
         "required": [
           "source_node_id",
           "source_pin_id",
-          "source_field",
+          "source_path",
           "sink_kind"
         ],
         "title": "SocketSinkRequest",
+        "type": "object"
+      },
+      "StateCellModel": {
+        "properties": {
+          "default_value": {
+            "title": "Default Value"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 1048576,
+            "maximum": 1048576.0,
+            "minimum": 1.0,
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "schema_id": {
+            "minLength": 1,
+            "title": "Schema Id",
+            "type": "string"
+          },
+          "type_id": {
+            "minLength": 1,
+            "title": "Type Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "schema_id",
+          "type_id",
+          "default_value"
+        ],
+        "title": "StateCellModel",
         "type": "object"
       },
       "StatusPayload": {
@@ -3352,6 +4297,37 @@
           }
         },
         "title": "StatusPayload",
+        "type": "object"
+      },
+      "StructuredContentResponse": {
+        "properties": {
+          "content": {
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Content",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "data",
+          "content"
+        ],
+        "title": "StructuredContentResponse",
         "type": "object"
       },
       "TraceEventsResponse": {
@@ -3520,9 +4496,7 @@
             "title": "Expected Revision"
           },
           "language": {
-            "additionalProperties": true,
-            "title": "Language",
-            "type": "object"
+            "$ref": "#/components/schemas/BlueprintLanguageContractModel"
           }
         },
         "required": [
@@ -3532,10 +4506,22 @@
         "type": "object"
       },
       "UpdateNodeFieldRequest": {
+        "additionalProperties": false,
         "properties": {
-          "field_path": {
-            "title": "Field Path",
-            "type": "string"
+          "path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Path",
+            "type": "array"
           },
           "pin_id": {
             "title": "Pin Id",
@@ -3547,10 +4533,45 @@
         },
         "required": [
           "pin_id",
-          "field_path",
+          "path",
           "value"
         ],
         "title": "UpdateNodeFieldRequest",
+        "type": "object"
+      },
+      "UpdatePluginReferenceRequest": {
+        "properties": {
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "template": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeTemplateReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "UpdatePluginReferenceRequest",
         "type": "object"
       },
       "ValidateCompositeRequest": {
@@ -4329,6 +5350,69 @@
         ]
       }
     },
+    "/ops/faults": {
+      "get": {
+        "operationId": "faults_ops_faults_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Faults",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/ops/faults/{run_id}/retry": {
+      "post": {
+        "operationId": "retry_faults_ops_faults__run_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultRetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Faults",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
     "/ops/health": {
       "get": {
         "operationId": "health_ops_health_get",
@@ -4393,6 +5477,29 @@
         ]
       }
     },
+    "/ops/performance-policy": {
+      "get": {
+        "operationId": "performance_policy_ops_performance_policy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Performance Policy Ops Performance Policy Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Performance Policy",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
     "/ops/resources": {
       "get": {
         "operationId": "resources_ops_resources_get",
@@ -4418,6 +5525,28 @@
       "get": {
         "operationId": "runs_ops_runs_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
           {
             "in": "query",
             "name": "lifecycle",
@@ -4458,6 +5587,77 @@
           }
         },
         "summary": "Runs",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/ops/runs/page": {
+      "get": {
+        "operationId": "runs_page_ops_runs_page_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lifecycle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lifecycle"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsRunsPageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Runs Page",
         "tags": [
           "ops"
         ]
@@ -4582,6 +5782,48 @@
           }
         },
         "summary": "Build an .apkg through the official canonical builder",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/plugins/catalog": {
+      "get": {
+        "operationId": "plugin_catalog_plugins_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Plugin Catalog",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/plugins/catalog/refresh": {
+      "post": {
+        "operationId": "refresh_plugin_catalog_plugins_catalog_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refresh Plugin Catalog",
         "tags": [
           "plugins"
         ]
@@ -4858,6 +6100,57 @@
           }
         },
         "summary": "Resolve an installed composite package dependency lock",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/plugins/{plugin_id}/{plugin_version}/editor": {
+      "get": {
+        "operationId": "plugin_editor_description_plugins__plugin_id___plugin_version__editor_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "title": "Plugin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "plugin_version",
+            "required": true,
+            "schema": {
+              "title": "Plugin Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInspectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plugin Editor Description",
         "tags": [
           "plugins"
         ]
@@ -5766,6 +7059,116 @@
         ]
       }
     },
+    "/projects/{project_id}/assets/{asset_id}/view-state": {
+      "get": {
+        "operationId": "get_view_state_projects__project_id__assets__asset_id__view_state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAssetViewStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get View State",
+        "tags": [
+          "projects"
+        ]
+      },
+      "put": {
+        "operationId": "put_view_state_projects__project_id__assets__asset_id__view_state_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectAssetViewStateModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAssetViewStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put View State",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/projects/{project_id}/checkpoint": {
       "post": {
         "operationId": "checkpoint_projects__project_id__checkpoint_post",
@@ -6505,7 +7908,20 @@
             "required": false,
             "schema": {
               "default": 0,
+              "minimum": 0,
               "title": "Sequence",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
               "type": "integer"
             }
           }
@@ -6631,6 +8047,57 @@
         "summary": "Request cooperative pause",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/runs/{run_id}/preview": {
+      "get": {
+        "operationId": "get_preview_runs__run_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "output_id",
+            "required": true,
+            "schema": {
+              "title": "Output Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StructuredContentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read an explicit bounded scalar-grid preview from the run snapshot",
+        "tags": [
+          "reports"
         ]
       }
     },
@@ -6887,7 +8354,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FileContentResponse"
+                  "$ref": "#/components/schemas/StructuredContentResponse"
                 }
               }
             },
@@ -7598,7 +9065,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Atomically connect compatible same-name fields",
+        "summary": "Connect unique contract ports and return ambiguous candidates",
         "tags": [
           "graphs"
         ]
@@ -7971,6 +9438,67 @@
           }
         },
         "summary": "Set an unconnected plugin input field",
+        "tags": [
+          "graphs"
+        ]
+      }
+    },
+    "/sessions/{session_id}/graph/nodes/{node_id}/plugin-reference": {
+      "put": {
+        "operationId": "update_plugin_reference_sessions__session_id__graph_nodes__node_id__plugin_reference_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePluginReferenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Explicitly update one parent call site to an installed plugin template",
         "tags": [
           "graphs"
         ]

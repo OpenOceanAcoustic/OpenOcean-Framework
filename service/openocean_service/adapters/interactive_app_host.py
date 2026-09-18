@@ -1,14 +1,23 @@
 from __future__ import annotations
 
+from openocean_service.models.structured import parse_json, object_copy
+
+from contextlib import nullcontext
 import json
 import logging
-import queue
+import os
 import subprocess
 import threading
+import socket
+import secrets
+from uuid import uuid4
 import time
 from pathlib import Path
 from typing import Any
 
+from openocean_service.adapters.host_channel import ChannelFault, HostChannel
+from openocean_service.adapters.multiplex_channel import MultiplexHostChannel
+from openocean_service.adapters.local_control_channel import LocalControlChannel, accept_control
 from openocean_service.adapters.app_host import AppHostError, ScenarioResult
 from openocean_service.adapters.process import ProcessExecutionError, run_process
 from openocean_service.config import ServiceConfig
@@ -24,15 +33,19 @@ class InteractiveAppHostAdapter:
         self.config = config
         self.logger = logger or logging.getLogger("openocean_service")
         self._lock = threading.Lock()
+        self._legacy_lock = threading.Lock()
         self._next_id = 1
-        self._process: subprocess.Popen[str] | None = None
-        self._stdout: queue.Queue[str | None] = queue.Queue()
-        self._stderr_tail = ""
-        self._stderr_lock = threading.Lock()
+        self._process: subprocess.Popen[bytes] | None = None
+        self._channel: HostChannel | None = None
+        self._control_channel: LocalControlChannel | None = None
+        self.generation = 0
         self.app_host_contract: dict[str, Any] = {}
 
     def probe(self) -> dict:
-        return self.command({"command": "probe"})
+        # command() validates the success envelope and returns only its result.
+        # The probe interface also serves the one-shot adapter and includes ok.
+        result = self.command({"command": "probe"})
+        return {"ok": True, **result}
 
     def command(self, payload: dict[str, Any]) -> dict:
         if not isinstance(payload.get("command"), str) or not payload["command"]:
@@ -45,39 +58,65 @@ class InteractiveAppHostAdapter:
                     "suggestion": "Pass a supported app_host command.",
                 },
             )
+        started = time.monotonic()
+        deadline = started + self.config.command_timeout_seconds
         with self._lock:
-            process = self._ensure_process_locked()
-            request_id = str(self._next_id)
+            self._ensure_process_locked()
+            request_id = payload.get("id", uuid4().hex)
+            if not isinstance(request_id, str) or not request_id or len(request_id.encode("utf-8")) > 4096:
+                raise ValueError("Request identity must be a nonempty string of at most 4096 bytes")
             self._next_id += 1
-            request = dict(payload)
-            request["id"] = request_id
-            text = json.dumps(request, ensure_ascii=False, separators=(",", ":"))
-            started = time.perf_counter()
-            try:
-                assert process.stdin is not None
-                process.stdin.write(text + "\n")
-                process.stdin.flush()
-            except Exception as exc:  # noqa: BLE001 - bridge boundary reports pipe failures.
-                self._kill_locked()
-                raise AppHostError(
-                    "interactive app_host pipe write failed",
-                    status={
-                        "code": "IoError",
-                        "message": str(exc),
-                        "field_path": "app_host.stdin",
-                        "suggestion": "Restart the service and reconcile stuck runs.",
-                    },
-                ) from exc
-
-            line = self._read_response_locked(request_id, payload["command"])
-            duration_ms = int((time.perf_counter() - started) * 1000)
-            self.logger.info(
-                "interactive app_host command=%s duration_ms=%s response_bytes=%s",
-                payload["command"],
-                duration_ms,
-                len(line.encode("utf-8")),
-            )
-            return self._parse_response(line, request_id, payload["command"])
+            channel = self._channel
+            generation = self.generation
+            independent = self._control_channel is not None
+            wire_command = payload["command"]
+            if self._control_channel is not None and wire_command in {
+                "request_cancel", "request_pause", "run_status", "run_status_light", "performance_policy", "ping", "command_receipt", "faults"
+            }:
+                channel = self._control_channel
+                if wire_command == "run_status":
+                    wire_command = "run_status_light"
+            elif channel is not None and channel._fault is not None and self._control_channel is not None:
+                raise AppHostError("Ordinary host channel requires recovery; control remains available", status={
+                    "code": "ResourceExhausted", "field_path": "run.admission", "delivery_state": "not_sent",
+                    "message": "Ordinary transport failed; use control to cancel or reconcile existing work."})
+        assert channel is not None
+        request = dict(payload)
+        request["id"] = request_id
+        request["command"] = wire_command
+        if independent:
+            request["host_generation"] = generation
+            request["required_capabilities"] = list(dict.fromkeys([*request.get("required_capabilities", []), "independent_control.v1"]))
+        multiplex = isinstance(channel, MultiplexHostChannel)
+        if multiplex:
+            request["required_capabilities"] = list(dict.fromkeys([*request.get("required_capabilities", []), "concurrent_commands.v1"]))
+            request["deadline_unix_ms"] = int((time.time() + max(0, deadline - time.monotonic())) * 1000)
+        text = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+        try:
+            with nullcontext() if multiplex else self._legacy_lock:
+                if multiplex:
+                    response = channel.exchange(request_id, wire_command, text, deadline)
+                else:
+                    if time.monotonic() >= deadline:
+                        raise ChannelFault("DeadlineExceeded", "request expired before pipe write")
+                    channel.send(text)
+                    response = parse_json(channel.receive(max(0, deadline - time.monotonic())))
+                return self._parse_response(response, request_id, wire_command)
+        except (ChannelFault, ValueError) as exc:
+            fault = exc if isinstance(exc, ChannelFault) else ChannelFault("JsonSyntax", str(exc))
+            # Queue refusal and a correlated timeout do not corrupt multiplex framing.
+            if not multiplex or fault.code not in {"DeadlineExceeded", "ResourceExhausted"} or channel._fault:
+                with self._lock:
+                    if self._control_channel is channel or (self._channel is channel and self._control_channel is None):
+                        self._kill_locked()
+            raise AppHostError(fault.message, status={
+                "code": fault.code, "message": fault.message,
+                "field_path": "app_host.transport", "request_id": request_id, "host_generation": generation,
+                "suggestion": "Reconcile affected state; never automatically replay mutations.",
+            }) from exc
+        finally:
+            self.logger.info("interactive app_host command=%s request_id=%s duration_ms=%s",
+                             payload["command"], request_id, int((time.monotonic() - started) * 1000))
 
     def scenario(self, commands: list[dict], *, name: str = "scenario") -> ScenarioResult:
         results: list[dict] = []
@@ -118,7 +157,12 @@ class InteractiveAppHostAdapter:
         if process is None:
             return {"name": "interactive_app_host", "ok": True, "message": "not started"}
         if process.poll() is None:
-            return {"name": "interactive_app_host", "ok": True, "message": "running"}
+            ordinary_ok = self._channel is not None and not self._channel._fault and not self._channel._closed
+            control_ok = self._control_channel is not None and not self._control_channel._fault and not self._control_channel._closed
+            return {"name": "interactive_app_host", "ok": bool(ordinary_ok and (control_ok or self._control_channel is None)),
+                    "message": "running" if ordinary_ok else "ordinary transport unavailable; reconciliation required",
+                    "ordinary_available": bool(ordinary_ok), "independent_control_available": bool(control_ok),
+                    "generation": self.generation}
         return {
             "name": "interactive_app_host",
             "ok": False,
@@ -129,21 +173,21 @@ class InteractiveAppHostAdapter:
         with self._lock:
             if self._process is None:
                 return
-            if self._process.poll() is None:
-                try:
-                    request = {
-                        "id": str(self._next_id),
-                        "command": "shutdown",
-                    }
+            try:
+                if self._process.poll() is None and self._channel is not None:
+                    request = {"id": str(self._next_id), "command": "shutdown"}
                     self._next_id += 1
-                    assert self._process.stdin is not None
-                    self._process.stdin.write(json.dumps(request) + "\n")
-                    self._process.stdin.flush()
-                    self._stdout.get(timeout=2.0)
+                    encoded = (json.dumps(request) + "\n").encode("utf-8")
+                    if isinstance(self._channel, MultiplexHostChannel):
+                        self._channel.exchange(request["id"], "shutdown", encoded, time.monotonic() + 2.0)
+                    else:
+                        self._channel.send(encoded)
+                        self._channel.receive(2.0)
                     self._process.wait(timeout=2.0)
-                except Exception:
-                    self._kill_locked()
-            self._process = None
+            except (ChannelFault, OSError, subprocess.TimeoutExpired):
+                self.logger.warning("app_host graceful shutdown failed; terminating owned process tree")
+            finally:
+                self._kill_locked()
 
     def _ensure_ready(self) -> None:
         if not self.config.app_host_path.is_file():
@@ -158,7 +202,7 @@ class InteractiveAppHostAdapter:
             )
         self.config.workspace_root.mkdir(parents=True, exist_ok=True)
 
-    def _ensure_process_locked(self) -> subprocess.Popen[str]:
+    def _ensure_process_locked(self) -> subprocess.Popen[bytes]:
         self._ensure_ready()
         if self._process is not None:
             if self._process.poll() is None:
@@ -168,7 +212,7 @@ class InteractiveAppHostAdapter:
                 "starting a fresh host (in-flight runs still require reconciliation)",
                 self._process.returncode,
             )
-            self._process = None
+            self._kill_locked()
         self.app_host_contract = self._load_contract_locked()
         args = [
             str(self.config.app_host_path),
@@ -178,27 +222,46 @@ class InteractiveAppHostAdapter:
             "--plugin-store",
             str(self.config.plugin_store_root),
         ]
-        stdout_queue: queue.Queue[str | None] = queue.Queue()
-        self._stdout = stdout_queue
-        self._stderr_tail = ""
         self._process = subprocess.Popen(
-            args,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=os.name == "posix",
         )
-        threading.Thread(
-            target=self._read_stdout,
-            args=(self._process, stdout_queue),
-            daemon=True,
-        ).start()
-        threading.Thread(target=self._read_stderr, args=(self._process,), daemon=True).start()
+        self.generation = secrets.randbits(52) + 1
+        if "concurrent_commands.v1" in self.app_host_contract.get("capabilities", []):
+            self._channel = MultiplexHostChannel(self._process, self.config.max_stdout_bytes,
+                                                 self.config.max_stderr_bytes, self.config.performance)
+        else:
+            self._channel = HostChannel(self._process, self.config.max_stdout_bytes, self.config.max_stderr_bytes)
+        if "independent_control.v1" in self.app_host_contract.get("capabilities", []):
+            try:
+                self._connect_control_locked()
+            except (OSError, ValueError, ChannelFault, AppHostError) as error:
+                self._kill_locked()
+                raise AppHostError("Required local control bootstrap failed", status={
+                    "code": "FailedPrecondition", "field_path": "app_host.control",
+                    "message": "Independent local control must be ready before run admission."}) from error
         self.logger.info("interactive app_host started pid=%s", self._process.pid)
         return self._process
+
+    def _connect_control_locked(self) -> None:
+        assert self._process is not None and isinstance(self._channel, MultiplexHostChannel)
+        timeout = min(5.0, self.config.command_timeout_seconds)
+        token = secrets.token_hex(32)
+        request_id = uuid4().hex
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen(1)
+            request = {"id": request_id, "command": "connect_control",
+                "port": listener.getsockname()[1], "token": token, "generation": self.generation}
+            wire = json.dumps(request, separators=(',', ':'), allow_nan=False).encode('utf-8') + b'\n'
+            response = self._channel.exchange(request_id, 'connect_control', wire, time.monotonic() + timeout)
+            self._parse_response(response, request_id, 'connect_control')
+            connection = accept_control(listener, token, self.generation, timeout)
+            try:
+                self._control_channel = LocalControlChannel(connection, self._process.pid, self.config.performance)
+            except BaseException:
+                connection.close()
+                raise
 
     def _load_contract_locked(self) -> dict[str, Any]:
         try:
@@ -234,8 +297,8 @@ class InteractiveAppHostAdapter:
                 },
             )
         try:
-            contract = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
+            contract = object_copy(parse_json(result.stdout))
+        except ValueError as exc:
             raise AppHostError(
                 "openocean_app_host contract is not JSON",
                 status={
@@ -248,89 +311,14 @@ class InteractiveAppHostAdapter:
         return validate_app_host_contract(contract)
 
     def _read_response_locked(self, request_id: str, command: str) -> str:
-        try:
-            line = self._stdout.get(timeout=self.config.command_timeout_seconds)
-        except queue.Empty as exc:
-            self._kill_locked()
-            raise AppHostError(
-                "interactive app_host command timed out",
-                status={
-                    "code": "DeadlineExceeded",
-                    "message": f"command timed out: {command}",
-                    "field_path": "app_host.stdout",
-                    "suggestion": "Inspect service logs and reconcile stuck runs.",
-                },
-            ) from exc
-        if line is None:
-            raise AppHostError(
-                "interactive app_host stdout closed",
-                status={
-                    "code": "ProcessFailed",
-                    "message": f"stdout closed while waiting for request {request_id}",
-                    "field_path": "app_host.stdout",
-                    "suggestion": "Restart the service and reconcile stuck runs.",
-                },
-            )
-        if len(line.encode("utf-8")) > self.config.max_stdout_bytes:
-            self._kill_locked()
-            raise AppHostError(
-                "interactive app_host response exceeded service limits",
-                status={
-                    "code": "ResourceExhausted",
-                    "message": "host response exceeded max_stdout_bytes",
-                    "field_path": "app_host.stdout",
-                    "suggestion": "Reduce response size or inspect artifacts through snapshot/report.",
-                },
-            )
-        return line
+        assert self._channel is not None
+        return self._channel.receive(self.config.command_timeout_seconds)
 
-    def _parse_response(self, line: str, request_id: str, command: str) -> dict:
-        try:
-            response = json.loads(line)
-        except json.JSONDecodeError as exc:
-            self._kill_locked()
-            raise AppHostError(
-                "interactive app_host stdout is not JSON",
-                status={
-                    "code": "JsonSyntax",
-                    "message": str(exc),
-                    "field_path": "app_host.stdout",
-                    "suggestion": "Inspect app_host build and service logs.",
-                },
-            ) from exc
+    def _parse_response(self, response: dict, request_id: str, command: str) -> dict:
         if not isinstance(response, dict):
-            self._kill_locked()
-            raise AppHostError(
-                "interactive app_host response is not an object",
-                status={
-                    "code": "TypeMismatch",
-                    "message": "host response must be a JSON object",
-                    "field_path": "app_host.stdout",
-                    "suggestion": "Inspect app_host protocol implementation.",
-                },
-            )
-        if response.get("id") != request_id:
-            self._kill_locked()
-            raise AppHostError(
-                "interactive app_host response id mismatch",
-                status={
-                    "code": "FailedPrecondition",
-                    "message": f"expected id {request_id}, got {response.get('id')}",
-                    "field_path": "app_host.stdout.id",
-                    "suggestion": "Restart the service; protocol stream is out of sync.",
-                },
-            )
-        if response.get("command") != command:
-            self._kill_locked()
-            raise AppHostError(
-                "interactive app_host response command mismatch",
-                status={
-                    "code": "FailedPrecondition",
-                    "message": f"expected command {command}, got {response.get('command')}",
-                    "field_path": "app_host.stdout.command",
-                    "suggestion": "Restart the service; protocol stream is out of sync.",
-                },
-            )
+            raise ChannelFault("TypeMismatch", "host response must be an object")
+        if response.get("id") != request_id or response.get("command") != command:
+            raise ChannelFault("FailedPrecondition", "host response correlation mismatch")
         if not response.get("ok", False):
             raise AppHostError(
                 "interactive app_host command failed",
@@ -345,39 +333,30 @@ class InteractiveAppHostAdapter:
         result = response.get("result", {})
         return result if isinstance(result, dict) else {"value": result}
 
-    def _read_stdout(
-        self,
-        process: subprocess.Popen[str],
-        stdout_queue: queue.Queue[str | None],
-    ) -> None:
-        try:
-            assert process.stdout is not None
-            for line in process.stdout:
-                stdout_queue.put(line.rstrip("\r\n"))
-        finally:
-            stdout_queue.put(None)
-
-    def _read_stderr(self, process: subprocess.Popen[str]) -> None:
-        assert process.stderr is not None
-        for chunk in process.stderr:
-            with self._stderr_lock:
-                self._stderr_tail = (self._stderr_tail + chunk)[-self.config.max_stderr_bytes :]
-
     def _stderr_snapshot(self) -> str:
-        with self._stderr_lock:
-            return self._stderr_tail
+        return self._channel.stderr_snapshot() if self._channel is not None else ""
 
     def _kill_locked(self) -> None:
-        process = self._process
-        if process is None:
-            return
-        if process.poll() is None:
-            process.kill()
+        control, self._control_channel = self._control_channel, None
+        if control is not None:
             try:
-                process.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                pass
+                control.close()
+            except (OSError, RuntimeError):
+                self.logger.exception("Control generation cleanup failed")
+            if self._process is not None:
+                try:
+                    self._process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+        channel = self._channel
+        self._channel = None
         self._process = None
+        if channel is not None:
+            try:
+                channel.close()
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                self.logger.exception("app_host generation=%s resource cleanup failed", self.generation)
+
 
 
 def validate_app_host_contract(contract: Any) -> dict[str, Any]:

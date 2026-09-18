@@ -18,27 +18,35 @@ namespace core {
 
 /// @brief 核心数据类型枚举（8 种基本类型）。
 enum class ValueType : std::uint8_t {
-    kNull          = 0,  ///< 空值 / 未设置
-    kBool          = 1,  ///< 布尔值
-    kInt64         = 2,  ///< 64 位有符号整数
-    kFloat64       = 3,  ///< 64 位双精度浮点（IEEE 754）
-    kString        = 4,  ///< UTF-8 字符串
-    kFloat64Array  = 5,  ///< 双精度浮点数组（连续内存，移动语义）
-    kInt64Array    = 6,  ///< 64 位整数数组（连续内存）
-    kStringArray   = 7,  ///< 字符串数组
+    kNull = 0,          ///< 空值 / 未设置
+    kBool = 1,          ///< 布尔值
+    kInt64 = 2,         ///< 64 位有符号整数
+    kFloat64 = 3,       ///< 64 位双精度浮点（IEEE 754）
+    kString = 4,        ///< UTF-8 字符串
+    kFloat64Array = 5,  ///< 双精度浮点数组（连续内存，移动语义）
+    kInt64Array = 6,    ///< 64 位整数数组（连续内存）
+    kStringArray = 7,   ///< 字符串数组
 };
 
 /// @brief 返回 ValueType 的可读名称（用于日志/诊断）。
 [[nodiscard]] constexpr std::string_view to_string(ValueType type) noexcept {
     switch (type) {
-    case ValueType::kNull:         return "Null";
-    case ValueType::kBool:         return "Bool";
-    case ValueType::kInt64:        return "Int64";
-    case ValueType::kFloat64:      return "Float64";
-    case ValueType::kString:       return "String";
-    case ValueType::kFloat64Array: return "Float64Array";
-    case ValueType::kInt64Array:   return "Int64Array";
-    case ValueType::kStringArray:  return "StringArray";
+        case ValueType::kNull:
+            return "Null";
+        case ValueType::kBool:
+            return "Bool";
+        case ValueType::kInt64:
+            return "Int64";
+        case ValueType::kFloat64:
+            return "Float64";
+        case ValueType::kString:
+            return "String";
+        case ValueType::kFloat64Array:
+            return "Float64Array";
+        case ValueType::kInt64Array:
+            return "Int64Array";
+        case ValueType::kStringArray:
+            return "StringArray";
     }
     return "Unknown";
 }

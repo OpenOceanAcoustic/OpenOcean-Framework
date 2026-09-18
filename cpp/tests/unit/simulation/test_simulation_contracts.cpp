@@ -1,14 +1,14 @@
-#include "openocean/blueprint/document.hpp"
-#include "openocean/compiler/graph_compiler.hpp"
-#include "openocean/compiler/execution_plan_validator.hpp"
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/simulation/contracts.hpp"
-
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <nlohmann/json.hpp>
 
-#include <limits>
-#include <algorithm>
+#include "openocean/blueprint/document.hpp"
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/compiler/execution_plan_validator.hpp"
+#include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/identity/execution_identity.hpp"
+#include "openocean/simulation/contracts.hpp"
 
 using namespace openocean;
 
@@ -53,21 +53,28 @@ TEST_CASE("SimTime rejects negative values and checked arithmetic overflow",
           "[unit][simulation][time][defensive]") {
     REQUIRE(simulation::SimTime::from_nanoseconds(0).ok());
     REQUIRE(simulation::SimTime::from_nanoseconds(-1).is_error());
-    const auto near_max = simulation::SimTime::from_nanoseconds(
-        std::numeric_limits<std::int64_t>::max() - 1).value();
+    const auto near_max =
+        simulation::SimTime::from_nanoseconds(std::numeric_limits<std::int64_t>::max() - 1).value();
     REQUIRE(near_max.checked_add(1).ok());
     REQUIRE(near_max.checked_add(2).is_error());
 }
 
 TEST_CASE("Simulation contracts reject unknown wire enum values",
           "[unit][simulation][contract][defensive]") {
-    const auto domain = nlohmann::json{
-        {"id", "bad"}, {"mode", "future_mode"}, {"step_ns", 0},
-    }.get<simulation::TimeDomainSpec>();
+    const auto domain =
+        nlohmann::json{
+            {"id", "bad"},
+            {"mode", "future_mode"},
+            {"step_ns", 0},
+        }
+            .get<simulation::TimeDomainSpec>();
     REQUIRE_FALSE(domain.validate().ok());
-    const auto execution = nlohmann::json{
-        {"mode", "future_mode"}, {"cache_policy", "future_cache"},
-    }.get<simulation::NodeExecutionSpec>();
+    const auto execution =
+        nlohmann::json{
+            {"mode", "future_mode"},
+            {"cache_policy", "future_cache"},
+        }
+            .get<simulation::NodeExecutionSpec>();
     REQUIRE_FALSE(execution.validate().ok());
 }
 
@@ -89,13 +96,16 @@ TEST_CASE("BlueprintDocument v1 imports as v2 batch-compatible document",
         {"parameters", nlohmann::json::object()},
     };
     cache::FingerprintBuilder fingerprint;
-    REQUIRE(fingerprint.feed_json("blueprint_document", nlohmann::json{
-        {"format", "openocean.blueprint_document"},
-        {"format_version", 1},
-        {"graph", graph},
-        {"node_payloads", nlohmann::json::object()},
-        {"parameters", nlohmann::json::object()},
-    }).ok());
+    REQUIRE(fingerprint
+                .feed_json("blueprint_document",
+                           nlohmann::json{
+                               {"format", "openocean.blueprint_document"},
+                               {"format_version", 1},
+                               {"graph", graph},
+                               {"node_payloads", nlohmann::json::object()},
+                               {"parameters", nlohmann::json::object()},
+                           })
+                .ok());
     legacy["content_digest"] = "xxh256:" + fingerprint.finalize_checked().value().to_hex();
 
     auto migrated = blueprint::BlueprintDocument::from_json(legacy.dump());
@@ -103,8 +113,9 @@ TEST_CASE("BlueprintDocument v1 imports as v2 batch-compatible document",
     REQUIRE(migrated.value().format_version == 2);
     REQUIRE_FALSE(migrated.value().simulation.enabled);
     REQUIRE(migrated.value().revision == 7);
-    REQUIRE(blueprint::BlueprintDocument::from_json(
-        migrated.value().to_json()).value().format_version == 2);
+    REQUIRE(blueprint::BlueprintDocument::from_json(migrated.value().to_json())
+                .value()
+                .format_version == 2);
 }
 
 TEST_CASE("Compiler emits plan v2 for event cycles and rejects unbounded fixed-step domains",
@@ -173,8 +184,7 @@ TEST_CASE("compiler rejects scheduled output feeding a batch-only node",
     compiler::GraphCompiler compiler;
     const auto result = compiler.compile(document);
     REQUIRE_FALSE(result.ok());
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
-                        [](const auto& diagnostic) {
-                            return diagnostic.code == "OO-COMPILER-SIMULATION-007";
-                        }));
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-COMPILER-SIMULATION-007"; }));
 }

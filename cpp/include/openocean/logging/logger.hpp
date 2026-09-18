@@ -7,13 +7,13 @@
 ///   - 日志分层：系统、运行、节点、插件、外部 EXE。
 ///   - 支持多 Sink 同时写入（控制台 + 文件）。
 
-#include "log_event.hpp"
-#include "log_sink.hpp"
-
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "log_event.hpp"
+#include "log_sink.hpp"
 
 namespace openocean {
 namespace logging {

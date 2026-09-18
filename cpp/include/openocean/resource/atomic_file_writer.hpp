@@ -9,10 +9,11 @@
 ///   - RunSnapshot 写入 JSON
 ///   - 配置文件保存
 
-#include "openocean/base/status.hpp"
-
+#include <cstdint>
 #include <filesystem>
 #include <string>
+
+#include "openocean/base/status.hpp"
 
 namespace openocean {
 namespace resource {
@@ -43,8 +44,10 @@ public:
 
     // 禁止拷贝，允许移动
     AtomicFileWriter(const AtomicFileWriter&) = delete;
+    /// On cleanup failure the moved-from object retains the previous resource for retry.
     AtomicFileWriter& operator=(const AtomicFileWriter&) = delete;
     AtomicFileWriter(AtomicFileWriter&&) noexcept;
+    /// On cleanup failure the moved-from object retains the previous resource for retry.
     AtomicFileWriter& operator=(AtomicFileWriter&&) noexcept;
 
     // -------------------------------------------------------------------------
@@ -58,14 +61,19 @@ public:
 
     /// @brief 写入数据到临时文件。
     /// @return Status::Ok() 成功。
-    [[nodiscard]] Status write(const void* data, std::size_t size_bytes) noexcept;
+    [[nodiscard]] Status write(const void* data, std::size_t size_bytes);
 
     /// @brief 提交：fsync + 原子 rename 到目标路径。
     /// @return Status::Ok() 成功。
-    [[nodiscard]] Status commit() noexcept;
+    /// committed() remains true if publication succeeded but directory durability failed.
+    [[nodiscard]] Status commit();
 
     /// @brief 回滚：删除临时文件。
     void rollback() noexcept;
+    /// Explicit rollback reports close/unlink errors; failed deletion can be retried.
+    [[nodiscard]] Status rollback_checked();
+    /// Failed fallback rollback attempts (including destruction).
+    [[nodiscard]] static std::uint64_t cleanup_failure_count() noexcept;
 
     /// @brief 是否已打开。
     [[nodiscard]] bool is_open() const noexcept { return file_ != nullptr; }

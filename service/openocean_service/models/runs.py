@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
+from openocean_service.models.run_observation import ConnectionState, ReconciliationState
 
 
 class RunRequest(BaseModel):
@@ -71,6 +72,14 @@ class RunResponse(BaseModel):
     run_id: str = Field(description="Run id.")
     session_id: str = Field(description="Session that owns the run.")
     lifecycle: str = Field(description="Run lifecycle state.")
+    confirmed_lifecycle: str | None = None
+    connection_state: ConnectionState = ConnectionState.HEALTHY
+    reconciliation_state: ReconciliationState = ReconciliationState.NONE
+    reconciliation_attempts: int = 0
+    observation_error: dict | None = None
+    request_id: str = ""
+    host_generation: int | None = None
+    command_receipt: dict | None = None
     snapshot_path: str = Field(default="", description="RunSnapshot path inside workspace.")
     report_path: str = Field(default="", description="HTML report path inside workspace.")
     result: dict | None = Field(default=None, description="Host/Runner status summary.")
@@ -83,6 +92,7 @@ class EventsResponse(BaseModel):
     event_count: int = Field(description="Number of returned events.")
     dropped_count: int = Field(description="Events dropped from bounded ring buffers.")
     next_sequence: int = Field(description="Pass this as sequence on the next poll.")
+    exhausted: bool = Field(description="True when the page reaches the current event tail.")
     events: list[dict] = Field(description="Incremental runtime events.")
 
 

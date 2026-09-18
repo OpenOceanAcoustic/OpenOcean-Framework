@@ -11,11 +11,11 @@
 ///   - update_canonical_u64(): 大端序（网络字节序）写入
 ///   - update_canonical_f64(): 规范化双精度（+0.0/−0.0统一为正零，NaN统一为特定模式）
 
-#include "digest.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+
+#include "digest.hpp"
 
 namespace openocean {
 namespace hashing {
@@ -34,9 +34,7 @@ public:
     HashBuilder& operator=(HashBuilder&& other) noexcept;
 
     /// @brief 喂入字符串数据。
-    void update(std::string_view data) {
-        update(data.data(), data.size());
-    }
+    void update(std::string_view data) { update(data.data(), data.size()); }
 
     /// @brief 喂入原始字节（调用方保证跨平台一致性）。
     void update(const void* data, std::size_t size_bytes);

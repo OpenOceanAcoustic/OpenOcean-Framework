@@ -2,14 +2,15 @@
 /// @file project_workspace.hpp
 /// @brief Durable Blueprint authoring transactions and persistent Undo/Redo.
 
-#include "openocean/blueprint/patch.hpp"
-#include "openocean/project/project_store.hpp"
-
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "openocean/blueprint/patch.hpp"
+#include "openocean/project/project_store.hpp"
 
 namespace openocean::project {
 
@@ -100,7 +101,14 @@ public:
     ProjectWorkspace& operator=(const ProjectWorkspace&) = delete;
 
     [[nodiscard]] static Result<ProjectWorkspace> open(ProjectStore store);
+    // Recover and validate the authoritative snapshot before exposing the workspace.
+    [[nodiscard]] static Result<ProjectWorkspace> open(const std::filesystem::path& root,
+                                                       ProjectOpenMode mode);
 
+    // Application injects the same semantic edit validator used by the compiler.
+    // It runs before any journal write, including undo/redo/recovery commits.
+    using AssetValidator = std::function<Status(const BlueprintAsset&)>;
+    void set_asset_validator(AssetValidator validator);
     [[nodiscard]] Result<TransactionResult> apply(BlueprintTransaction transaction);
     [[nodiscard]] Result<TransactionResult> undo(std::string author);
     [[nodiscard]] Result<TransactionResult> redo(std::string author);
@@ -112,6 +120,7 @@ public:
     [[nodiscard]] Status discard_recovery_candidate(const AssetId& candidate_id);
     [[nodiscard]] Result<std::size_t> empty_trash();
     [[nodiscard]] Result<BlueprintAsset> load_working_asset(const AssetId& asset_id) const;
+    [[nodiscard]] Result<AssetRegistry> working_registry() const;
     [[nodiscard]] std::vector<WorkingAssetSummary> list_working_assets(
         bool include_deleted = false) const;
     [[nodiscard]] std::vector<TransactionRecord> history() const;

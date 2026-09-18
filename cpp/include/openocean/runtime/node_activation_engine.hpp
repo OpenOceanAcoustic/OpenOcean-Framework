@@ -23,14 +23,12 @@ public:
           language_runtime_(language_runtime) {}
 
     [[nodiscard]] Status execute(const compiler::ExecutionPlan& plan,
-                                 const compiler::PlanNode& node,
-                                 RunContext& run_context,
+                                 const compiler::PlanNode& node, RunContext& run_context,
                                  const ContextAddress& context,
                                  ActivationId activation_id) const noexcept;
 
     [[nodiscard]] Status materialize_inputs(const compiler::ExecutionPlan& plan,
-                                            const compiler::PlanNode& node,
-                                            RunContext& run_context,
+                                            const compiler::PlanNode& node, RunContext& run_context,
                                             const ContextAddress& context,
                                             ActivationId activation_id) const noexcept;
 

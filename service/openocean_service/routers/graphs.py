@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from fastapi import APIRouter, Depends
 
 from openocean_service.models.graphs import (
@@ -9,6 +11,7 @@ from openocean_service.models.graphs import (
     ConnectExecSocketsRequest,
     CreateFlowNodeRequest,
     CreateNodeFromTemplateRequest,
+    UpdatePluginReferenceRequest,
     ConnectSocketsRequest,
     UpdateNodeFieldRequest,
     GraphPatchRequest,
@@ -26,8 +29,8 @@ from openocean_service.routers.sessions import _session_response
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 
-router = APIRouter(prefix="/sessions/{session_id}/graph", tags=["graphs"])
-document_router = APIRouter(prefix="/sessions/{session_id}/blueprint", tags=["blueprints"])
+router = APIRouter(route_class=StructuredJsonRoute, prefix="/sessions/{session_id}/graph", tags=["graphs"])
+document_router = APIRouter(route_class=StructuredJsonRoute, prefix="/sessions/{session_id}/blueprint", tags=["blueprints"])
 
 
 @document_router.put("", response_model=BlueprintDocumentResponse, summary="Replace canonical Blueprint document")
@@ -36,7 +39,7 @@ def set_blueprint_document(
     request: SetBlueprintDocumentRequest,
     service: EngineService = Depends(engine_service),
 ) -> dict:
-    return service.set_blueprint_document(session_id, request.blueprint_document_json)
+    return service.set_blueprint_document(session_id, request.blueprint_document)
 
 
 @document_router.get("", response_model=BlueprintDocumentResponse, summary="Export canonical Blueprint document")
@@ -53,7 +56,7 @@ def set_graph(
     request: SetGraphRequest,
     service: EngineService = Depends(engine_service),
 ) -> dict:
-    return _session_response(service.set_graph(session_id, request.graph_json))
+    return _session_response(service.set_graph(session_id, request.graph))
 
 
 @router.get("", response_model=GraphResponse, summary="Export session graph JSON")
@@ -82,7 +85,7 @@ def create_socket_control(
         session_id,
         request.target_node_id,
         request.target_pin_id,
-        request.target_field,
+        request.target_path,
         request.control_kind,
         request.value,
     )
@@ -98,7 +101,7 @@ def create_socket_sink(
         session_id,
         request.source_node_id,
         request.source_pin_id,
-        request.source_field,
+        request.source_path,
         request.sink_kind,
         request.path,
     )
@@ -142,7 +145,8 @@ def create_node_from_template(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.create_node_from_template(
-        session_id, request.template_id, request.position_x, request.position_y
+        session_id, request.template_id or "", request.position_x, request.position_y,
+        request.template.model_dump() if request.template is not None else None
     )
 
 
@@ -155,14 +159,15 @@ def connect_sockets(
     return service.connect_blueprint_sockets(session_id, request.model_dump())
 
 
-@router.post("/connections/compatible", response_model=GraphMutationResponse, summary="Atomically connect compatible same-name fields")
+@router.post("/connections/compatible", response_model=GraphMutationResponse, summary="Connect unique contract ports and return ambiguous candidates")
 def connect_compatible_fields(
     session_id: str,
     request: ConnectCompatibleFieldsRequest,
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.connect_compatible_fields(
-        session_id, request.source_node_id, request.target_node_id
+        session_id, request.source_node_id, request.target_node_id, request.expected_revision,
+        [choice.model_dump() for choice in request.selected_connections]
     )
 
 
@@ -174,7 +179,7 @@ def update_node_field(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.update_node_field_value(
-        session_id, node_id, request.pin_id, request.field_path, request.value
+        session_id, node_id, request.pin_id, request.path, request.value
     )
 
 
@@ -210,3 +215,11 @@ def validate_graph(session_id: str, service: EngineService = Depends(engine_serv
         "ok": bool(result.get("validation_ok", result.get("ok", False))),
         "result": result.get("result", result),
     }
+
+
+@router.put("/nodes/{node_id}/plugin-reference", response_model=GraphMutationResponse,
+            summary="Explicitly update one parent call site to an installed plugin template")
+def update_plugin_reference(session_id: str, node_id: str, request: UpdatePluginReferenceRequest,
+                            service: EngineService = Depends(engine_service)) -> dict:
+    return service.update_plugin_reference(session_id, node_id, request.template_id or "", request.expected_revision,
+        request.template.model_dump() if request.template is not None else None)

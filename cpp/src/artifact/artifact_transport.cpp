@@ -1,25 +1,19 @@
 #include "openocean/artifact/artifact_transport.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
+#include <nlohmann/json.hpp>
 #include <system_error>
 #include <utility>
+
+#include "openocean/io/json.hpp"
 
 namespace openocean::artifact {
 
 namespace {
 
-[[nodiscard]] Status artifact_error(ErrorCode code,
-                                    std::string message,
-                                    std::string field_path,
+[[nodiscard]] Status artifact_error(ErrorCode code, std::string message, std::string field_path,
                                     std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "artifact",
-                         {},
-                         {},
-                         std::move(field_path),
+    return Status::Error(code, std::move(message), "artifact", {}, {}, std::move(field_path),
                          std::move(suggestion));
 }
 
@@ -28,10 +22,7 @@ namespace {
 }
 
 [[nodiscard]] bool path_has_parent_ref(const std::filesystem::path& path) {
-    for (const auto& part : path) {
-        if (part == "..") return true;
-    }
-    return false;
+    return std::any_of(path.begin(), path.end(), [](const auto& part) { return part == ".."; });
 }
 
 [[nodiscard]] bool path_has_nul(const std::filesystem::path& path) {
@@ -62,14 +53,10 @@ namespace {
 }
 
 [[nodiscard]] bool text_field_contains_nul(const contracts::ArtifactRef& artifact) noexcept {
-    return contains_nul(artifact.artifact_id) ||
-           contains_nul(artifact.schema_id) ||
-           contains_nul(artifact.schema_version) ||
-           contains_nul(artifact.media_type) ||
-           contains_nul(artifact.artifact_uri) ||
-           contains_nul(artifact.digest) ||
-           contains_nul(artifact.producer_node_id) ||
-           contains_nul(artifact.producer_plugin_id) ||
+    return contains_nul(artifact.artifact_id) || contains_nul(artifact.schema_id) ||
+           contains_nul(artifact.schema_version) || contains_nul(artifact.media_type) ||
+           contains_nul(artifact.artifact_uri) || contains_nul(artifact.digest) ||
+           contains_nul(artifact.producer_node_id) || contains_nul(artifact.producer_plugin_id) ||
            contains_nul(artifact.producer_plugin_version);
 }
 
@@ -77,19 +64,15 @@ namespace {
     const contracts::ContractValidationResult& validation) {
     if (validation.ok()) return Status::Ok();
     const auto& diagnostic = validation.diagnostics.front();
-    return artifact_error(ErrorCode::kSchemaViolation,
-                          diagnostic.message,
-                          diagnostic.field_path,
+    return artifact_error(ErrorCode::kSchemaViolation, diagnostic.message, diagnostic.field_path,
                           diagnostic.suggestion);
 }
 
-[[nodiscard]] Result<ArtifactTransport> transport_from_json(const nlohmann::json& j) noexcept {
+[[nodiscard]] Result<ArtifactTransport> transport_from_json(const nlohmann::json& j) {
     if (!j.is_object()) {
         return Result<ArtifactTransport>::Error(artifact_error(
-            ErrorCode::kTypeMismatch,
-            "artifact descriptor transport must be an object",
-            "transport",
-            "Use transport.kind/path/root_id to describe how the artifact is moved."));
+            ErrorCode::kTypeMismatch, "artifact descriptor transport must be an object",
+            "transport", "Use transport.kind/path/root_id to describe how the artifact is moved."));
     }
 
     ArtifactTransport transport;
@@ -98,11 +81,17 @@ namespace {
     transport.path = std::filesystem::path(j.value("path", ""));
     transport.content_encoding = j.value("content_encoding", "binary");
     transport.mmap_hint = j.value("mmap_hint", false);
-    if (const auto it = j.find("attributes"); it != j.end() && it->is_object()) {
+    if (const auto it = j.find("attributes"); it != j.end()) {
+        if (!it->is_object())
+            return Result<ArtifactTransport>::Error(artifact_error(
+                ErrorCode::kTypeMismatch, "transport attributes must be an object",
+                "transport.attributes", "Provide string-valued transport metadata."));
         for (auto attr = it->begin(); attr != it->end(); ++attr) {
-            if (attr.value().is_string()) {
-                transport.attributes.emplace(attr.key(), attr.value().get<std::string>());
-            }
+            if (!attr.value().is_string())
+                return Result<ArtifactTransport>::Error(artifact_error(
+                    ErrorCode::kTypeMismatch, "transport attribute must be a string",
+                    "transport.attributes." + attr.key(), "Encode transport metadata as strings."));
+            transport.attributes.emplace(attr.key(), attr.value().get<std::string>());
         }
     }
     return Result<ArtifactTransport>::Ok(std::move(transport));
@@ -127,35 +116,29 @@ namespace {
     return policy.base_root / path;
 }
 
-[[nodiscard]] Status validate_artifact_descriptor_shape(
-    const ArtifactDescriptor& descriptor,
-    bool allow_path_traversal) noexcept {
+[[nodiscard]] Status validate_artifact_descriptor_shape(const ArtifactDescriptor& descriptor,
+                                                        bool allow_path_traversal) noexcept {
     if (descriptor.descriptor_version == 0U ||
         descriptor.descriptor_version > kArtifactDescriptorVersion) {
         return artifact_error(ErrorCode::kPluginVersionMismatch,
-                              "artifact descriptor_version is unsupported",
-                              "descriptor_version",
+                              "artifact descriptor_version is unsupported", "descriptor_version",
                               "Use descriptor_version=1.");
     }
     auto validation_status = validation_result_to_status(descriptor.artifact.validate());
     if (!validation_status.ok()) return validation_status;
     if (text_field_contains_nul(descriptor.artifact)) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact reference contains a NUL byte",
-                              "artifact",
-                              "Remove embedded NUL bytes from artifact metadata.");
+        return artifact_error(ErrorCode::kInvalidArgument, "artifact reference contains a NUL byte",
+                              "artifact", "Remove embedded NUL bytes from artifact metadata.");
     }
     if (descriptor.transport.kind == ArtifactTransportKind::kUnknown) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport kind is unsupported",
+        return artifact_error(ErrorCode::kInvalidArgument, "artifact transport kind is unsupported",
                               "transport.kind",
                               "Use file, memory_map, shared_memory, or external_uri.");
     }
     if (contains_nul(descriptor.transport.root_id) ||
         contains_nul(descriptor.transport.content_encoding)) {
         return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport metadata contains a NUL byte",
-                              "transport",
+                              "artifact transport metadata contains a NUL byte", "transport",
                               "Remove embedded NUL bytes from transport metadata.");
     }
     if (descriptor.transport.kind == ArtifactTransportKind::kExternalUri ||
@@ -163,23 +146,19 @@ namespace {
         return Status::Ok();
     }
     if (descriptor.transport.path.empty()) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport path is empty",
+        return artifact_error(ErrorCode::kInvalidArgument, "artifact transport path is empty",
                               "transport.path",
                               "File-backed artifact descriptors must include a path.");
     }
     if (path_has_nul(descriptor.transport.path)) {
         return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport path contains a NUL byte",
-                              "transport.path",
+                              "artifact transport path contains a NUL byte", "transport.path",
                               "Remove embedded NUL bytes from artifact paths.");
     }
-    if (!allow_path_traversal &&
-        (descriptor.transport.path.is_absolute() ||
-         path_has_parent_ref(descriptor.transport.path))) {
+    if (!allow_path_traversal && (descriptor.transport.path.is_absolute() ||
+                                  path_has_parent_ref(descriptor.transport.path))) {
         return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport path escapes its root",
-                              "transport.path",
+                              "artifact transport path escapes its root", "transport.path",
                               "Use a relative artifact path under the configured artifact root.");
     }
     return Status::Ok();
@@ -189,155 +168,177 @@ namespace {
 
 std::string_view to_string(ArtifactTransportKind kind) noexcept {
     switch (kind) {
-    case ArtifactTransportKind::kFile: return "file";
-    case ArtifactTransportKind::kMemoryMap: return "memory_map";
-    case ArtifactTransportKind::kSharedMemory: return "shared_memory";
-    case ArtifactTransportKind::kExternalUri: return "external_uri";
-    case ArtifactTransportKind::kUnknown: return "unknown";
+        case ArtifactTransportKind::kFile:
+            return contracts::kArtifactTransportFile;
+        case ArtifactTransportKind::kMemoryMap:
+            return contracts::kArtifactTransportMemoryMap;
+        case ArtifactTransportKind::kSharedMemory:
+            return contracts::kArtifactTransportSharedMemory;
+        case ArtifactTransportKind::kExternalUri:
+            return contracts::kArtifactTransportExternalUri;
+        case ArtifactTransportKind::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
 
 ArtifactTransportKind artifact_transport_kind_from_string(std::string_view text) noexcept {
-    if (text == "file") return ArtifactTransportKind::kFile;
-    if (text == "memory_map") return ArtifactTransportKind::kMemoryMap;
-    if (text == "shared_memory") return ArtifactTransportKind::kSharedMemory;
-    if (text == "external_uri") return ArtifactTransportKind::kExternalUri;
+    if (text == contracts::kArtifactTransportFile) return ArtifactTransportKind::kFile;
+    if (text == contracts::kArtifactTransportMemoryMap) return ArtifactTransportKind::kMemoryMap;
+    if (text == contracts::kArtifactTransportSharedMemory)
+        return ArtifactTransportKind::kSharedMemory;
+    if (text == contracts::kArtifactTransportExternalUri)
+        return ArtifactTransportKind::kExternalUri;
     return ArtifactTransportKind::kUnknown;
 }
 
 bool ArtifactTransport::operator==(const ArtifactTransport& rhs) const noexcept {
-    return kind == rhs.kind &&
-           root_id == rhs.root_id &&
-           path == rhs.path &&
-           content_encoding == rhs.content_encoding &&
-           mmap_hint == rhs.mmap_hint &&
+    return kind == rhs.kind && root_id == rhs.root_id && path == rhs.path &&
+           content_encoding == rhs.content_encoding && mmap_hint == rhs.mmap_hint &&
            attributes == rhs.attributes;
 }
 
 bool ArtifactDescriptor::operator==(const ArtifactDescriptor& rhs) const noexcept {
-    return descriptor_version == rhs.descriptor_version &&
-           artifact == rhs.artifact &&
-           transport == rhs.transport &&
-           attributes == rhs.attributes;
+    return descriptor_version == rhs.descriptor_version && artifact == rhs.artifact &&
+           transport == rhs.transport && attributes == rhs.attributes;
 }
 
-bool is_artifact_descriptor_json(std::string_view json_text) noexcept {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+bool is_artifact_descriptor_json(std::string_view json_text) noexcept try {
+    auto value = io::parse_json(json_text);
+    if (!value.ok()) return false;
+    const auto& parsed = value.value();
     if (parsed.is_discarded() || !parsed.is_object()) return false;
     const auto it = parsed.find("kind");
     return it != parsed.end() && it->is_string() &&
            it->get<std::string>() == kArtifactDescriptorKind;
+} catch (...) {
+    return false;
 }
 
 bool is_artifact_descriptor_payload(const std::vector<std::uint8_t>& payload) noexcept {
     if (payload.empty()) return false;
-    return is_artifact_descriptor_json(std::string_view(
-        reinterpret_cast<const char*>(payload.data()), payload.size()));
+    return is_artifact_descriptor_json(
+        std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size()));
 }
 
 std::string artifact_descriptor_to_json(const ArtifactDescriptor& descriptor) {
+    return artifact_descriptor_to_json_object(descriptor).dump();
+}
+nlohmann::json artifact_descriptor_to_json_object(const ArtifactDescriptor& descriptor) {
     nlohmann::json j{
         {"kind", std::string(kArtifactDescriptorKind)},
         {"descriptor_version", descriptor.descriptor_version},
-        {"artifact", nlohmann::json::parse(descriptor.artifact.to_json(), nullptr, false)},
+        {"artifact", descriptor.artifact.to_json_object()},
         {"transport", transport_to_json(descriptor.transport)},
     };
     if (!descriptor.attributes.empty()) j["attributes"] = descriptor.attributes;
-    return j.dump();
+    return j;
 }
 
-Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_text) noexcept {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view text) {
+    auto value = io::parse_json(text);
+    if (!value.ok()) return Result<ArtifactDescriptor>::Error(value.status());
+    return artifact_descriptor_from_json_object(value.value());
+}
+Result<ArtifactDescriptor> artifact_descriptor_from_json_object(const nlohmann::json& parsed) try {
+    auto object_status = io::validate_json(parsed);
+    if (!object_status.ok()) return Result<ArtifactDescriptor>::Error(object_status);
     if (parsed.is_discarded() || !parsed.is_object()) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
-            ErrorCode::kJsonSyntax,
-            "artifact descriptor JSON is malformed",
-            "artifact_descriptor",
+            ErrorCode::kJsonSyntax, "artifact descriptor JSON is malformed", "artifact_descriptor",
             "Provide a JSON object with kind, descriptor_version, artifact, and transport."));
     }
     if (parsed.value("kind", "") != kArtifactDescriptorKind) {
-        return Result<ArtifactDescriptor>::Error(artifact_error(
-            ErrorCode::kTypeMismatch,
-            "artifact descriptor kind is unsupported",
-            "kind",
-            "Use kind=openocean.artifact_descriptor."));
+        return Result<ArtifactDescriptor>::Error(
+            artifact_error(ErrorCode::kTypeMismatch, "artifact descriptor kind is unsupported",
+                           "kind", "Use kind=openocean.artifact_descriptor."));
     }
 
+    const auto version = parsed.find("descriptor_version");
+    if (version != parsed.end() &&
+        (!version->is_number_integer() ||
+         (!version->is_number_unsigned() && version->get<std::int64_t>() < 0))) {
+        return Result<ArtifactDescriptor>::Error(artifact_error(
+            ErrorCode::kTypeMismatch, "artifact descriptor_version must be an unsigned integer",
+            "descriptor_version", "Use the exact supported integer descriptor version."));
+    }
     ArtifactDescriptor descriptor;
-    descriptor.descriptor_version = parsed.value("descriptor_version", 0U);
+    const auto version_number = version == parsed.end() ? 0 : version->get<std::uint64_t>();
+    if (version_number > kArtifactDescriptorVersion) {
+        return Result<ArtifactDescriptor>::Error(artifact_error(
+            ErrorCode::kPluginVersionMismatch, "artifact descriptor_version is unsupported",
+            "descriptor_version", "Use a descriptor version supported by this runtime."));
+    }
+    descriptor.descriptor_version = static_cast<std::uint32_t>(version_number);
     if (descriptor.descriptor_version == 0U) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
-            ErrorCode::kInvalidArgument,
-            "artifact descriptor_version must be greater than zero",
+            ErrorCode::kInvalidArgument, "artifact descriptor_version must be greater than zero",
             "descriptor_version",
             "Use descriptor_version=1 for the current M15 artifact descriptor."));
-    }
-    if (descriptor.descriptor_version > kArtifactDescriptorVersion) {
-        return Result<ArtifactDescriptor>::Error(artifact_error(
-            ErrorCode::kPluginVersionMismatch,
-            "artifact descriptor_version is newer than this runtime supports",
-            "descriptor_version",
-            "Regenerate the descriptor with the current OpenOcean SDK."));
     }
 
     const auto artifact_it = parsed.find("artifact");
     if (artifact_it == parsed.end() || !artifact_it->is_object()) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
-            ErrorCode::kFieldMissing,
-            "artifact descriptor is missing artifact object",
-            "artifact",
+            ErrorCode::kFieldMissing, "artifact descriptor is missing artifact object", "artifact",
             "Embed the framework ArtifactRef under artifact."));
     }
-    auto artifact_result = contracts::ArtifactRef::from_json(artifact_it->dump());
-    if (artifact_result.is_error()) return Result<ArtifactDescriptor>::Error(artifact_result.status());
+    auto artifact_result = contracts::ArtifactRef::from_json_object(*artifact_it);
+    if (artifact_result.is_error())
+        return Result<ArtifactDescriptor>::Error(artifact_result.status());
     descriptor.artifact = std::move(artifact_result).value();
 
     const auto transport_it = parsed.find("transport");
     if (transport_it == parsed.end()) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
-            ErrorCode::kFieldMissing,
-            "artifact descriptor is missing transport object",
-            "transport",
-            "Declare file, memory_map, or external_uri transport details."));
+            ErrorCode::kFieldMissing, "artifact descriptor is missing transport object",
+            "transport", "Declare file, memory_map, or external_uri transport details."));
     }
     auto transport_result = transport_from_json(*transport_it);
-    if (transport_result.is_error()) return Result<ArtifactDescriptor>::Error(transport_result.status());
+    if (transport_result.is_error())
+        return Result<ArtifactDescriptor>::Error(transport_result.status());
     descriptor.transport = std::move(transport_result).value();
 
-    if (const auto it = parsed.find("attributes"); it != parsed.end() && it->is_object()) {
+    if (const auto it = parsed.find("attributes"); it != parsed.end()) {
+        if (!it->is_object())
+            return Result<ArtifactDescriptor>::Error(
+                artifact_error(ErrorCode::kTypeMismatch, "artifact attributes must be an object",
+                               "attributes", "Provide string-valued artifact metadata."));
         for (auto attr = it->begin(); attr != it->end(); ++attr) {
-            if (attr.value().is_string()) {
-                descriptor.attributes.emplace(attr.key(), attr.value().get<std::string>());
-            }
+            if (!attr.value().is_string())
+                return Result<ArtifactDescriptor>::Error(artifact_error(
+                    ErrorCode::kTypeMismatch, "artifact attribute must be a string",
+                    "attributes." + attr.key(), "Encode artifact metadata as strings."));
+            descriptor.attributes.emplace(attr.key(), attr.value().get<std::string>());
         }
     }
 
     auto status = validate_artifact_descriptor(descriptor);
     if (!status.ok()) return Result<ArtifactDescriptor>::Error(std::move(status));
     return Result<ArtifactDescriptor>::Ok(std::move(descriptor));
+} catch (const nlohmann::json::exception& error) {
+    return Result<ArtifactDescriptor>::Error(
+        artifact_error(ErrorCode::kTypeMismatch, error.what(), "artifact_descriptor",
+                       "Use the declared JSON types for every descriptor field."));
 }
 
 Result<ArtifactDescriptor> artifact_descriptor_from_payload(
-    const std::vector<std::uint8_t>& payload) noexcept {
+    const std::vector<std::uint8_t>& payload) {
     if (payload.empty()) {
-        return Result<ArtifactDescriptor>::Error(artifact_error(
-            ErrorCode::kInvalidArgument,
-            "artifact descriptor payload is empty",
-            "payload",
-            "Publish a UTF-8 JSON artifact descriptor payload."));
+        return Result<ArtifactDescriptor>::Error(
+            artifact_error(ErrorCode::kInvalidArgument, "artifact descriptor payload is empty",
+                           "payload", "Publish a UTF-8 JSON artifact descriptor payload."));
     }
-    return artifact_descriptor_from_json(std::string_view(
-        reinterpret_cast<const char*>(payload.data()), payload.size()));
+    return artifact_descriptor_from_json(
+        std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size()));
 }
 
 Status validate_artifact_descriptor(const ArtifactDescriptor& descriptor,
-                                    const ArtifactPathPolicy& policy) noexcept {
-    auto shape_status = validate_artifact_descriptor_shape(descriptor,
-                                                           policy.allow_path_traversal);
+                                    const ArtifactPathPolicy& policy) {
+    auto shape_status = validate_artifact_descriptor_shape(descriptor, policy.allow_path_traversal);
     if (!shape_status.ok()) return shape_status;
-    if (policy.allowed_roots.empty() && policy.base_root.empty() &&
-        !policy.require_existing_file && !policy.require_size_match) {
+    if (policy.allowed_roots.empty() && policy.base_root.empty() && !policy.require_existing_file &&
+        !policy.require_size_match) {
         return Status::Ok();
     }
     auto resolved = resolve_artifact_descriptor(descriptor, policy);
@@ -345,11 +346,9 @@ Status validate_artifact_descriptor(const ArtifactDescriptor& descriptor,
     return Status::Ok();
 }
 
-Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
-    const ArtifactDescriptor& descriptor,
-    const ArtifactPathPolicy& policy) noexcept {
-    auto status = validate_artifact_descriptor_shape(descriptor,
-                                                     policy.allow_path_traversal);
+Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(const ArtifactDescriptor& descriptor,
+                                                               const ArtifactPathPolicy& policy) {
+    auto status = validate_artifact_descriptor_shape(descriptor, policy.allow_path_traversal);
     if (!status.ok()) return Result<ResolvedArtifactDescriptor>::Error(std::move(status));
 
     ResolvedArtifactDescriptor resolved;
@@ -368,10 +367,8 @@ Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
         });
         if (!allowed) {
             return Result<ResolvedArtifactDescriptor>::Error(artifact_error(
-                ErrorCode::kInvalidArgument,
-                "artifact transport path is outside allowed roots",
-                "transport.path",
-                "Place artifacts under base_root or an allowed artifact root."));
+                ErrorCode::kInvalidArgument, "artifact transport path is outside allowed roots",
+                "transport.path", "Place artifacts under base_root or an allowed artifact root."));
         }
     }
 
@@ -381,27 +378,22 @@ Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
         if (!std::filesystem::exists(resolved.resolved_path, ec) ||
             !std::filesystem::is_regular_file(resolved.resolved_path, ec)) {
             return Result<ResolvedArtifactDescriptor>::Error(artifact_error(
-                ErrorCode::kFileNotFound,
-                "artifact transport file does not exist",
-                "transport.path",
-                "Write the artifact file before publishing its descriptor."));
+                ErrorCode::kFileNotFound, "artifact transport file does not exist",
+                "transport.path", "Write the artifact file before publishing its descriptor."));
         }
         resolved.local_path_checked = true;
     }
     if (policy.require_size_match) {
         const auto actual_size = std::filesystem::file_size(resolved.resolved_path, ec);
         if (ec) {
-            return Result<ResolvedArtifactDescriptor>::Error(artifact_error(
-                ErrorCode::kIoError,
-                "artifact transport file size cannot be read",
-                "transport.path",
-                "Check artifact file permissions and retry."));
+            return Result<ResolvedArtifactDescriptor>::Error(
+                artifact_error(ErrorCode::kIoError, "artifact transport file size cannot be read",
+                               "transport.path", "Check artifact file permissions and retry."));
         }
         if (actual_size != descriptor.artifact.size_bytes) {
             return Result<ResolvedArtifactDescriptor>::Error(artifact_error(
                 ErrorCode::kInvalidArgument,
-                "artifact transport file size does not match descriptor",
-                "artifact.size_bytes",
+                "artifact transport file size does not match descriptor", "artifact.size_bytes",
                 "Update the descriptor size_bytes after writing the artifact."));
         }
         resolved.local_path_checked = true;
@@ -410,8 +402,7 @@ Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
 }
 
 std::map<std::string, std::string> artifact_snapshot_attributes(
-    const ArtifactDescriptor& descriptor,
-    std::string_view prefix) {
+    const ArtifactDescriptor& descriptor, std::string_view prefix) {
     const std::string p(prefix);
     std::map<std::string, std::string> attrs;
     attrs[p + ".descriptor_version"] = std::to_string(descriptor.descriptor_version);
@@ -432,8 +423,7 @@ std::map<std::string, std::string> artifact_snapshot_attributes(
     return attrs;
 }
 
-void feed_artifact_cache_facts(cache::FingerprintBuilder& builder,
-                               std::string_view prefix,
+void feed_artifact_cache_facts(cache::FingerprintBuilder& builder, std::string_view prefix,
                                const ArtifactDescriptor& descriptor) {
     const std::string p(prefix);
     builder.feed_param(p + ".kind", "artifact_descriptor");
@@ -448,8 +438,7 @@ void feed_artifact_cache_facts(cache::FingerprintBuilder& builder,
                        static_cast<std::int64_t>(descriptor.artifact.size_bytes));
 }
 
-Result<cache::Fingerprint> artifact_semantic_fingerprint(
-    const ArtifactDescriptor& descriptor) {
+Result<cache::Fingerprint> artifact_semantic_fingerprint(const ArtifactDescriptor& descriptor) {
     auto status = validate_artifact_descriptor(descriptor);
     if (!status.ok()) return Result<cache::Fingerprint>::Error(std::move(status));
     cache::FingerprintBuilder builder;

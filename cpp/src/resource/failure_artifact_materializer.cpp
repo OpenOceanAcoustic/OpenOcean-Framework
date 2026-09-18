@@ -1,13 +1,14 @@
 #include "openocean/resource/failure_artifact_materializer.hpp"
 
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/resource/resource_manager.hpp"
-
-#include <nlohmann/json.hpp>
-
+#include <algorithm>
 #include <array>
 #include <fstream>
+#include <iterator>
+#include <nlohmann/json.hpp>
 #include <system_error>
+
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/resource/resource_manager.hpp"
 
 namespace openocean::resource {
 namespace {
@@ -17,9 +18,12 @@ namespace fs = std::filesystem;
 
 [[nodiscard]] const char* outcome_text(FailureArtifactOutcome outcome) noexcept {
     switch (outcome) {
-        case FailureArtifactOutcome::kCopied: return "copied";
-        case FailureArtifactOutcome::kSkipped: return "skipped";
-        case FailureArtifactOutcome::kError: return "error";
+        case FailureArtifactOutcome::kCopied:
+            return "copied";
+        case FailureArtifactOutcome::kSkipped:
+            return "skipped";
+        case FailureArtifactOutcome::kError:
+            return "error";
     }
     return "error";  // LCOV_EXCL_LINE - defensive fallback for future enum values.
 }
@@ -30,7 +34,7 @@ namespace fs = std::filesystem;
         return Result<std::string>::Error(ErrorCode::kIoError, "cannot open failure artifact");
     }
     hashing::HashBuilder hash;
-    std::array<char, 64U * 1024U> buffer{};
+    std::array<char, std::size_t{64U} * 1024U> buffer{};
     while (stream) {
         stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto count = stream.gcount();
@@ -47,16 +51,17 @@ namespace fs = std::filesystem;
 
 [[nodiscard]] Status write_manifest(const FailureArtifactReport& report) {
     Json items = Json::array();
-    for (const auto& item : report.items) {
-        items.push_back(Json{
-            {"source_relative_path", item.source_relative_path.generic_string()},
-            {"materialized_relative_path", item.materialized_relative_path.generic_string()},
-            {"size_bytes", item.size_bytes},
-            {"digest", item.digest},
-            {"outcome", outcome_text(item.outcome)},
-            {"message", item.message},
+    std::transform(
+        report.items.begin(), report.items.end(), std::back_inserter(items), [](const auto& item) {
+            return Json{
+                {"source_relative_path", item.source_relative_path.generic_string()},
+                {"materialized_relative_path", item.materialized_relative_path.generic_string()},
+                {"size_bytes", item.size_bytes},
+                {"digest", item.digest},
+                {"outcome", outcome_text(item.outcome)},
+                {"message", item.message},
+            };
         });
-    }
     const Json manifest{
         {"format", "openocean.failure_artifacts"},
         {"format_version", 1},
@@ -69,9 +74,11 @@ namespace fs = std::filesystem;
     const auto temporary = report.manifest_path.string() + ".tmp";
     {
         std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
-        if (!stream) return Status::Error(ErrorCode::kIoError, "cannot create failure artifact manifest");
+        if (!stream)
+            return Status::Error(ErrorCode::kIoError, "cannot create failure artifact manifest");
         stream << manifest.dump(2) << '\n';
-        if (!stream.good()) return Status::Error(ErrorCode::kIoError, "cannot write failure artifact manifest");
+        if (!stream.good())
+            return Status::Error(ErrorCode::kIoError, "cannot write failure artifact manifest");
     }
     std::error_code ec;
     fs::rename(temporary, report.manifest_path, ec);
@@ -85,26 +92,21 @@ namespace fs = std::filesystem;
     return Status::Ok();
 }
 
-void record_skipped(FailureArtifactReport& report,
-                    FailureArtifactItem item,
-                    std::string message) {
+void record_skipped(FailureArtifactReport& report, FailureArtifactItem item, std::string message) {
     item.outcome = FailureArtifactOutcome::kSkipped;
     item.message = std::move(message);
     ++report.skipped_files;
     report.items.push_back(std::move(item));
 }
 
-void record_error(FailureArtifactReport& report,
-                  FailureArtifactItem item,
-                  std::string message) {
+void record_error(FailureArtifactReport& report, FailureArtifactItem item, std::string message) {
     item.outcome = FailureArtifactOutcome::kError;
     item.message = std::move(message);
     ++report.error_files;
     report.items.push_back(std::move(item));
 }
 
-[[nodiscard]] bool same_or_descendant(const fs::path& candidate,
-                                      const fs::path& root) {
+[[nodiscard]] bool same_or_descendant(const fs::path& candidate, const fs::path& root) {
     const auto relative = candidate.lexically_relative(root);
     if (relative.empty()) return false;
     if (relative == ".") return true;
@@ -117,8 +119,7 @@ FailureArtifactMaterializer::FailureArtifactMaterializer(FailureArtifactLimits l
     : limits_(limits) {}
 
 Result<FailureArtifactReport> FailureArtifactMaterializer::materialize(
-    const std::vector<fs::path>& source_roots,
-    const fs::path& artifact_root) const {
+    const std::vector<fs::path>& source_roots, const fs::path& artifact_root) const {
     if (artifact_root.empty() || limits_.max_files == 0 || limits_.max_total_bytes == 0) {
         return Result<FailureArtifactReport>::Error(
             ErrorCode::kInvalidArgument, "failure artifact limits and root must be non-zero");
@@ -128,8 +129,8 @@ Result<FailureArtifactReport> FailureArtifactMaterializer::materialize(
     // std::filesystem::absolute on a non-empty Windows path has no deterministic failure fixture.
     // LCOV_EXCL_START
     if (ec) {
-        return Result<FailureArtifactReport>::Error(
-            ErrorCode::kInvalidArgument, "failure artifact root cannot be resolved");
+        return Result<FailureArtifactReport>::Error(ErrorCode::kInvalidArgument,
+                                                    "failure artifact root cannot be resolved");
     }
     // LCOV_EXCL_STOP
     for (const auto& source_root : source_roots) {
@@ -144,23 +145,19 @@ Result<FailureArtifactReport> FailureArtifactMaterializer::materialize(
         }
     }
     ec.clear();
-    if (fs::exists(artifact_root, ec)) {
-        return Result<FailureArtifactReport>::Error(
-            ErrorCode::kInvalidArgument,
-            "failure artifact root already exists");
-    }
-    ec.clear();
-    // Windows symlink creation depends on host privilege; the test runs when available.
-    // LCOV_EXCL_START
     if (fs::is_symlink(fs::symlink_status(artifact_root, ec))) {
         return Result<FailureArtifactReport>::Error(
             ErrorCode::kInvalidArgument, "failure artifact root cannot be a symbolic link");
     }
-    // LCOV_EXCL_STOP
+    ec.clear();
+    if (fs::exists(artifact_root, ec)) {
+        return Result<FailureArtifactReport>::Error(ErrorCode::kInvalidArgument,
+                                                    "failure artifact root already exists");
+    }
     ec.clear();
     if (!fs::create_directories(artifact_root, ec) && ec) {
-        return Result<FailureArtifactReport>::Error(
-            ErrorCode::kIoError, "cannot create failure artifact root");
+        return Result<FailureArtifactReport>::Error(ErrorCode::kIoError,
+                                                    "cannot create failure artifact root");
     }
 
     FailureArtifactReport report;
@@ -183,8 +180,7 @@ Result<FailureArtifactReport> FailureArtifactMaterializer::materialize(
         const fs::recursive_directory_iterator end;
         while (!ec && iterator != end) {
             const auto path = iterator->path();
-            const auto relative = fs::relative(path, source_root, ec);
-            if (ec) break;
+            const auto relative = path.lexically_relative(source_root);
             FailureArtifactItem item;
             item.source_relative_path = fs::path("root_" + std::to_string(root_index)) / relative;
             item.materialized_relative_path = item.source_relative_path;
@@ -277,10 +273,9 @@ Result<FailureArtifactReport> FailureArtifactMaterializer::materialize(
     return Result<FailureArtifactReport>::Ok(std::move(report));
 }
 
-Result<FailureArtifactReport> finalize_failure_resources(
-    ResourceManager& manager,
-    const fs::path& artifact_root,
-    FailureArtifactLimits limits) {
+Result<FailureArtifactReport> finalize_failure_resources(ResourceManager& manager,
+                                                         const fs::path& artifact_root,
+                                                         FailureArtifactLimits limits) {
     const auto paths = manager.managed_temp_directories();
     FailureArtifactMaterializer materializer(limits);
     auto result = materializer.materialize(paths, artifact_root);

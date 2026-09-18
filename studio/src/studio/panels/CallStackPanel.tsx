@@ -3,7 +3,9 @@ import { ListTree } from 'lucide-react';
 import type { StudioCallFrame } from '../studioState';
 import { PanelEmptyState } from './PanelEmptyState';
 
-export function CallStackPanel({ frames }: { frames: StudioCallFrame[] }) {
+export function CallStackPanel({ frames, onOpen }: {
+  frames: StudioCallFrame[]; onOpen?: (frame: StudioCallFrame) => void;
+}) {
   if (frames.length === 0) {
     return (
       <PanelEmptyState
@@ -19,7 +21,8 @@ export function CallStackPanel({ frames }: { frames: StudioCallFrame[] }) {
         <li key={frame.id}>
           <span>{index}</span>
           <div>
-            <strong>{frame.callableName}</strong>
+            {onOpen ? <button type="button" className="call-stack-location" title={frame.callSite}
+              onClick={() => onOpen(frame)}>{frame.callableName}</button> : <strong>{frame.callableName}</strong>}
             <code>{frame.nodeId ?? frame.assetId}</code>
           </div>
         </li>

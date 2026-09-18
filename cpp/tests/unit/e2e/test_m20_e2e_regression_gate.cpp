@@ -1,21 +1,20 @@
-#include "openocean/cli/cli.hpp"
-#include "openocean/plugin/hot_reload.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/schema/migration_registry.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+#include "openocean/cli/cli.hpp"
+#include "openocean/plugin/hot_reload.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/schema/migration_registry.hpp"
 
 using namespace openocean;
 
@@ -24,8 +23,8 @@ namespace {
 struct TempRoot {
     TempRoot() {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = std::filesystem::temp_directory_path() /
-               ("openocean_m20_e2e_" + std::to_string(stamp));
+        path =
+            std::filesystem::temp_directory_path() / ("openocean_m20_e2e_" + std::to_string(stamp));
         std::filesystem::create_directories(path);
     }
 
@@ -68,8 +67,7 @@ int invoke_cli(const std::vector<std::string>& args, std::string& out, std::stri
 
     std::ostringstream stdout_stream;
     std::ostringstream stderr_stream;
-    const int exit_code = cli::run(static_cast<int>(raw_args.size()),
-                                   raw_args.data(),
+    const int exit_code = cli::run(static_cast<int>(raw_args.size()), raw_args.data(),
                                    cli::CliStreams{&stdout_stream, &stderr_stream});
     out = stdout_stream.str();
     err = stderr_stream.str();
@@ -85,42 +83,35 @@ provenance::RunSnapshot read_snapshot(const std::filesystem::path& path) {
 
 const provenance::NodeExecutionRecord* find_node(const provenance::RunSnapshot& snapshot,
                                                  std::string_view node_id) {
-    const auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [&](const auto& node) {
-        return node.node_id == node_id;
-    });
+    const auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                                 [&](const auto& node) { return node.node_id == node_id; });
     return it == snapshot.nodes.end() ? nullptr : &(*it);
 }
 
-std::string attr_or(const provenance::NodeExecutionRecord& node,
-                    std::string_view key,
+std::string attr_or(const provenance::NodeExecutionRecord& node, std::string_view key,
                     std::string fallback = {}) {
     const auto it = node.attributes.find(std::string(key));
     return it == node.attributes.end() ? std::move(fallback) : it->second;
 }
 
-std::size_t cache_outcome_count(const provenance::RunSnapshot& snapshot,
-                                std::string_view outcome) {
-    return static_cast<std::size_t>(std::count_if(snapshot.cache_records.begin(),
-                                                 snapshot.cache_records.end(),
-                                                 [&](const auto& record) {
-        return record.outcome == outcome;
-    }));
+std::size_t cache_outcome_count(const provenance::RunSnapshot& snapshot, std::string_view outcome) {
+    return static_cast<std::size_t>(
+        std::count_if(snapshot.cache_records.begin(), snapshot.cache_records.end(),
+                      [&](const auto& record) { return record.outcome == outcome; }));
 }
 
 bool has_cache_hit(const provenance::RunSnapshot& snapshot) {
     return cache_outcome_count(snapshot, "hit") > 0 ||
-           std::any_of(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& node) {
-        return node.skipped_by_cache;
-    });
+           std::any_of(snapshot.nodes.begin(), snapshot.nodes.end(),
+                       [](const auto& node) { return node.skipped_by_cache; });
 }
 
 nlohmann::json stable_snapshot_summary(const provenance::RunSnapshot& snapshot) {
     std::vector<const provenance::NodeExecutionRecord*> nodes;
     nodes.reserve(snapshot.nodes.size());
     for (const auto& node : snapshot.nodes) nodes.push_back(&node);
-    std::sort(nodes.begin(), nodes.end(), [](const auto* lhs, const auto* rhs) {
-        return lhs->node_id < rhs->node_id;
-    });
+    std::sort(nodes.begin(), nodes.end(),
+              [](const auto* lhs, const auto* rhs) { return lhs->node_id < rhs->node_id; });
 
     nlohmann::json node_json = nlohmann::json::array();
     for (const auto* node : nodes) {
@@ -136,17 +127,19 @@ nlohmann::json stable_snapshot_summary(const provenance::RunSnapshot& snapshot) 
     }
 
     return {
-        {"metadata", {
-            {"graph_id", snapshot.metadata.graph_id},
-            {"workflow_name", snapshot.metadata.workflow_name},
-            {"outcome", std::string(provenance::to_string(snapshot.metadata.outcome))},
-        }},
+        {"metadata",
+         {
+             {"graph_id", snapshot.metadata.graph_id},
+             {"workflow_name", snapshot.metadata.workflow_name},
+             {"outcome", std::string(provenance::to_string(snapshot.metadata.outcome))},
+         }},
         {"node_count", snapshot.nodes.size()},
         {"nodes", std::move(node_json)},
-        {"cache", {
-            {"hit", cache_outcome_count(snapshot, "hit")},
-            {"miss", cache_outcome_count(snapshot, "miss")},
-        }},
+        {"cache",
+         {
+             {"hit", cache_outcome_count(snapshot, "hit")},
+             {"miss", cache_outcome_count(snapshot, "miss")},
+         }},
         {"snapshot_attribute_count", snapshot.attributes.size()},
         {"version_lock.node.count", snapshot.attributes.at("version_lock.node.count")},
     };
@@ -200,25 +193,19 @@ TEST_CASE("M20 E2E smoke gate: CLI validate, run, report, and golden summary",
 
     std::string out;
     std::string err;
-    REQUIRE(invoke_cli({"openocean_cli",
-                        "validate",
-                        graph_path.string(),
-                        "--enable-example-executors"}, out, err) == 0);
+    REQUIRE(
+        invoke_cli({"openocean_cli", "validate", graph_path.string(), "--enable-example-executors"},
+                   out, err) == 0);
     REQUIRE(err.empty());
     auto validate_json = parse_json(out);
     REQUIRE(validate_json.at("ok").get<bool>());
     REQUIRE(validate_json.at("plan").at("node_count").get<std::size_t>() == 2);
 
-    REQUIRE(invoke_cli({"openocean_cli",
-                        "run",
-                        graph_path.string(),
-                        "--snapshot",
-                        first_snapshot_path.string(),
-                        "--cache-root",
-                        cache_root.string(),
-                        "--run-id",
-                        "m20-smoke-run-1<script>alert(1)</script>",
-                        "--enable-example-executors"}, out, err) == 0);
+    REQUIRE(
+        invoke_cli({"openocean_cli", "run", graph_path.string(), "--snapshot",
+                    first_snapshot_path.string(), "--cache-root", cache_root.string(), "--run-id",
+                    "m20-smoke-run-1<script>alert(1)</script>", "--enable-example-executors"},
+                   out, err) == 0);
     REQUIRE(err.empty());
     auto first_run_json = parse_json(out);
     REQUIRE(first_run_json.at("ok").get<bool>());
@@ -227,13 +214,12 @@ TEST_CASE("M20 E2E smoke gate: CLI validate, run, report, and golden summary",
     const auto first_snapshot = read_snapshot(first_snapshot_path);
     REQUIRE(first_snapshot.metadata.run_id == "m20-smoke-run-1<script>alert(1)</script>");
     REQUIRE(first_snapshot.metadata.outcome == provenance::RunOutcome::kSucceeded);
+    REQUIRE(first_snapshot.attributes.at("language.frame.count") == "0");
     REQUIRE(stable_snapshot_summary(first_snapshot) == parse_json(read_text(golden_path)));
 
-    REQUIRE(invoke_cli({"openocean_cli",
-                        "report",
-                        first_snapshot_path.string(),
-                        "--html",
-                        html_path.string()}, out, err) == 0);
+    REQUIRE(invoke_cli({"openocean_cli", "report", first_snapshot_path.string(), "--html",
+                        html_path.string()},
+                       out, err) == 0);
     REQUIRE(err.empty());
     const auto html = read_text(html_path);
     REQUIRE(html.find("OpenOcean RunSnapshot Report") != std::string::npos);
@@ -241,16 +227,10 @@ TEST_CASE("M20 E2E smoke gate: CLI validate, run, report, and golden summary",
     REQUIRE(html.find("m20-smoke-run-1&lt;script&gt;alert(1)&lt;/script&gt;") != std::string::npos);
     REQUIRE(html.find("m20-smoke-run-1<script>alert(1)</script>") == std::string::npos);
 
-    REQUIRE(invoke_cli({"openocean_cli",
-                        "run",
-                        graph_path.string(),
-                        "--snapshot",
-                        second_snapshot_path.string(),
-                        "--cache-root",
-                        cache_root.string(),
-                        "--run-id",
-                        "m20-smoke-run-2",
-                        "--enable-example-executors"}, out, err) == 0);
+    REQUIRE(invoke_cli({"openocean_cli", "run", graph_path.string(), "--snapshot",
+                        second_snapshot_path.string(), "--cache-root", cache_root.string(),
+                        "--run-id", "m20-smoke-run-2", "--enable-example-executors"},
+                       out, err) == 0);
     REQUIRE(err.empty());
     auto second_run_json = parse_json(out);
     REQUIRE(second_run_json.at("ok").get<bool>());
@@ -271,16 +251,11 @@ TEST_CASE("M20 E2E full gate: mapping, version facts, migration, hot reload, and
 
     std::string out;
     std::string err;
-    REQUIRE(invoke_cli({"openocean_cli",
-                        "run",
-                        mapping_graph_path.string(),
-                        "--snapshot",
-                        mapping_snapshot_path.string(),
-                        "--cache-root",
-                        (temp.path / "mapping_cache").string(),
-                        "--run-id",
-                        "m20-mapping-run",
-                        "--enable-example-executors"}, out, err) == 0);
+    REQUIRE(invoke_cli({"openocean_cli", "run", mapping_graph_path.string(), "--snapshot",
+                        mapping_snapshot_path.string(), "--cache-root",
+                        (temp.path / "mapping_cache").string(), "--run-id", "m20-mapping-run",
+                        "--enable-example-executors"},
+                       out, err) == 0);
     REQUIRE(err.empty());
 
     const auto mapping_snapshot = read_snapshot(mapping_snapshot_path);
@@ -292,17 +267,16 @@ TEST_CASE("M20 E2E full gate: mapping, version facts, migration, hot reload, and
     REQUIRE(attr_or(*consumer, "connection.e_payload.field_bindings.0.mapping.0.kind") == "select");
     REQUIRE(attr_or(*consumer, "connection.e_payload.field_bindings.0.mapping.1.kind") == "scale");
     REQUIRE(attr_or(*consumer, "connection.e_payload.field_bindings.0.mapping.2.kind") == "offset");
-    REQUIRE(attr_or(*consumer, "connection.e_payload.field_bindings.1.mapping.0.kind") == "default_value");
+    REQUIRE(attr_or(*consumer, "connection.e_payload.field_bindings.1.mapping.0.kind") ==
+            "default_value");
     REQUIRE(attr_or(*consumer, "connection.e_payload.upstream_schema_version") == "1.0.0");
     REQUIRE(attr_or(*consumer, "connection.e_payload.downstream_schema_version") == "1.0.0");
     REQUIRE(attr_or(*consumer, "version_lock.plugin_version") == "1.0.0");
     REQUIRE(attr_or(*consumer, "version_lock.abi_version") == "m19");
 
-    REQUIRE(invoke_cli({"openocean_cli",
-                        "report",
-                        mapping_snapshot_path.string(),
-                        "--html",
-                        mapping_report_path.string()}, out, err) == 0);
+    REQUIRE(invoke_cli({"openocean_cli", "report", mapping_snapshot_path.string(), "--html",
+                        mapping_report_path.string()},
+                       out, err) == 0);
     REQUIRE(err.empty());
     const auto mapping_html = read_text(mapping_report_path);
     REQUIRE(mapping_html.find("connection.e_payload.field_bindings.0.mapping.1.kind=scale") !=
@@ -311,16 +285,12 @@ TEST_CASE("M20 E2E full gate: mapping, version facts, migration, hot reload, and
 
     schema::MigrationRegistry migrations;
     REQUIRE(migrations.register_migration(migration_step("1.0.0", "1.1.0")).ok());
-    auto migrated = migrations.migrate("m20.payload",
-                                       "1.0.0",
-                                       "1.1.0",
-                                       nlohmann::json{{"value", 2}});
+    auto migrated =
+        migrations.migrate("m20.payload", "1.0.0", "1.1.0", nlohmann::json{{"value", 2}});
     REQUIRE(migrated.ok());
     REQUIRE(migrated.value().at("migrated").get<bool>());
-    auto missing_migration = migrations.migrate("m20.payload",
-                                                "1.0.0",
-                                                "2.0.0",
-                                                nlohmann::json::object());
+    auto missing_migration =
+        migrations.migrate("m20.payload", "1.0.0", "2.0.0", nlohmann::json::object());
     REQUIRE(missing_migration.is_error());
     REQUIRE(missing_migration.status().code() == ErrorCode::kPluginVersionMismatch);
 
@@ -339,11 +309,9 @@ TEST_CASE("M20 E2E full gate: mapping, version facts, migration, hot reload, and
 
     const auto minimal_graph_path = root / "examples" / "e2e" / "minimal_arithmetic_graph.json";
     const auto unknown_executor_snapshot = temp.path / "unknown_executor_snapshot.json";
-    REQUIRE(invoke_cli({"openocean_cli",
-                        "run",
-                        minimal_graph_path.string(),
-                        "--snapshot",
-                        unknown_executor_snapshot.string()}, out, err) != 0);
+    REQUIRE(invoke_cli({"openocean_cli", "run", minimal_graph_path.string(), "--snapshot",
+                        unknown_executor_snapshot.string()},
+                       out, err) != 0);
     const auto unknown_executor_json = parse_json(out);
     REQUIRE_FALSE(unknown_executor_json.at("ok").get<bool>());
     REQUIRE(unknown_executor_json.at("stage").get<std::string>() == "runtime");
@@ -354,10 +322,9 @@ TEST_CASE("M20 E2E full gate: mapping, version facts, migration, hot reload, and
     bad_graph["edges"][0]["to_node_id"] = "missing_node";
     const auto bad_graph_path = temp.path / "bad_graph.json";
     write_text(bad_graph_path, bad_graph.dump());
-    REQUIRE(invoke_cli({"openocean_cli",
-                        "validate",
-                        bad_graph_path.string(),
-                        "--enable-example-executors"}, out, err) != 0);
+    REQUIRE(invoke_cli({"openocean_cli", "validate", bad_graph_path.string(),
+                        "--enable-example-executors"},
+                       out, err) != 0);
     const auto bad_graph_json = parse_json(out);
     REQUIRE_FALSE(bad_graph_json.at("ok").get<bool>());
     REQUIRE(bad_graph_json.at("stage").get<std::string>() == "compile");

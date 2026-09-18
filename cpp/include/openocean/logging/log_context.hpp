@@ -5,9 +5,9 @@
 /// 构造时设置 Logger 的 RunId/NodeId，析构时自动恢复。
 /// 确保异常安全：即使节点执行失败，Logger 也会恢复到正确的上下文。
 
-#include "logger.hpp"
-
 #include <string>
+
+#include "logger.hpp"
 
 namespace openocean {
 namespace logging {
@@ -28,12 +28,8 @@ public:
     /// @param logger 要操作的 Logger。
     /// @param run_id 新的 Run ID（空字符串表示不修改）。
     /// @param node_id 新的 Node ID（空字符串表示不修改）。
-    LogContext(Logger& logger,
-              const std::string& run_id,
-              const std::string& node_id)
-        : logger_(logger)
-        , saved_run_id_(save_current_run_id(logger))
-    {
+    LogContext(Logger& logger, const std::string& run_id, const std::string& node_id)
+        : logger_(logger), saved_run_id_(save_current_run_id(logger)) {
         if (!run_id.empty()) {
             logger_.set_run_id(run_id);
         }

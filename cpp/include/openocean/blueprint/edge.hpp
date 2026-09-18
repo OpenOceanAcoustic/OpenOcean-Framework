@@ -2,14 +2,13 @@
 /// @file edge.hpp
 /// @brief Blueprint edge contract for data and execution flow.
 
-#include "openocean/contracts/field_binding.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/contracts/field_binding.hpp"
 
 namespace openocean {
 namespace blueprint {

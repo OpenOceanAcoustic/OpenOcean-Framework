@@ -2,13 +2,13 @@
 /// @file patch.hpp
 /// @brief Atomic, revision-aware BlueprintDocument mutation contract.
 
-#include "document.hpp"
-#include "openocean/contracts/field_binding.hpp"
-
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "document.hpp"
+#include "openocean/contracts/field_binding.hpp"
 
 namespace openocean::blueprint {
 
@@ -33,9 +33,10 @@ struct GraphPatchOperation {
     NodeMetadata node_metadata;
     std::string node_id;
     std::string edge_id;
-    std::string payload_json;
+    std::string payload_json;  // Legacy DTO only.
     std::vector<contracts::FieldBinding> field_bindings;
     GraphExecutionModel execution_model = GraphExecutionModel::kDataflow;
+    std::optional<nlohmann::json> payload{};
 };
 
 struct GraphPatch {

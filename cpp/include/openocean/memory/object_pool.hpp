@@ -19,13 +19,9 @@
 ///   - 生命周期跨运行的对象 → 不用池
 ///   - 插件返回且所有权不清晰的对象 → 不用池
 
-#include "pool_policy.hpp"
-#include "pool_stats.hpp"
-#include "pooled_ptr.hpp"
-
 #include <cassert>
-#include <cstdio>
 #include <cstddef>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -34,6 +30,10 @@
 #include <type_traits>
 #include <typeinfo>
 #include <vector>
+
+#include "pool_policy.hpp"
+#include "pool_stats.hpp"
+#include "pooled_ptr.hpp"
 
 namespace openocean {
 namespace memory {
@@ -63,16 +63,12 @@ namespace memory {
 /// @endcode
 template <typename T>
 class ObjectPool {
-    static_assert(!std::is_reference_v<T>,
-                  "ObjectPool<T> 不能持有引用类型");
-    static_assert(std::is_nothrow_destructible_v<T>,
-                  "T 必须有无异常析构函数以保证池的安全归还");
+    static_assert(!std::is_reference_v<T>, "ObjectPool<T> 不能持有引用类型");
+    static_assert(std::is_nothrow_destructible_v<T>, "T 必须有无异常析构函数以保证池的安全归还");
 
 public:
     /// @brief 用给定的策略配置池。
-    explicit ObjectPool(PoolPolicy policy = PoolPolicy{})
-        : policy_(std::move(policy))
-    {
+    explicit ObjectPool(PoolPolicy policy = PoolPolicy{}) : policy_(std::move(policy)) {
         if (policy_.prealloc_count > 0) {
             preallocate(policy_.prealloc_count);
         }
@@ -91,9 +87,8 @@ public:
         if (policy_.debug_checks) {
             std::lock_guard<std::mutex> lock(mutex_);
             if (stats_.current_in_use > 0) {
-                std::fprintf(stderr,
-                    "[OpenOcean] ObjectPool 析构: %zu 对象未归还（泄漏）\n",
-                    static_cast<std::size_t>(stats_.current_in_use));
+                std::fprintf(stderr, "[OpenOcean] ObjectPool 析构: %zu 对象未归还（泄漏）\n",
+                             static_cast<std::size_t>(stats_.current_in_use));
                 assert(false && "ObjectPool 析构时存在未归还对象");
             }
         }
@@ -130,9 +125,8 @@ public:
         // 2. 若无空闲对象，新建
         if (raw == nullptr) {
             // 检查容量限制
-            if (policy_.max_capacity > 0
-                && stats_.current_in_use >= policy_.max_capacity
-                && !policy_.allow_overflow) {
+            if (policy_.max_capacity > 0 && stats_.current_in_use >= policy_.max_capacity &&
+                !policy_.allow_overflow) {
                 ++stats_.overflow_count;
                 return PooledPtr<T>();  // 返回空指针
             }
@@ -175,9 +169,7 @@ public:
         // 保证：RunContext 持有 ObjectPool，PooledPtr 在任务回调内析构，
         //       任务回调在 DAGExecutor::execute 返回前完成，
         //       execute 返回前 RunContext 未销毁 → 安全。
-        return PooledPtr<T>(raw, [this](T* ptr) {
-            this->release(ptr);
-        });
+        return PooledPtr<T>(raw, [this](T* ptr) { this->release(ptr); });
     }
 
     // -------------------------------------------------------------------------
@@ -265,8 +257,7 @@ private:
     struct has_reset : std::false_type {};
 
     template <typename U>
-    struct has_reset<U, std::void_t<decltype(std::declval<U&>().reset())>>
-        : std::true_type {};
+    struct has_reset<U, std::void_t<decltype(std::declval<U&>().reset())>> : std::true_type {};
 
     template <typename U>
     static constexpr bool has_reset_v = has_reset<U>::value;
@@ -285,9 +276,9 @@ private:
     // 成员变量
     // -------------------------------------------------------------------------
     PoolPolicy policy_;
-    std::stack<T*> idle_stack_;         ///< 空闲对象栈（LIFO，缓存热度友好）
+    std::stack<T*> idle_stack_;  ///< 空闲对象栈（LIFO，缓存热度友好）
     ObjectPoolStats stats_;
-    mutable std::mutex mutex_;          ///< 全局互斥锁（MVP 实现）
+    mutable std::mutex mutex_;  ///< 全局互斥锁（MVP 实现）
 };
 
 }  // namespace memory

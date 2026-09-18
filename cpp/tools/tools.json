@@ -1,0 +1,135 @@
+{
+  "tools": [
+    {
+      "target": "openocean_cli",
+      "owner": "application",
+      "dependencies": [
+        "application"
+      ],
+      "sources": [
+        "cpp/tools/openocean_cli/main.cpp"
+      ],
+      "headers": []
+    },
+    {
+      "target": "openocean_app_host",
+      "owner": "application",
+      "dependencies": [
+        "application",
+        "process"
+      ],
+      "sources": [
+        "cpp/tools/openocean_app_host/command_dispatch.cpp",
+        "cpp/tools/openocean_app_host/graph_codec.cpp",
+        "cpp/tools/openocean_app_host/graph_commands.cpp",
+        "cpp/tools/openocean_app_host/main.cpp",
+        "cpp/tools/openocean_app_host/options.cpp",
+        "cpp/tools/openocean_app_host/probe.cpp",
+        "cpp/tools/openocean_app_host/project_codec.cpp",
+        "cpp/tools/openocean_app_host/project_commands.cpp",
+        "cpp/tools/openocean_app_host/protocol_codec.cpp",
+        "cpp/tools/openocean_app_host/run_codec.cpp",
+        "cpp/tools/openocean_app_host/run_commands.cpp",
+        "cpp/tools/openocean_app_host/run_interactive.cpp",
+        "cpp/tools/openocean_app_host/run_scenario.cpp",
+        "cpp/tools/openocean_app_host/session_commands.cpp",
+        "cpp/tools/openocean_app_host/workspace.cpp",
+        "cpp/tools/openocean_app_host/command_scheduler.cpp",
+        "cpp/tools/openocean_app_host/response_encoding.cpp",
+        "cpp/tools/openocean_app_host/response_publisher.cpp",
+        "cpp/tools/openocean_app_host/command_receipts.cpp"
+      ],
+      "headers": [
+        "cpp/tools/openocean_app_host/host_internal.hpp",
+        "cpp/tools/openocean_app_host/command_scheduler.hpp",
+        "cpp/tools/openocean_app_host/response_encoding.hpp",
+        "cpp/tools/openocean_app_host/response_publisher.hpp",
+        "cpp/tools/openocean_app_host/command_receipts.hpp"
+      ]
+    },
+    {
+      "target": "openocean_runtime_host",
+      "owner": "application",
+      "dependencies": [
+        "application"
+      ],
+      "sources": [
+        "cpp/tools/openocean_runtime_host/main.cpp"
+      ],
+      "headers": []
+    },
+    {
+      "target": "openocean_plugin_builder",
+      "owner": "plugin_package",
+      "dependencies": [
+        "plugin_package"
+      ],
+      "sources": [
+        "cpp/tools/openocean_plugin_builder/main.cpp"
+      ],
+      "headers": []
+    },
+    {
+      "target": "openocean_plugin_installer",
+      "owner": "plugin_package",
+      "dependencies": [
+        "plugin_package"
+      ],
+      "sources": [
+        "cpp/tools/openocean_plugin_installer/main.cpp"
+      ],
+      "headers": []
+    },
+    {
+      "target": "openocean_apkg_validator",
+      "owner": "application",
+      "dependencies": [
+        "application"
+      ],
+      "sources": [
+        "cpp/tools/openocean_apkg_validator/main.cpp"
+      ],
+      "headers": []
+    },
+    {
+      "target": "openocean_reliability_runner",
+      "owner": "application",
+      "dependencies": [
+        "process",
+        "observability",
+        "storage"
+      ],
+      "sources": [
+        "cpp/tools/openocean_reliability_runner/main.cpp"
+      ],
+      "headers": []
+    },
+    {
+      "target": "openocean_framework_acceptance",
+      "owner": "application",
+      "dependencies": [
+        "application"
+      ],
+      "sources": [
+        "cpp/tools/openocean_framework_acceptance/main.cpp"
+      ],
+      "headers": [
+        "cpp/tools/openocean_framework_acceptance/fixture.hpp"
+      ]
+    },
+    {
+      "target": "openocean_acceptance_worker",
+      "owner": "plugin_execution",
+      "dependencies": [
+        "plugin_execution"
+      ],
+      "sources": [
+        "cpp/tools/openocean_framework_acceptance/worker.cpp"
+      ],
+      "headers": [],
+      "header_dependencies": [
+        "openocean_framework_acceptance"
+      ]
+    }
+  ]
+}

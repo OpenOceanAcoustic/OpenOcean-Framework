@@ -19,34 +19,34 @@
 // 后端选择：mimalloc（优先）→ std::malloc（降级）
 // -----------------------------------------------------------------------------
 #if defined(OPENOCEAN_USE_MIMALLOC) || __has_include(<mimalloc.h>)
-    #include <mimalloc.h>
-    #define OO_MI_AVAILABLE 1
+#include <mimalloc.h>
+#define OO_MI_AVAILABLE 1
 #else
-    #include <cstdlib>
-    #ifdef _WIN32
-        #include <malloc.h>  // _aligned_malloc / _aligned_free
-    #endif
-    #define OO_MI_AVAILABLE 0
-    // 降级：使用标准 C 分配器（跨平台兼容层）
-    namespace {
-        inline void* mi_malloc(std::size_t size) { return std::malloc(size); }
-        inline void* mi_malloc_aligned(std::size_t size, std::size_t align) {
-            // 对齐分配：Windows 用 _aligned_malloc，POSIX 用 aligned_alloc
-            std::size_t adjusted = ((size + align - 1) / align) * align;
-        #ifdef _WIN32
-            return _aligned_malloc(adjusted, align);
-        #else
-            return ::aligned_alloc(align, adjusted);
-        #endif
-        }
-        inline void mi_free(void* p) noexcept {
-        #ifdef _WIN32
-            _aligned_free(p);
-        #else
-            std::free(p);
-        #endif
-        }
-    }
+#include <cstdlib>
+#ifdef _WIN32
+#include <malloc.h>  // _aligned_malloc / _aligned_free
+#endif
+#define OO_MI_AVAILABLE 0
+// 降级：使用标准 C 分配器（跨平台兼容层）
+namespace {
+inline void* mi_malloc(std::size_t size) { return std::malloc(size); }
+inline void* mi_malloc_aligned(std::size_t size, std::size_t align) {
+    // 对齐分配：Windows 用 _aligned_malloc，POSIX 用 aligned_alloc
+    std::size_t adjusted = ((size + align - 1) / align) * align;
+#ifdef _WIN32
+    return _aligned_malloc(adjusted, align);
+#else
+    return ::aligned_alloc(align, adjusted);
+#endif
+}
+inline void mi_free(void* p) noexcept {
+#ifdef _WIN32
+    _aligned_free(p);
+#else
+    std::free(p);
+#endif
+}
+}  // namespace
 #endif
 
 #include <cstring>
@@ -58,9 +58,7 @@ namespace memory {
 // 构造 / 析构
 // =============================================================================
 
-MemoryPool::MemoryPool(MemoryBudget budget) noexcept
-    : budget_(std::move(budget))
-{
+MemoryPool::MemoryPool(MemoryBudget budget) noexcept : budget_(std::move(budget)) {
     // mimalloc 在首次 mi_malloc 时自动初始化线程本地堆，无需手动初始化
 }
 
@@ -114,8 +112,7 @@ Buffer MemoryPool::allocate(std::size_t bytes, std::size_t alignment) noexcept {
     // CAS 更新峰值
     auto peak = peak_allocated_.load(std::memory_order_relaxed);
     while (new_total > peak &&
-           !peak_allocated_.compare_exchange_weak(peak, new_total,
-                   std::memory_order_relaxed));
+           !peak_allocated_.compare_exchange_weak(peak, new_total, std::memory_order_relaxed));
 
     // --- 返回 Buffer，deleter 调用 mi_free + 更新统计 ---
     return Buffer(ptr, bytes, [this](void* p, std::size_t sz) noexcept {
@@ -140,17 +137,15 @@ void MemoryPool::release(Buffer&& buffer) noexcept {
 
 AllocationStats MemoryPool::stats() const noexcept {
     AllocationStats s;
-    s.bytes_allocated    = total_allocated_.load(std::memory_order_relaxed);
-    s.peak_bytes         = peak_allocated_.load(std::memory_order_relaxed);
-    s.total_allocations  = total_allocs_.load(std::memory_order_relaxed);
+    s.bytes_allocated = total_allocated_.load(std::memory_order_relaxed);
+    s.peak_bytes = peak_allocated_.load(std::memory_order_relaxed);
+    s.total_allocations = total_allocs_.load(std::memory_order_relaxed);
     s.total_deallocations = total_frees_.load(std::memory_order_relaxed);
     s.failed_allocations = failed_allocs_.load(std::memory_order_relaxed);
     return s;
 }
 
-void MemoryPool::set_budget(MemoryBudget budget) noexcept {
-    budget_ = std::move(budget);
-}
+void MemoryPool::set_budget(MemoryBudget budget) noexcept { budget_ = std::move(budget); }
 
 void MemoryPool::reset_stats() noexcept {
     total_allocated_.store(0, std::memory_order_relaxed);

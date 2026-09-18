@@ -1,7 +1,7 @@
+#include <catch2/catch_test_macros.hpp>
+
 #include "openocean/compiler/graph_compiler.hpp"
 #include "openocean/contracts/payload_schema.hpp"
-
-#include <catch2/catch_test_macros.hpp>
 
 using namespace openocean;
 using namespace openocean::blueprint;

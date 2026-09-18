@@ -24,13 +24,13 @@
 ///   auto tmp = arena.allocate(65536, 16);
 /// @endcode
 
-#include "buffer.hpp"
-#include "memory_budget.hpp"
-#include "allocation_stats.hpp"
-
 #include <atomic>
 #include <cstddef>
 #include <mutex>
+
+#include "allocation_stats.hpp"
+#include "buffer.hpp"
+#include "memory_budget.hpp"
 
 namespace openocean {
 namespace memory {
@@ -64,7 +64,7 @@ public:
     [[nodiscard]] Buffer allocate(std::size_t bytes, std::size_t alignment = 16) noexcept;
 
     /// @brief 归还 Buffer（底层调用 mi_free）。
-    void release(Buffer&& buffer) noexcept;
+    static void release(Buffer&& buffer) noexcept;
 
     // -------------------------------------------------------------------------
     // 统计

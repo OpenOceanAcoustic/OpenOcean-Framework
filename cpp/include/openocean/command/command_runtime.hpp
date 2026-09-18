@@ -1,24 +1,28 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/compiler/execution_plan.hpp"
-#include "openocean/plugin/manifest.hpp"
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/schema/schema.hpp"
-#include "openocean/types/type_registry.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <variant>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/core/field_path.hpp"
+#include "openocean/plugin/manifest.hpp"
+#include "openocean/process/process_pool.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/schema/schema.hpp"
+#include "openocean/types/type_registry.hpp"
 
 namespace openocean::command {
 
@@ -34,9 +38,25 @@ inline constexpr std::string_view kCommandArtifactTypeId = "command.artifact";
 inline constexpr std::string_view kCommandInputPinId = "input";
 inline constexpr std::string_view kCommandOutputPinId = "output";
 
+struct LiteralArgument {
+    std::string text;
+};
+enum class StagingReference { kInputFile, kOutputFile, kDirectory };
+struct InputReference {
+    core::FieldPath path;
+};
+using ArgumentPart = std::variant<LiteralArgument, StagingReference, InputReference>;
+struct CommandArgument {
+    std::vector<ArgumentPart> parts;
+};
+void to_json(nlohmann::json& value, const CommandArgument& argument);
+void from_json(const nlohmann::json& value, CommandArgument& argument);
+[[nodiscard]] Result<std::vector<CommandArgument>> parse_legacy_command_arguments(
+    const std::vector<std::string>& arguments);
+
 struct CommandSpec {
     std::filesystem::path executable;
-    std::vector<std::string> arguments;
+    std::vector<std::string> arguments;  // External source-compatibility adapter only.
     std::filesystem::path staging_root;
     std::string input_file = "input.json";
     std::string output_file = "output.json";
@@ -57,9 +77,14 @@ struct CommandSpec {
     bool keep_staging_on_failure = false;
     bool keep_staging_on_success = false;
     bool allow_path_traversal = false;
+    std::optional<std::vector<CommandArgument>> argument_templates;
 };
 
 struct ProcessRunRequest {
+    std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
+    const void* budget_owner = nullptr;
+    // In-memory control only; never serialized or included in cache identity.
+    concurrency::CancellationToken cancellation;
     std::filesystem::path executable;
     std::vector<std::string> arguments;
     std::filesystem::path working_directory;
@@ -116,13 +141,18 @@ public:
 
 class CommandRuntime {
 public:
-    [[nodiscard]] CommandResult run(const CommandSpec& spec,
-                                    const DataPayload& input_payload) const;
+    [[nodiscard]] CommandResult run(
+        const CommandSpec& spec, const DataPayload& input_payload,
+        concurrency::CancellationToken cancellation = {},
+        std::shared_ptr<process::ProcessWorkerBudget> worker_budget = nullptr,
+        const void* budget_owner = nullptr) const;
 };
 
 struct CommandRuntimeOptions {
+    std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
+    const void* budget_owner = nullptr;
     std::unordered_map<std::string, CommandSpec> specs_by_node_id;
-    std::unordered_map<std::string, CommandSpec> specs_by_executor_key;
+    std::unordered_map<runtime::ExecutorKey, CommandSpec> specs_by_executor_key;
     std::unordered_map<std::string, CommandSpec> specs_by_manifest_node_id;
     std::unordered_map<std::string, DataPayload> default_inputs_by_node_id;
     DataPayload default_input_payload = DataPayload{'{', '}'};
@@ -130,6 +160,10 @@ struct CommandRuntimeOptions {
     bool require_cache_identity = true;
 };
 
+[[nodiscard]] Result<CommandSpec> prepare_command_spec(const CommandSpec& spec);
+[[nodiscard]] Result<std::vector<std::string>> expand_command_arguments(
+    const std::vector<CommandArgument>& arguments, const StagingArea& area,
+    const nlohmann::json& input);
 [[nodiscard]] Status validate_command_spec(const CommandSpec& spec);
 [[nodiscard]] std::string command_spec_to_json(const CommandSpec& spec);
 [[nodiscard]] Result<CommandSpec> command_spec_from_json(std::string_view json_text);

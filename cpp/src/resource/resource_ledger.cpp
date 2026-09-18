@@ -1,11 +1,11 @@
 #include "openocean/resource/resource_ledger.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <chrono>
 #include <deque>
+#include <iterator>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <utility>
 
@@ -22,10 +22,8 @@ void update_peak(ResourceObservation& peak, const ResourceObservation& value) no
     peak.active_thread_tasks = std::max(peak.active_thread_tasks, value.active_thread_tasks);
     peak.active_process_workers =
         std::max(peak.active_process_workers, value.active_process_workers);
-    peak.idle_process_workers =
-        std::max(peak.idle_process_workers, value.idle_process_workers);
-    peak.active_worker_leases =
-        std::max(peak.active_worker_leases, value.active_worker_leases);
+    peak.idle_process_workers = std::max(peak.idle_process_workers, value.idle_process_workers);
+    peak.active_worker_leases = std::max(peak.active_worker_leases, value.active_worker_leases);
     peak.shared_allocations = std::max(peak.shared_allocations, value.shared_allocations);
     peak.shared_bytes = std::max(peak.shared_bytes, value.shared_bytes);
     peak.managed_temp_directories =
@@ -54,9 +52,7 @@ nlohmann::json sample_json(const ResourceSample& value) {
     return json;
 }
 
-void append_nonzero(std::ostringstream& message,
-                    std::string_view name,
-                    std::size_t value,
+void append_nonzero(std::ostringstream& message, std::string_view name, std::size_t value,
                     bool& first) {
     if (value == 0) return;
     if (!first) message << ", ";
@@ -79,15 +75,9 @@ struct ResourceLedger::Impl {
 };
 
 bool ResourceObservation::quiescent() const noexcept {
-    return active_runs == 0 &&
-           queued_thread_tasks == 0 &&
-           active_thread_tasks == 0 &&
-           active_process_workers == 0 &&
-           idle_process_workers == 0 &&
-           active_worker_leases == 0 &&
-           shared_allocations == 0 &&
-           shared_bytes == 0 &&
-           managed_temp_directories == 0;
+    return active_runs == 0 && queued_thread_tasks == 0 && active_thread_tasks == 0 &&
+           active_process_workers == 0 && idle_process_workers == 0 && active_worker_leases == 0 &&
+           shared_allocations == 0 && shared_bytes == 0 && managed_temp_directories == 0;
 }
 
 ResourceLedger::ResourceLedger(ResourceLedgerConfig config)
@@ -95,16 +85,13 @@ ResourceLedger::ResourceLedger(ResourceLedgerConfig config)
 
 ResourceLedger::~ResourceLedger() = default;
 
-Status ResourceLedger::record(std::string label,
-                              ResourceObservation observation) noexcept {
+Status ResourceLedger::record(std::string label, const ResourceObservation& observation) noexcept {
     try {
         if (!impl_) {
             return Status::Error(ErrorCode::kInternal, "Resource ledger is unavailable");
         }
-        if (label.empty() || contains_nul(label) ||
-            label.size() > impl_->config.max_label_bytes) {
-            return Status::Error(ErrorCode::kInvalidArgument,
-                                 "Resource sample label is invalid");
+        if (label.empty() || contains_nul(label) || label.size() > impl_->config.max_label_bytes) {
+            return Status::Error(ErrorCode::kInvalidArgument, "Resource sample label is invalid");
         }
         if (impl_->config.max_samples == 0) {
             return Status::Error(ErrorCode::kInvalidArgument,
@@ -115,7 +102,8 @@ Status ResourceLedger::record(std::string label,
         sample.label = std::move(label);
         sample.observation = observation;
         sample.monotonic_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
+                                  std::chrono::steady_clock::now().time_since_epoch())
+                                  .count();
 
         std::lock_guard lock(impl_->mutex);
         sample.sequence = impl_->next_sequence++;
@@ -128,15 +116,17 @@ Status ResourceLedger::record(std::string label,
         impl_->samples.push_back(std::move(sample));
         return Status::Ok();
     } catch (const std::exception&) {
-        return Status::Error(ErrorCode::kResourceExhausted,
-                             "Unable to record resource sample");
+        return Status::Error(ErrorCode::kResourceExhausted, "Unable to record resource sample");
     }
 }
 
 ResourceLedgerSummary ResourceLedger::summary() const {
     std::lock_guard lock(impl_->mutex);
     ResourceLedgerSummary result;
-    result.samples.assign(impl_->samples.begin(), impl_->samples.end());
+    result.samples.reserve(impl_->samples.size());
+    for (const auto& sample : impl_->samples) {
+        result.samples.push_back(sample);
+    }
     result.current = impl_->current;
     result.peak = impl_->peak;
     result.dropped_samples = impl_->dropped_samples;
@@ -158,17 +148,15 @@ Status ResourceLedger::verify_quiescent() const {
     append_nonzero(message, "active_worker_leases", value.active_worker_leases, first);
     append_nonzero(message, "shared_allocations", value.shared_allocations, first);
     append_nonzero(message, "shared_bytes", value.shared_bytes, first);
-    append_nonzero(message,
-                   "managed_temp_directories",
-                   value.managed_temp_directories,
-                   first);
+    append_nonzero(message, "managed_temp_directories", value.managed_temp_directories, first);
     return Status::Error(ErrorCode::kResourceExhausted, message.str());
 }
 
 std::string ResourceLedger::to_json() const {
     const auto value = summary();
     nlohmann::json samples = nlohmann::json::array();
-    for (const auto& sample : value.samples) samples.push_back(sample_json(sample));
+    std::transform(value.samples.begin(), value.samples.end(), std::back_inserter(samples),
+                   sample_json);
     return nlohmann::json{
         {"current", observation_json(value.current.observation)},
         {"dropped_samples", value.dropped_samples},
@@ -176,7 +164,8 @@ std::string ResourceLedger::to_json() const {
         {"format_version", value.format_version},
         {"peak", observation_json(value.peak)},
         {"samples", std::move(samples)},
-    }.dump();
+    }
+        .dump();
 }
 
 }  // namespace openocean::resource

@@ -50,9 +50,7 @@ class PauseTokenSource {
 public:
     PauseTokenSource() : state_(std::make_shared<PauseToken::State>()) {}
 
-    [[nodiscard]] PauseToken token() const noexcept {
-        return PauseToken(state_);
-    }
+    [[nodiscard]] PauseToken token() const noexcept { return PauseToken(state_); }
 
     void request_pause(std::string reason = {}) {
         {

@@ -1,15 +1,17 @@
-#include "openocean/trace/trace_recorder.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
-#include <chrono>
 #include <atomic>
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <nlohmann/json.hpp>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "../../../src/trace/trace_storage.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 namespace trace = openocean::trace;
 
@@ -21,8 +23,7 @@ std::filesystem::path unique_trace_path(std::string_view stem) {
            (std::string(stem) + "-" + std::to_string(nonce) + ".ootrace");
 }
 
-trace::TraceEvent event(trace::TraceChannel channel,
-                        trace::TraceImportance importance,
+trace::TraceEvent event(trace::TraceChannel channel, trace::TraceImportance importance,
                         std::string name) {
     trace::TraceEvent value;
     value.channel = channel;
@@ -86,12 +87,14 @@ TEST_CASE("TraceRecorder writes a versioned round-trip artifact", "[trace][unit]
     config.max_critical_events = 4;
 
     trace::TraceRecorder recorder(config);
-    REQUIRE(recorder.record(event(trace::TraceChannel::kRuntime,
-                                  trace::TraceImportance::kAuditCritical,
-                                  "run.started")).ok());
-    REQUIRE(recorder.record(event(trace::TraceChannel::kNode,
-                                  trace::TraceImportance::kTelemetry,
-                                  "node.started")).ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
+                              "run.started"))
+                .ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kNode, trace::TraceImportance::kTelemetry,
+                              "node.started"))
+                .ok());
 
     auto finished = recorder.finish();
     REQUIRE(finished.ok());
@@ -126,22 +129,26 @@ TEST_CASE("TraceRecorder filters channels and accounts for telemetry drops",
     config.max_critical_events = 1;
 
     trace::TraceRecorder recorder(config);
-    REQUIRE(recorder.record(event(trace::TraceChannel::kCache,
-                                  trace::TraceImportance::kTelemetry,
-                                  "cache.filtered")).ok());
-    REQUIRE(recorder.record(event(trace::TraceChannel::kNode,
-                                  trace::TraceImportance::kTelemetry,
-                                  "node.kept")).ok());
-    REQUIRE(recorder.record(event(trace::TraceChannel::kNode,
-                                  trace::TraceImportance::kTelemetry,
-                                  "node.dropped")).ok());
-    REQUIRE(recorder.record(event(trace::TraceChannel::kRuntime,
-                                  trace::TraceImportance::kAuditCritical,
-                                  "run.kept")).ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kCache, trace::TraceImportance::kTelemetry,
+                              "cache.filtered"))
+                .ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kNode, trace::TraceImportance::kTelemetry,
+                              "node.kept"))
+                .ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kNode, trace::TraceImportance::kTelemetry,
+                              "node.dropped"))
+                .ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
+                              "run.kept"))
+                .ok());
 
-    const auto overflow = recorder.record(event(trace::TraceChannel::kRuntime,
-                                                trace::TraceImportance::kAuditCritical,
-                                                "run.must-not-drop-silently"));
+    const auto overflow =
+        recorder.record(event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
+                              "run.must-not-drop-silently"));
     REQUIRE_FALSE(overflow.ok());
     REQUIRE(overflow.code() == openocean::ErrorCode::kResourceExhausted);
 
@@ -161,9 +168,10 @@ TEST_CASE("TraceRecorder disabled path is inert", "[trace][unit]") {
     trace::TraceRecorder recorder(config);
 
     REQUIRE_FALSE(recorder.enabled());
-    REQUIRE(recorder.record(event(trace::TraceChannel::kRuntime,
-                                  trace::TraceImportance::kAuditCritical,
-                                  "ignored")).ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
+                              "ignored"))
+                .ok());
     auto finished = recorder.finish();
     REQUIRE(finished.ok());
     REQUIRE(finished.value().event_count == 0);
@@ -176,15 +184,15 @@ TEST_CASE("Trace artifact reader rejects truncation corruption and trailing byte
     trace::TraceSessionConfig config;
     config.output_path = path;
     trace::TraceRecorder recorder(config);
-    REQUIRE(recorder.record(event(trace::TraceChannel::kRuntime,
-                                  trace::TraceImportance::kAuditCritical,
-                                  "run.started")).ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
+                              "run.started"))
+                .ok());
     REQUIRE(recorder.finish().ok());
 
     std::ifstream input(path, std::ios::binary);
     REQUIRE(input.good());
-    std::string bytes((std::istreambuf_iterator<char>(input)),
-                      std::istreambuf_iterator<char>());
+    std::string bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     input.close();
     REQUIRE(bytes.size() > 16);
 
@@ -230,37 +238,33 @@ TEST_CASE("TraceRecorder rejects unsafe event data and post-finish writes",
     config.max_string_bytes = 16;
     trace::TraceRecorder recorder(config);
 
-    auto bad = event(trace::TraceChannel::kRuntime,
-                     trace::TraceImportance::kAuditCritical,
+    auto bad = event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
                      std::string("bad\0name", 8));
     REQUIRE_FALSE(recorder.record(std::move(bad)).ok());
 
-    auto oversized = event(trace::TraceChannel::kRuntime,
-                           trace::TraceImportance::kAuditCritical,
+    auto oversized = event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
                            std::string(17, 'x'));
     REQUIRE_FALSE(recorder.record(std::move(oversized)).ok());
 
-    auto empty_name = event(trace::TraceChannel::kRuntime,
-                            trace::TraceImportance::kAuditCritical,
-                            "");
+    auto empty_name =
+        event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical, "");
     REQUIRE_FALSE(recorder.record(std::move(empty_name)).ok());
 
     auto too_many_attributes = event(trace::TraceChannel::kRuntime,
-                                     trace::TraceImportance::kAuditCritical,
-                                     "too-many-attributes");
+                                     trace::TraceImportance::kAuditCritical, "too-many-attributes");
     config.max_attributes_per_event = 0;
     trace::TraceRecorder limited(config);
     REQUIRE_FALSE(limited.record(std::move(too_many_attributes)).ok());
 
     REQUIRE(recorder.finish().ok());
-    REQUIRE_FALSE(recorder.record(event(trace::TraceChannel::kRuntime,
-                                        trace::TraceImportance::kAuditCritical,
-                                        "late")).ok());
+    REQUIRE_FALSE(recorder
+                      .record(event(trace::TraceChannel::kRuntime,
+                                    trace::TraceImportance::kAuditCritical, "late"))
+                      .ok());
     std::filesystem::remove(path);
 }
 
-TEST_CASE("TraceRecorder reports missing and unwritable output paths",
-          "[trace][unit][defensive]") {
+TEST_CASE("TraceRecorder reports missing and unwritable output paths", "[trace][unit][defensive]") {
     trace::TraceSessionConfig missing;
     trace::TraceRecorder no_path(missing);
     REQUIRE_FALSE(no_path.finish().ok());
@@ -278,15 +282,18 @@ TEST_CASE("Trace artifact reader rejects malformed headers and limits",
     trace::TraceSessionConfig config;
     config.output_path = source;
     trace::TraceRecorder recorder(config);
-    REQUIRE(recorder.record(event(trace::TraceChannel::kArtifact,
-                                  trace::TraceImportance::kAuditCritical,
-                                  "artifact.committed")).ok());
-    REQUIRE(recorder.record(event(trace::TraceChannel::kControl,
-                                  trace::TraceImportance::kTelemetry,
-                                  "control.sample")).ok());
-    REQUIRE(recorder.record(event(trace::TraceChannel::kDiagnostic,
-                                  trace::TraceImportance::kTelemetry,
-                                  "diagnostic.sample")).ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kArtifact,
+                              trace::TraceImportance::kAuditCritical, "artifact.committed"))
+                .ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kControl, trace::TraceImportance::kTelemetry,
+                              "control.sample"))
+                .ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kDiagnostic, trace::TraceImportance::kTelemetry,
+                              "diagnostic.sample"))
+                .ok());
     REQUIRE(recorder.finish().ok());
     const auto original = read_bytes(source);
 
@@ -321,15 +328,15 @@ TEST_CASE("Trace artifact reader rejects malformed headers and limits",
     std::filesystem::remove(source);
 }
 
-TEST_CASE("Trace artifact reader rejects malformed event bodies",
-          "[trace][unit][defensive]") {
+TEST_CASE("Trace artifact reader rejects malformed event bodies", "[trace][unit][defensive]") {
     const auto source = unique_trace_path("openocean-trace-body-source");
     trace::TraceSessionConfig config;
     config.output_path = source;
     trace::TraceRecorder recorder(config);
-    REQUIRE(recorder.record(event(trace::TraceChannel::kRuntime,
-                                  trace::TraceImportance::kAuditCritical,
-                                  "run.started")).ok());
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
+                              "run.started"))
+                .ok());
     REQUIRE(recorder.finish().ok());
     const auto original = read_bytes(source);
 
@@ -394,12 +401,13 @@ TEST_CASE("TraceRecorder enforces separate telemetry and critical byte budgets",
     config.max_critical_bytes = 1;
     trace::TraceRecorder recorder(config);
 
-    REQUIRE(recorder.record(event(trace::TraceChannel::kNode,
-                                  trace::TraceImportance::kTelemetry,
-                                  "telemetry-too-large")).ok());
-    const auto critical = recorder.record(event(trace::TraceChannel::kRuntime,
-                                                trace::TraceImportance::kAuditCritical,
-                                                "critical-too-large"));
+    REQUIRE(recorder
+                .record(event(trace::TraceChannel::kNode, trace::TraceImportance::kTelemetry,
+                              "telemetry-too-large"))
+                .ok());
+    const auto critical =
+        recorder.record(event(trace::TraceChannel::kRuntime, trace::TraceImportance::kAuditCritical,
+                              "critical-too-large"));
     REQUIRE_FALSE(critical.ok());
     REQUIRE(critical.code() == openocean::ErrorCode::kResourceExhausted);
 
@@ -426,8 +434,7 @@ TEST_CASE("TraceRecorder assigns a single ordered sequence under concurrency",
         threads.emplace_back([&recorder, &failures, worker] {
             for (int index = 0; index < 100; ++index) {
                 auto value = event(trace::TraceChannel::kScheduler,
-                                   trace::TraceImportance::kTelemetry,
-                                   "scheduler.sample");
+                                   trace::TraceImportance::kTelemetry, "scheduler.sample");
                 value.attributes["worker"] = std::to_string(worker);
                 value.attributes["index"] = std::to_string(index);
                 if (!recorder.record(std::move(value)).ok()) {
@@ -449,4 +456,54 @@ TEST_CASE("TraceRecorder assigns a single ordered sequence under concurrency",
         REQUIRE(loaded.value().events[index].sequence == index + 1);
     }
     std::filesystem::remove(path);
+}
+
+TEST_CASE("Trace encoder preserves canonical v1 JSON bytes including escaping",
+          "[trace][unit][identity]") {
+    const auto path = unique_trace_path("trace-canonical");
+    trace::TraceSessionConfig config;
+    config.output_path = path;
+    trace::TraceRecorder recorder(config);
+    auto value =
+        event(trace::TraceChannel::kNode, trace::TraceImportance::kAuditCritical, "node.\"水声\"");
+    value.monotonic_ns = 42;
+    value.thread_id = 7;
+    value.span_id = "frame\\child";
+    value.attributes = {{"a\tkey", "value\nline"}, {"unicode", "声场"}, {"plain", "ascii / path"}};
+    REQUIRE(recorder.record(value).ok());
+    const auto finished = recorder.finish();
+    REQUIRE(finished.ok());
+    const nlohmann::json canonical = {{"sequence", 1},
+                                      {"monotonic_ns", 42},
+                                      {"thread_id", 7},
+                                      {"channel", "node"},
+                                      {"importance", "audit_critical"},
+                                      {"name", value.name},
+                                      {"run_id", value.run_id},
+                                      {"node_id", value.node_id},
+                                      {"span_id", value.span_id},
+                                      {"parent_span_id", value.parent_span_id},
+                                      {"attributes", value.attributes}};
+    const auto bytes = read_bytes(path);
+    REQUIRE(bytes.substr(136) == single_event_body(canonical.dump()));
+    REQUIRE(trace::read_trace_artifact(path).ok());
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("Trace storage enforces the byte limit on stream content", "[trace][unit][stability]") {
+    // A stream larger than its earlier filesystem metadata must still be bounded.
+    std::istringstream grown(std::string(128, 'x'));
+    const auto rejected = trace::detail::read_trace_bytes(grown, 64);
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE(rejected.status().code() == openocean::ErrorCode::kResourceExhausted);
+    std::istringstream exact(std::string(64, 'x'));
+    const auto accepted = trace::detail::read_trace_bytes(exact, 64);
+    REQUIRE(accepted.ok());
+    REQUIRE(accepted.value() == std::string(64, 'x'));
+    std::istringstream empty;
+    REQUIRE(trace::detail::read_trace_bytes(empty, 0).ok());
+    std::istringstream broken("incomplete");
+    broken.setstate(std::ios::badbit);
+    REQUIRE(trace::detail::read_trace_bytes(broken, 64).status().code() ==
+            openocean::ErrorCode::kIoError);
 }

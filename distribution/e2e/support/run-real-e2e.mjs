@@ -15,15 +15,31 @@ const appHost = process.env.OPENOCEAN_APP_HOST
 const python = process.env.OPENOCEAN_E2E_PYTHON
   ?? (process.platform === 'win32' ? 'python' : 'python3');
 const outputLimit = 256 * 1024;
-const oobPluginDist = process.env.OPENOCEAN_OOB_PLUGIN_DIST
+const fixture = process.env.OPENOCEAN_E2E_FIXTURE ?? 'oob';
+if (!['oob', 'raymode', 'core-chain'].includes(fixture)) throw new Error(`unknown real E2E fixture: ${fixture}`);
+const suffix = process.platform === 'win32' ? '.exe' : '';
+const builder = process.env.OPENOCEAN_PLUGIN_BUILDER
+  ?? resolve(repoRoot, `bin/gcc-debug/builder/openocean_plugin_builder${suffix}`);
+const mockWorker = process.env.OPENOCEAN_MOCK_WORKER
+  ?? resolve(repoRoot, `build/gcc-debug/cpp/oo_process_pool_mock_worker${suffix}`);
+const coreChainApkg = resolve(workspace, 'fixtures/core-chain.apkg');
+const oobPluginDist = process.env.OPENOCEAN_RAYMODE_PLUGIN_DIST ?? process.env.OPENOCEAN_OOB_PLUGIN_DIST
   ?? resolve(repoRoot, '../OpenOcean-Framework-Plugin-Bellhop/dist');
 
 // Validate external inputs before resetting an owned test workspace.
 await access(appHost);
-await access(oobPluginDist);
+await access(builder);
+if (fixture !== 'core-chain') await access(oobPluginDist);
+else await access(mockWorker);
 assertTestWorkspace(workspace);
 await rm(workspace, { recursive: true, force: true });
 await mkdir(workspace, { recursive: true });
+if (fixture === 'core-chain') {
+  await mkdir(resolve(workspace, 'fixtures'), { recursive: true });
+  const result = spawnSync(builder, ['core-chain', '--output', coreChainApkg, '--worker', mockWorker],
+    { encoding: 'utf8', timeout: 30_000 });
+  if (result.status !== 0) throw new Error(`real CoreChain fixture build failed: ${result.stderr}`);
+}
 
 const [apiPort, uiPort] = await Promise.all([freePort(), freePort()]);
 const apiBase = `http://127.0.0.1:${apiPort}`;
@@ -35,6 +51,8 @@ const env = {
   OPENOCEAN_SERVICE_WORKSPACE: workspace,
   OPENOCEAN_PLUGIN_STORE: resolve(workspace, 'plugin_store'),
   OPENOCEAN_APP_HOST: appHost,
+  OPENOCEAN_PLUGIN_BUILDER: builder,
+  OPENOCEAN_CORE_CHAIN_APKG: coreChainApkg,
   PYTHONPATH: serviceRoot,
 };
 
@@ -57,26 +75,40 @@ try {
   }));
   await waitFor(uiBase, 30_000);
 
-  const playwrightCommand = process.platform === 'win32'
-    ? [process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `npx playwright test ${process.env.OPENOCEAN_E2E_SPEC ?? ''} --config playwright.real.config.ts`]]
-    : ['npx', ['playwright', 'test', ...(process.env.OPENOCEAN_E2E_SPEC ? [process.env.OPENOCEAN_E2E_SPEC] : []), '--config', 'playwright.real.config.ts']];
-  const result = spawnSync(
-    playwrightCommand[0],
-    playwrightCommand[1],
-    {
+  const playwrightCommand = [process.execPath, [
+    resolve(distributionRoot, 'node_modules/@playwright/test/cli.js'), 'test',
+    process.env.OPENOCEAN_E2E_SPEC ?? (fixture === 'core-chain'
+      ? 'nested-core-chain.spec.ts' : fixture === 'raymode' ? 'raymode-visual-closure.spec.ts' : '(?:oob|flow-palette-authoring).*\\.spec\\.ts'),
+    ...(process.env.OPENOCEAN_E2E_GREP ? ['--grep', process.env.OPENOCEAN_E2E_GREP] : []),
+    '--config', 'playwright.real.config.ts',
+  ]];
+  exitCode = await new Promise((resolveExit, reject) => {
+    const child = spawn(playwrightCommand[0], playwrightCommand[1], {
       cwd: distributionRoot,
       env: {
         ...env,
         PBE08_E2E_BASE_URL: uiBase,
         PBE08_E2E_WORKSPACE: workspace.replaceAll('\\', '/'),
         OPENOCEAN_OOB_PLUGIN_DIST: oobPluginDist.replaceAll('\\', '/'),
+        OPENOCEAN_RAYMODE_PLUGIN_DIST: oobPluginDist.replaceAll('\\', '/'),
       },
       stdio: 'inherit',
-    },
-  );
-  exitCode = result.status ?? 1;
+    });
+    child.once('error', reject);
+    child.once('exit', (code) => resolveExit(code ?? 1));
+  });
 } finally {
-  for (const service of services.reverse()) stopTree(service.process.pid);
+  for (const service of services.reverse()) {
+    // Give FastAPI's lifespan hook time to close AppHost and drain its workers
+    // before terminating any residual descendants in the owned process group.
+    if (process.platform === 'win32') stopTree(service.process.pid);
+    else { try { service.process.kill('SIGTERM'); } catch { /* already exited */ } }
+    await Promise.race([
+      new Promise((done) => service.process.exitCode !== null ? done() : service.process.once('exit', done)),
+      new Promise((done) => setTimeout(done, 5000)),
+    ]);
+    stopTree(service.process.pid, 'SIGKILL');
+  }
   for (const service of services) {
     if (service.overflowed()) {
       process.stderr.write(`service output exceeded ${outputLimit} bytes\n`);
@@ -84,7 +116,7 @@ try {
     }
     if (exitCode !== 0) process.stderr.write(service.tail());
   }
-  if (exitCode === 0) await rm(workspace, { recursive: true, force: true });
+  if (exitCode === 0 && process.env.OPENOCEAN_E2E_KEEP_WORKSPACE !== '1') await rm(workspace, { recursive: true, force: true });
 }
 
 process.exit(exitCode);
@@ -111,7 +143,7 @@ function freePort() {
 }
 
 function startBounded(command, args, options) {
-  const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
   let text = '';
   let overflow = false;
   const capture = (chunk) => {
@@ -143,11 +175,11 @@ async function waitFor(url, timeoutMs) {
   throw new Error(`service readiness timed out for ${url}: ${lastError}`);
 }
 
-function stopTree(pid) {
+function stopTree(pid, signal = 'SIGTERM') {
   if (!pid) return;
   if (process.platform === 'win32') {
     spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     return;
   }
-  try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+  try { process.kill(-pid, signal); } catch { /* already exited */ }
 }

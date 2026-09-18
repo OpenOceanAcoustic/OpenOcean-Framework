@@ -5,45 +5,30 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <cstdio>
 #include <filesystem>
-#include <random>
+#include <iterator>
 #include <string>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
+#include "openocean/io/path_encoding.hpp"
+#include "openocean/resource/scoped_temp_dir.hpp"
 
 namespace openocean {
 namespace resource {
 
 namespace {
+std::atomic<std::uint64_t> cleanup_failures{0};
 
-/// @brief 生成唯一临时目录名：前缀 + PID + 时间戳 + 计数器 + 随机数。
-std::string make_temp_path(const std::string& prefix) {
-    static std::atomic<int> counter{0};
-    int id = counter.fetch_add(1, std::memory_order_relaxed);
-
-#ifdef _WIN32
-    auto pid = GetCurrentProcessId();
-#else
-    auto pid = getpid();
-#endif
-    auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-    std::mt19937 rng(static_cast<unsigned>(ts));
-    std::uniform_int_distribution<> dist(0, 9999);
-    int rnd = dist(rng);
-
-    auto tmp = std::filesystem::temp_directory_path();
-    auto name = prefix
-              + std::to_string(pid) + "_"
-              + std::to_string(ts) + "_"
-              + std::to_string(id) + "_"
-              + std::to_string(rnd);
-    return (tmp / name).string();
+bool remove_managed_directory(const std::filesystem::path& path) noexcept {
+    try {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+        if (!error) return true;
+    } catch (...) {
+        // Filesystem traversal may allocate even through its error_code overload.
+        // Preserve the owned path and let a later cleanup retry after pressure ends.
+    }
+    cleanup_failures.fetch_add(1, std::memory_order_relaxed);
+    return false;
 }
 
 }  // namespace
@@ -53,7 +38,30 @@ std::string make_temp_path(const std::string& prefix) {
 // =============================================================================
 
 ResourceManager::~ResourceManager() {
-    cleanup();
+    try {
+        cleanup();
+    } catch (...) {
+        cleanup_failures.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+std::uint64_t ResourceManager::cleanup_failure_count() noexcept {
+    return cleanup_failures.load(std::memory_order_relaxed);
+}
+
+std::uint64_t ResourceManager::failed_cleanup_count() const noexcept {
+    return cleanup_failures_.load(std::memory_order_relaxed);
+}
+
+Status ResourceManager::cleanup_status() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto failed =
+        std::find_if(temp_dirs_.begin(), temp_dirs_.end(),
+                     [](const ManagedDir& directory) { return directory.cleanup_failed; });
+    if (failed == temp_dirs_.end()) return Status::Ok();
+    return Status::Error(ErrorCode::kIoError, "Managed temporary directory cleanup failed",
+                         "resource.manager", {}, {}, failed->path.string(),
+                         "Restore directory access or memory capacity and retry owned cleanup.");
 }
 
 // =============================================================================
@@ -61,28 +69,31 @@ ResourceManager::~ResourceManager() {
 // =============================================================================
 
 std::string ResourceManager::create_temp_dir(const std::string& prefix) {
-    std::lock_guard<std::mutex> lock(mutex_);
-
-    std::string path = make_temp_path(prefix);
-    std::error_code ec;
-    if (!std::filesystem::create_directories(path, ec)) {
-        // 创建失败：返回空字符串，记录诊断。
-        // 调用方应检查结果并上报（M08 前保持返回空串兼容）。
+    try {
+        ScopedTempDir directory(prefix);
+        const auto native_path = io::path_from_utf8(directory.path());
+        std::lock_guard<std::mutex> lock(mutex_);
+        temp_dirs_.push_back(ManagedDir{native_path, false});
+        try {
+            return directory.release();
+        } catch (...) {
+            temp_dirs_.pop_back();
+            throw;
+        }
+    } catch (const std::exception&) {
+        // The RAII owner cleans an unregistered allocation. Preserve the legacy
+        // empty result on creation failure; no path can escape the temp root.
         return {};
     }
-
-    temp_dirs_.push_back(ManagedDir{path, false});
-    return path;
 }
 
 void ResourceManager::mark_for_cleanup(const std::string& path) {
+    const auto native_path = io::path_from_utf8(path);
     std::lock_guard<std::mutex> lock(mutex_);
-    for (auto& dir : temp_dirs_) {
-        if (dir.path == path) {
-            dir.can_clean = true;
-            return;
-        }
-    }
+    const auto directory =
+        std::find_if(temp_dirs_.begin(), temp_dirs_.end(),
+                     [&native_path](const auto& item) { return item.path == native_path; });
+    if (directory != temp_dirs_.end()) directory->can_clean = true;
 }
 
 // =============================================================================
@@ -98,34 +109,60 @@ std::vector<std::filesystem::path> ResourceManager::managed_temp_directories() c
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<std::filesystem::path> paths;
     paths.reserve(temp_dirs_.size());
-    for (const auto& dir : temp_dirs_) paths.emplace_back(dir.path);
+    std::transform(temp_dirs_.begin(), temp_dirs_.end(), std::back_inserter(paths),
+                   [](const auto& directory) { return std::filesystem::path(directory.path); });
     return paths;
 }
 
-void ResourceManager::cleanup() {
-    std::lock_guard<std::mutex> lock(mutex_);
+void ResourceManager::cleanup() { cleanup_impl(false); }
 
-    auto it = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(),
-        [](const ManagedDir& dir) {
-            if (dir.can_clean) {
-                std::error_code ec;
-                std::filesystem::remove_all(dir.path, ec);
-                // P0 修复：清理失败不返回 true — 保留跟踪以便审计
-                return !ec;  // 成功删除才移除跟踪
-            }
-            return false;
-        });
-    temp_dirs_.erase(it, temp_dirs_.end());
-}
+void ResourceManager::force_release_all() { cleanup_impl(true); }
 
-void ResourceManager::force_release_all() {
-    std::lock_guard<std::mutex> lock(mutex_);
-
-    for (const auto& dir : temp_dirs_) {
-        std::error_code ec;
-        std::filesystem::remove_all(dir.path, ec);
+void ResourceManager::cleanup_impl(bool force) {
+    // Serialize removals, not observations. Creators only append while this
+    // operation owns the cleanup gate, so captured indices remain stable.
+    std::lock_guard<std::mutex> operation(cleanup_mutex_);
+    std::vector<ManagedDir> candidates;
+    std::vector<unsigned char> results;
+    try {
+        std::lock_guard<std::mutex> lock(mutex_);
+        candidates = temp_dirs_;
+        results.resize(candidates.size(), 0);
+    } catch (...) {
+        // Snapshot allocation failure must retain ownership and remain visible
+        // without attempting filesystem work while the registry is locked.
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool retained = false;
+        for (auto& directory : temp_dirs_) {
+            if (!force && !directory.can_clean) continue;
+            directory.can_clean = true;
+            directory.cleanup_failed = true;
+            retained = true;
+        }
+        if (retained) {
+            cleanup_failures.fetch_add(1, std::memory_order_relaxed);
+            cleanup_failures_.fetch_add(1, std::memory_order_relaxed);
+        }
+        return;
     }
-    temp_dirs_.clear();
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        if (!force && !candidates[i].can_clean) continue;
+        results[i] = remove_managed_directory(candidates[i].path) ? 1 : 2;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (std::size_t i = 0; i < results.size(); ++i) {
+        if (results[i] != 2) continue;
+        temp_dirs_[i].can_clean = true;
+        temp_dirs_[i].cleanup_failed = true;
+        cleanup_failures_.fetch_add(1, std::memory_order_relaxed);
+    }
+    std::size_t index = 0;
+    const auto retained =
+        std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [&results, &index](const ManagedDir&) {
+            const auto current = index++;
+            return current < results.size() && results[current] == 1;
+        });
+    temp_dirs_.erase(retained, temp_dirs_.end());
 }
 
 }  // namespace resource

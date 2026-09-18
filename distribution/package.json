@@ -1,7 +1,7 @@
 {
   "name": "openocean-distribution",
   "private": true,
-  "version": "0.0.1-alpha.1",
+  "version": "0.0.2-alpha.1",
   "type": "module",
   "scripts": {
     "test:lock": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/test_distribution_lock.ps1",

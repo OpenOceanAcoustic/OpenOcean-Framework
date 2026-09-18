@@ -2,13 +2,13 @@
 /// @file version_contract.hpp
 /// @brief M19 version compatibility helpers.
 
-#include "openocean/base/result.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
 
 namespace openocean {
 namespace versioning {
@@ -18,11 +18,14 @@ struct SemanticVersion {
     std::uint64_t minor = 0;
     std::uint64_t patch = 0;
     std::string suffix;
+    std::string build_metadata{};
 
     [[nodiscard]] std::string to_string() const;
     [[nodiscard]] bool operator==(const SemanticVersion& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const SemanticVersion& rhs) const noexcept { return !(*this == rhs); }
-    [[nodiscard]] bool operator<(const SemanticVersion& rhs) const noexcept;
+    [[nodiscard]] bool operator!=(const SemanticVersion& rhs) const noexcept {
+        return !(*this == rhs);
+    }
+    [[nodiscard]] bool operator<(const SemanticVersion& rhs) const;
 };
 
 [[nodiscard]] Result<SemanticVersion> parse_semantic_version(std::string_view text) noexcept;
@@ -53,13 +56,9 @@ struct CompatibilityResult {
     std::vector<diagnostics::Diagnostic> diagnostics;
 
     [[nodiscard]] bool ok() const noexcept;
-    void add_error(std::string code,
-                   std::string message,
-                   std::string field_path,
+    void add_error(std::string code, std::string message, std::string field_path,
                    std::string suggestion = {});
-    void add_warning(std::string code,
-                     std::string message,
-                     std::string field_path,
+    void add_warning(std::string code, std::string message, std::string field_path,
                      std::string suggestion = {});
 };
 

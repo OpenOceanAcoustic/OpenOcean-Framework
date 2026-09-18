@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Node } from '@xyflow/react';
 
 import { BreakpointsPanel } from './BreakpointsPanel';
+import { OutputPanel } from './BottomPanels';
 import { CallStackPanel } from './CallStackPanel';
 import { SimulationPanel } from './SimulationPanel';
 import { ScratchInspectorPanel } from './ScratchInspectorPanel';
@@ -12,6 +13,24 @@ import { WatchPanel } from './WatchPanel';
 import { StudioProvider } from '../StudioContext';
 
 describe('Studio panels', () => {
+  it('keeps plot rendering out of the snapshot output view', () => {
+    render(<OutputPanel
+      mode="snapshot"
+      snapshot={{ ok: true, path: 'snapshot.json', data: { metadata: { outcome: 'completed' } } }}
+      report={null}
+      operationLog={[]}
+      resultSummary={{
+        graphId: 'graph',
+        outcome: 'completed',
+        outputs: [{ id: 'field', schemaId: 'grid', sizeBytes: 16, digest: 'sha256:grid', preview: true }],
+      }}
+      onModeChange={vi.fn()}
+    />);
+
+    expect(screen.getByText(/"outcome": "completed"/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '绘图控件' })).not.toBeInTheDocument();
+  });
+
   it('renders actionable empty states before a debug run starts', () => {
     render(
       <>

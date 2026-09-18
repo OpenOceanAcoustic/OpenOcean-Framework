@@ -1,6 +1,6 @@
 # OpenOcean Framework 架构文档
 
-本目录由原 OpenOcean-Framework-Docs 完整迁入，包含当前事实源、里程碑、网页预览、预归档和压缩归档。
+本目录包含当前事实源、里程碑、网页预览和压缩历史归档。已经固化到日期日志的散落计划不再保留第二份副本。
 
 当前产品仓库为 [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework)。请先阅读 [AGENTS.md](AGENTS.md)、[单仓迁移说明](当前/MONOREPO_MIGRATION.md)、[代码事实基线](当前/CODE_FACT_BASELINE.md) 和 [PBE 状态](当前/宏大里程碑/PBE-1_Production_Blueprint_Engine/STATUS.md)。
 

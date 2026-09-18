@@ -2,12 +2,12 @@
 /// @file registry.hpp
 /// @brief In-memory SchemaRegistry for M02 declaration contracts.
 
-#include "schema.hpp"
-#include "validator.hpp"
-
 #include <string>
 #include <string_view>
 #include <unordered_map>
+
+#include "schema.hpp"
+#include "validator.hpp"
 
 namespace openocean {
 namespace schema {

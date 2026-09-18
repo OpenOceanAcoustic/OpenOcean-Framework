@@ -21,6 +21,8 @@ struct CachePolicy {
 
     /// @brief 是否在缓存命中时刷新 TTL。
     bool refresh_on_hit = true;
+    // Checked before allocating a cache file buffer, independent of total capacity.
+    std::size_t max_entry_bytes = 64U * 1024U * 1024U;
 };
 
 }  // namespace cache

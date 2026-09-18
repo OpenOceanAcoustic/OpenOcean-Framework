@@ -129,6 +129,19 @@ def main() -> int:
     if "input" in inputs:
         input_payload = inputs["input"].get("payload", {})
 
+    if mode in ("multi-contract", "multi-contract-invalid"):
+        payload = {"inputs": {key: value["payload"] for key, value in inputs.items()},
+                   "parameters": request["parameters"], "resources": request["resources"],
+                   "cwd": os.getcwd()}
+        outputs = {key: dict(contract, encoding="json", payload=payload)
+                   for key, contract in request["output_contracts"].items()}
+        if mode == "multi-contract-invalid":
+            outputs["second"]["schema_id"] = "wrong.schema"
+        print(json.dumps({"protocol": "openocean.python_worker.v1", "kind": "result",
+                          "request_id": request["request_id"], "ok": True,
+                          "outputs": outputs, "diagnostics": []}), flush=True)
+        return 0
+
     if mode == "artifact":
         artifact_path = "artifact_output.npy"
         with open(artifact_path, "wb") as artifact:

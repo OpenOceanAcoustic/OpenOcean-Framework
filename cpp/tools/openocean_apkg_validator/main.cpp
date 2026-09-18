@@ -1,13 +1,12 @@
-#include "openocean/plugin/certification.hpp"
-#include "openocean/version.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <string>
+
+#include "openocean/plugin/certification.hpp"
+#include "openocean/version.hpp"
 
 namespace {
 namespace fs = std::filesystem;
@@ -98,8 +97,8 @@ int validate(const Options& cli) {
     if (options.profile != openocean::plugin::ApkgValidationProfile::kStatic &&
         options.isolation_root.empty()) {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        options.isolation_root = fs::temp_directory_path() /
-            ("openocean_apkg_validator_" + std::to_string(stamp));
+        options.isolation_root =
+            fs::temp_directory_path() / ("openocean_apkg_validator_" + std::to_string(stamp));
     }
 
     auto report = openocean::plugin::ApkgValidator{}.validate(options);
@@ -109,8 +108,8 @@ int validate(const Options& cli) {
     // Preserve the v1 CLI fact types while the reusable report keeps facts textual.
     if (json.contains("facts") && json["facts"].is_object()) {
         auto& facts = json["facts"];
-        for (const auto* key : {"has_process_stub", "has_runtime_binary",
-                                "has_editor_yaml", "has_test_payload", "has_sdk_log"}) {
+        for (const auto* key : {"has_process_stub", "has_runtime_binary", "has_editor_yaml",
+                                "has_test_payload", "has_sdk_log"}) {
             if (facts.contains(key) && facts[key].is_string()) {
                 facts[key] = facts[key].get<std::string>() == "true";
             }
@@ -132,7 +131,7 @@ int validate(const Options& cli) {
 }
 }  // namespace
 
-int main(int argc, const char* const* argv) {
+int main(int argc, const char* const* argv) try {
     if (argc < 2) {
         usage(std::cerr);
         return 2;
@@ -159,4 +158,10 @@ int main(int argc, const char* const* argv) {
         return 2;
     }
     return validate(options);
+} catch (const std::exception& error) {
+    std::cerr << "OpenOcean command failed: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "OpenOcean command failed with an unknown exception\n";
+    return 1;
 }

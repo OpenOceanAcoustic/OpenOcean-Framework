@@ -1,10 +1,10 @@
 {
   "format": "openocean.distribution.lock.v2",
-  "product_version": "0.0.1-alpha.1",
+  "product_version": "0.0.2-alpha.1",
   "target": "windows-x86_64",
   "components": {
     "framework": {
-      "component_version": "0.0.1-alpha.1",
+      "component_version": "0.0.2-alpha.1",
       "contracts": {
         "app_host": "openocean.app_host.control.v1",
         "stable_abi": "openocean.stable_payload.v1"
@@ -12,15 +12,15 @@
       "path": "."
     },
     "service": {
-      "component_version": "0.0.1-alpha.1",
+      "component_version": "0.0.2-alpha.1",
       "contracts": {
         "rest": "openocean.service.rest.v1"
       },
-      "openapi_sha256": "7d8237f568d4b4d2b62430172e65b7fa59a9ef1bc47540138a3a6351c2565932",
+      "openapi_sha256": "0711c6bb6f62ab7ccdba457fc16c54301c5e2e8dbd3c13dc75aea2d15010b5b8",
       "path": "service"
     },
     "studio": {
-      "component_version": "0.0.1-alpha.1",
+      "component_version": "0.0.2-alpha.1",
       "contracts": {
         "rest": "openocean.service.rest.v1",
         "runtime_config": "openocean.studio.runtime_config.v1"
@@ -29,9 +29,17 @@
     },
     "bellhop_reference_plugin": {
       "repository": "OpenOceanAcoustic/OpenOcean-Framework-Plugin-Bellhop",
-      "commit": "3fb89a2ae06225d91bebfc0562aa0f74c01b6230",
-      "component_version": "1.0.0",
-      "source_tree": "f0e8e47776499f95260e34c36b074202327eb085"
+      "commit": "bd6204e7e63bd6d70c0e980690173910d80d2d4d",
+      "component_version": "0.2.0",
+      "source_tree": "db34b4130a306d0ae7a7eae67084ac93f623dcb5",
+      "models": [
+        {
+          "path": "model/openocean_bellhop",
+          "repository": "OpenOceanAcoustic/OpenOcean-Field-RayMode",
+          "commit": "4d3cfdf225805579f554716c911b67f72c4b8f17",
+          "source_tree": "d4528417c59d125db21ee630a147cd4d009745fa"
+        }
+      ]
     }
   },
   "repository": "OpenOceanAcoustic/OpenOcean-Framework"

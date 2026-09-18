@@ -20,7 +20,7 @@ def test_ops_health_config_state_and_logs(client: TestClient) -> None:
     assert health.status_code == 200
     assert health.json()["ok"] is True
     assert health.json()["status"] == "ok"
-    assert health.json()["product_version"] == "0.0.1-alpha.1"
+    assert health.json()["product_version"] == "0.0.2-alpha.1"
     assert health.json()["source_commit"]
     assert health.json()["build_type"]
     assert health.json()["target_arch"]
@@ -89,6 +89,11 @@ def test_ops_runs_filter_and_reconcile(client: TestClient) -> None:
     session.lifecycle = "running"
     service.store.save_session(session)
 
+    def reject_full_record_scan(*_args, **_kwargs):
+        raise AssertionError("ops history must use the rebuildable metadata index")
+
+    service.store.list_runs = reject_full_record_scan
+
     running = client.get("/ops/runs?lifecycle=running")
     assert running.status_code == 200
     assert [item["run_id"] for item in running.json()["runs"]] == ["ops-stuck-run"]
@@ -101,9 +106,11 @@ def test_ops_runs_filter_and_reconcile(client: TestClient) -> None:
 
     applied = client.post("/ops/runs/reconcile", json={"dry_run": False, "stuck_seconds": 1})
     assert applied.status_code == 200
-    assert applied.json()["reconciled"] == ["ops-stuck-run"]
-    assert service.store.get_run("ops-stuck-run").lifecycle == "failed"
-    assert service.store.get_session("ops.reconcile.session").active_run_id == ""
+    assert applied.json()["reconciled"] == []
+    uncertain = service.store.get_run("ops-stuck-run")
+    assert uncertain.lifecycle == "running"
+    assert uncertain.needs_reconciliation
+    assert service.store.get_session("ops.reconcile.session").active_run_id == "ops-stuck-run"
 
 
 def test_ops_cleanup_dry_run_apply_boundaries(client: TestClient) -> None:
@@ -145,21 +152,36 @@ def test_ops_cleanup_dry_run_apply_boundaries(client: TestClient) -> None:
     dry = client.post("/ops/cleanup/dry-run", json=request)
     assert dry.status_code == 200, dry.text
     assert dry.json()["dry_run"] is True
-    paths = {item["path"] for item in dry.json()["candidates"]}
-    assert str(scenario) in paths
-    assert str(result) in paths
-    assert str(service.store.run_record_path("ops-completed-run")) in paths
-    assert str(artifact_dir) in paths
-    assert str(service.store.run_record_path("ops-running-run")) not in paths
-    assert scenario.exists()
-    assert result.exists()
-
+    assert dry.json()["candidates"] == []
     applied = client.post("/ops/cleanup/apply", json=request)
     assert applied.status_code == 200, applied.text
-    assert applied.json()["dry_run"] is False
-    assert not scenario.exists()
-    assert not result.exists()
-    assert not service.store.run_record_path("ops-completed-run").exists()
-    assert not artifact_dir.exists()
+    assert applied.json()["deleted"] == []
+    assert scenario.exists()
+    assert result.exists()
+    assert service.store.run_record_path("ops-completed-run").exists()
+    assert artifact_dir.exists()
     assert service.store.run_record_path("ops-running-run").exists()
     assert plugin_store_file.exists()
+
+    # Previously issued plans cannot bypass the new ownership requirement.
+    from openocean_service.services.ops_service import CleanupCandidate, OpsService
+    stale = [CleanupCandidate("result", result, result.stat().st_size, "old retention plan"),
+             CleanupCandidate("cache", artifact_dir, 0, "untrusted relabelled history")]
+    outcome = OpsService(service).cleanup_apply(stale)
+    assert outcome["deleted"] == []
+    assert len(outcome["skipped"]) == 2
+    assert result.exists() and artifact_dir.exists()
+
+
+def test_resource_exhaustion_is_http_429(service_config: ServiceConfig) -> None:
+    from openocean_service.adapters.app_host import AppHostError
+    app = create_app(service_config)
+    @app.get("/__test_exhaustion")
+    def exhausted():
+        raise AppHostError("capacity reached", status={
+            "code": "ResourceExhausted", "message": "four runs active",
+            "field_path": "max_concurrent_runs"})
+    with TestClient(app) as client:
+        response = client.get("/__test_exhaustion")
+        assert response.status_code == 429
+        assert response.json()["status"]["field_path"] == "max_concurrent_runs"

@@ -1,62 +1,61 @@
+#include "openocean/io/json.hpp"
 #pragma once
 
 #include "editor_exporter.hpp"
-#include "openocean/base/status.hpp"
+#include "hot_reload.hpp"
 #include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/contracts/contract_validation.hpp"
-#include "hot_reload.hpp"
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/wire/stable_abi.hpp"
+#include "openocean/contracts/domain_contract.hpp"
+#include "openocean/plugin/typed_port.hpp"
+namespace openocean::runtime {
+class NodeExecutorRegistry;
+}
 
-#include <nlohmann/json.hpp>
-
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cmath>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
 
+#include "openocean/wire/stable_abi.hpp"
+
 namespace openocean::plugin {
 
-inline constexpr std::string_view kArithmeticExamplePluginId =
-    "openocean.example.arithmetic";
+// Registration identifies the public contract independently of the host type name.
+template <class T>
+struct ContractTraits;
+
+inline constexpr std::string_view kArithmeticExamplePluginId = "openocean.example.arithmetic";
 inline constexpr std::string_view kArithmeticExamplePluginVersion = "0.14.5";
-inline constexpr std::string_view kArithmeticExampleNodeId =
-    "Example.Arithmetic.Sum";
-inline constexpr std::string_view kArithmeticRequestSchemaId =
-    "example.arithmetic.sum_request.v1";
-inline constexpr std::string_view kArithmeticResultSchemaId =
-    "example.arithmetic.sum_result.v1";
-inline constexpr std::string_view kArithmeticRequestTypeId =
-    "example.arithmetic.SumRequest";
-inline constexpr std::string_view kArithmeticResultTypeId =
-    "example.arithmetic.SumResult";
+inline constexpr std::string_view kArithmeticExampleNodeId = "Example.Arithmetic.Sum";
+inline constexpr std::string_view kArithmeticRequestSchemaId = "example.arithmetic.sum_request.v1";
+inline constexpr std::string_view kArithmeticResultSchemaId = "example.arithmetic.sum_result.v1";
+inline constexpr std::string_view kArithmeticRequestTypeId = "example.arithmetic.SumRequest";
+inline constexpr std::string_view kArithmeticResultTypeId = "example.arithmetic.SumResult";
 inline constexpr std::string_view kArithmeticInputPinId = "input";
 inline constexpr std::string_view kArithmeticOutputPinId = "output";
 
-inline constexpr std::string_view kCoreChainPluginId =
-    "openocean.example.core_chain";
+inline constexpr std::string_view kCoreChainPluginId = "openocean.example.core_chain";
 inline constexpr std::string_view kCoreChainPluginVersion = "1.0.0";
-inline constexpr std::string_view kCoreChainNodeId =
-    "Example.CoreChain.Sum";
-inline constexpr std::string_view kCoreChainRequestSchemaId =
-    "openocean.core_chain.sum_request.v1";
-inline constexpr std::string_view kCoreChainResultSchemaId =
-    "openocean.core_chain.sum_result.v1";
-inline constexpr std::string_view kCoreChainRequestTypeId =
-    "openocean.core_chain.SumRequest";
-inline constexpr std::string_view kCoreChainResultTypeId =
-    "openocean.core_chain.SumResult";
+inline constexpr std::string_view kCoreChainNodeId = "Example.CoreChain.Sum";
+inline constexpr std::string_view kCoreChainRequestSchemaId = "openocean.core_chain.sum_request.v1";
+inline constexpr std::string_view kCoreChainResultSchemaId = "openocean.core_chain.sum_result.v1";
+inline constexpr std::string_view kCoreChainRequestTypeId = "openocean.core_chain.SumRequest";
+inline constexpr std::string_view kCoreChainResultTypeId = "openocean.core_chain.SumResult";
 
 inline constexpr std::string_view kCertificationFaultFixtureFormat =
     "openocean.apkg.certification_fault_fixture";
@@ -73,8 +72,7 @@ enum class PluginStubTarget {
 };
 
 [[nodiscard]] std::string_view to_string(PluginStubTarget target) noexcept;
-[[nodiscard]] PluginStubTarget plugin_stub_target_from_string(
-    std::string_view text) noexcept;
+[[nodiscard]] PluginStubTarget plugin_stub_target_from_string(std::string_view text) noexcept;
 
 enum class SdkExecutorKind {
     kUnknown = 0,
@@ -86,8 +84,7 @@ enum class SdkExecutorKind {
 };
 
 [[nodiscard]] std::string_view to_string(SdkExecutorKind kind) noexcept;
-[[nodiscard]] SdkExecutorKind sdk_executor_kind_from_string(
-    std::string_view text) noexcept;
+[[nodiscard]] SdkExecutorKind sdk_executor_kind_from_string(std::string_view text) noexcept;
 
 enum class GeneratedFileKind {
     kUnknown = 0,
@@ -133,6 +130,7 @@ enum class PackageExecutionKind : std::uint8_t {
     kNativeWorker,
     kGenericCli,
     kBlueprintProgram,
+    kPythonWorker,
 };
 
 enum class CompositePortDirection : std::uint8_t {
@@ -195,7 +193,8 @@ struct CompositePublicPortBinding {
     std::string internal_asset_id;
     std::string internal_node_id;
     std::string internal_pin_id;
-    std::string field_path;
+    std::string field_path;  // Legacy dot-path input.
+    std::optional<core::FieldPath> path{};
 
     [[nodiscard]] bool operator==(const CompositePublicPortBinding&) const = default;
 };
@@ -232,10 +231,18 @@ struct CompositeProgramSpec {
     [[nodiscard]] bool operator==(const CompositeProgramSpec&) const = default;
 };
 
+struct PackageRuntimeFile {
+    std::filesystem::path source_path;
+    std::string relative_path;
+    std::string digest;
+    [[nodiscard]] bool operator==(const PackageRuntimeFile&) const = default;
+};
+
 struct PackageExecutionSpec {
     PackageExecutionKind kind = PackageExecutionKind::kUnknown;
     std::string entrypoint;
     std::filesystem::path source_executable;
+    std::vector<PackageRuntimeFile> runtime_files;
     GenericCliMapping cli;
     std::uint64_t timeout_ms = 30000;
     std::size_t max_stdout_bytes = 1024U * 1024U;
@@ -263,24 +270,30 @@ enum class CertificationFaultKind : std::uint8_t {
 struct CertificationFaultCase {
     std::string id;
     CertificationFaultKind kind = CertificationFaultKind::kUnknown;
-    std::string payload_json = "{}";
+    std::string payload_json;  // Legacy text input.
     std::uint64_t timeout_ms = 1000;
     std::size_t max_message_bytes = 1024U * 1024U;
+    std::optional<nlohmann::ordered_json> payload{};
+    [[nodiscard]] Result<nlohmann::ordered_json> resolved_payload() const;
 };
 
 struct CertificationFaultFixture {
     std::string format = std::string(kCertificationFaultFixtureFormat);
     std::uint32_t format_version = kCertificationFaultFixtureVersion;
-    std::string healthy_payload_json = R"({"lhs":20,"rhs":22})";
+    std::string healthy_payload_json;  // Legacy text input.
     std::vector<CertificationFaultCase> cases;
+    std::optional<nlohmann::ordered_json> healthy_payload{};
+    [[nodiscard]] Result<nlohmann::ordered_json> resolved_healthy_payload() const;
 };
 
-[[nodiscard]] contracts::ContractValidationResult
-validate_certification_fault_fixture(const CertificationFaultFixture& fixture);
+[[nodiscard]] contracts::ContractValidationResult validate_certification_fault_fixture(
+    const CertificationFaultFixture& fixture);
 [[nodiscard]] nlohmann::ordered_json certification_fault_fixture_to_json(
     const CertificationFaultFixture& fixture);
-[[nodiscard]] Result<CertificationFaultFixture>
-certification_fault_fixture_from_json(std::string_view text);
+[[nodiscard]] Result<CertificationFaultFixture> certification_fault_fixture_from_json(
+    std::string_view text);
+[[nodiscard]] Result<CertificationFaultFixture> certification_fault_fixture_from_json_object(
+    const nlohmann::ordered_json& value);
 
 enum class SdkLogLevel {
     kUnknown = 0,
@@ -302,8 +315,7 @@ struct SdkLogOptions {
     bool include_payload_summary = true;
     bool include_artifact_summary = true;
     std::uint64_t max_bytes_per_run = 64U * 1024U;
-    std::filesystem::path relative_log_path = std::filesystem::path("logs") /
-                                              "openocean_sdk.log";
+    std::filesystem::path relative_log_path = std::filesystem::path("logs") / "openocean_sdk.log";
     std::map<std::string, std::string> attributes;
 
     [[nodiscard]] bool operator==(const SdkLogOptions& rhs) const noexcept;
@@ -326,6 +338,7 @@ struct PluginStubDescriptor {
     std::string body_json;
     std::vector<std::string> field_order;
     bool requires_shared_artifacts = false;
+    std::optional<nlohmann::ordered_json> body{};
 
     [[nodiscard]] bool operator==(const PluginStubDescriptor& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PluginStubDescriptor& rhs) const noexcept {
@@ -471,16 +484,14 @@ template <class T>
 using VectorValueT = typename VectorValue<std::decay_t<T>>::type;
 
 template <class T>
-struct IsStringLike : std::bool_constant<
-    std::is_same_v<std::decay_t<T>, std::string> ||
-    std::is_same_v<std::decay_t<T>, std::string_view> ||
-    std::is_same_v<std::decay_t<T>, const char*> ||
-    std::is_same_v<std::decay_t<T>, char*>> {};
+struct IsStringLike : std::bool_constant<std::is_same_v<std::decay_t<T>, std::string> ||
+                                         std::is_same_v<std::decay_t<T>, std::string_view> ||
+                                         std::is_same_v<std::decay_t<T>, const char*> ||
+                                         std::is_same_v<std::decay_t<T>, char*>> {};
 
 template <class T>
-struct IsJsonLike : std::bool_constant<
-    std::is_same_v<std::decay_t<T>, nlohmann::json> ||
-    std::is_same_v<std::decay_t<T>, nlohmann::ordered_json>> {};
+struct IsJsonLike : std::bool_constant<std::is_same_v<std::decay_t<T>, nlohmann::json> ||
+                                       std::is_same_v<std::decay_t<T>, nlohmann::ordered_json>> {};
 
 template <class T>
 struct IsArtifactDescriptor : std::is_same<std::decay_t<T>, artifact::ArtifactDescriptor> {};
@@ -497,8 +508,7 @@ template <class T>
         return contracts::PayloadValueType::kInt64;
     } else if constexpr (std::is_floating_point_v<std::decay_t<U>>) {
         return contracts::PayloadValueType::kFloat64;
-    } else if constexpr (kIsVector<U> &&
-                         std::is_floating_point_v<std::decay_t<VectorValueT<U>>>) {
+    } else if constexpr (kIsVector<U> && std::is_floating_point_v<std::decay_t<VectorValueT<U>>>) {
         return contracts::PayloadValueType::kArrayFloat64;
     } else if constexpr (IsArtifactDescriptor<U>::value) {
         return contracts::PayloadValueType::kArtifactRef;
@@ -509,20 +519,17 @@ template <class T>
 
 class SdkSchemaArchive {
 public:
-    SdkSchemaArchive(std::string schema_id,
-                     std::string schema_version,
-                     std::string description = {},
-                     bool capture_defaults = false)
+    SdkSchemaArchive(std::string schema_id, std::string schema_version,
+                     std::string description = {}, bool capture_defaults = false)
         : schema_id_(std::move(schema_id)),
           schema_version_(std::move(schema_version)),
           description_(std::move(description)),
           capture_defaults_(capture_defaults) {}
 
     template <class T>
-    void field(std::string id, T& value, SdkCodecFieldOptions options = {}) {
+    void field(std::string id, T& value, const SdkCodecFieldOptions& options = {}) {
         using U = OptionalValueT<T>;
-        if constexpr (!IsJsonLike<U>::value && !IsArtifactDescriptor<U>::value &&
-                      !kIsVector<U> &&
+        if constexpr (!IsJsonLike<U>::value && !IsArtifactDescriptor<U>::value && !kIsVector<U> &&
                       requires(SdkSchemaArchive& archive, U& nested) {
                           openocean_codec(archive, nested);
                       }) {
@@ -530,7 +537,8 @@ public:
             EditorFieldGroupSpec group;
             group.path = path;
             group.parent_path = prefix_;
-            group.display_name = options.display_name.empty() ? id : std::move(options.display_name);
+            group.display_name =
+                options.display_name.empty() ? id : std::move(options.display_name);
             group.display_order = next_group_order_++;
             group.importance = options.importance;
             group.expansion = options.expansion;
@@ -556,7 +564,8 @@ public:
         EditorFieldSpec spec;
         spec.id = qualified_path(id);
         spec.parent_path = prefix_;
-        spec.display_name = options.display_name.empty() ? std::move(id) : std::move(options.display_name);
+        spec.display_name =
+            options.display_name.empty() ? std::move(id) : std::move(options.display_name);
         spec.type = codec_value_type<T>();
         spec.required = !kIsOptional<T> && options.required;
         spec.description = std::move(options.description);
@@ -572,9 +581,9 @@ public:
         spec.connectable = options.connectable;
         if (capture_defaults_) {
             if constexpr (kIsOptional<T>) {
-                if (value.has_value()) spec.default_value = default_json(*value).dump();
+                if (value.has_value()) spec.default_value_object = default_json(*value);
             } else if constexpr (!IsArtifactDescriptor<T>::value) {
-                spec.default_value = default_json(value).dump();
+                spec.default_value_object = default_json(value);
             }
         }
         spec.display_order = next_order_++;
@@ -600,12 +609,16 @@ private:
         } else if constexpr (std::is_same_v<U, bool>) {
             return value;
         } else if constexpr (std::is_integral_v<U> && !std::is_same_v<U, bool>) {
-            return static_cast<std::int64_t>(value);
+            if constexpr (std::is_unsigned_v<U>)
+                return static_cast<std::uint64_t>(value);
+            else
+                return static_cast<std::int64_t>(value);
         } else if constexpr (std::is_floating_point_v<U>) {
             return static_cast<double>(value);
         } else if constexpr (kIsVector<U>) {
             nlohmann::ordered_json array = nlohmann::ordered_json::array();
-            for (const auto& item : value) array.push_back(default_json(item));
+            std::transform(value.begin(), value.end(), std::back_inserter(array),
+                           [](const auto& item) { return default_json(item); });
             return array;
         } else if constexpr (IsJsonLike<U>::value) {
             return value;
@@ -632,7 +645,7 @@ private:
 class SdkJsonArchive {
 public:
     template <class T>
-    void field(std::string id, const T& value, SdkCodecFieldOptions options = {}) {
+    void field(std::string id, const T& value, const SdkCodecFieldOptions& options = {}) {
         (void)options;
         json_[std::move(id)] = to_json_value(value);
     }
@@ -660,22 +673,21 @@ private:
         } else if constexpr (std::is_same_v<U, bool>) {
             return value;
         } else if constexpr (std::is_integral_v<U> && !std::is_same_v<U, bool>) {
-            return static_cast<std::int64_t>(value);
+            if constexpr (std::is_unsigned_v<U>)
+                return static_cast<std::uint64_t>(value);
+            else
+                return static_cast<std::int64_t>(value);
         } else if constexpr (std::is_floating_point_v<U>) {
             return static_cast<double>(value);
         } else if constexpr (kIsVector<U>) {
             nlohmann::ordered_json array = nlohmann::ordered_json::array();
-            for (const auto& item : value) {
-                array.push_back(to_json_value(item));
-            }
+            std::transform(value.begin(), value.end(), std::back_inserter(array),
+                           [](const auto& item) { return to_json_value(item); });
             return array;
         } else if constexpr (IsJsonLike<U>::value) {
             return value;
         } else if constexpr (IsArtifactDescriptor<U>::value) {
-            return nlohmann::ordered_json::parse(
-                artifact::artifact_descriptor_to_json(value),
-                nullptr,
-                false);
+            return nlohmann::ordered_json(artifact::artifact_descriptor_to_json_object(value));
         } else {
             return object_to_json(value);
         }
@@ -686,18 +698,17 @@ private:
 
 class SdkJsonReadArchive {
 public:
-    explicit SdkJsonReadArchive(const nlohmann::ordered_json& json,
-                                std::string prefix = {})
+    explicit SdkJsonReadArchive(const nlohmann::ordered_json& json, std::string prefix = {})
         : json_(json), prefix_(std::move(prefix)) {
         if (!json_.is_object()) {
-            status_ = read_error(ErrorCode::kTypeMismatch,
-                                 "typed payload value must be a JSON object",
-                                 prefix_.empty() ? "payload" : prefix_);
+            status_ =
+                read_error(ErrorCode::kTypeMismatch, "typed payload value must be a JSON object",
+                           prefix_.empty() ? "payload" : prefix_);
         }
     }
 
     template <class T>
-    void field(std::string id, T& value, SdkCodecFieldOptions options = {}) {
+    void field(std::string id, T& value, const SdkCodecFieldOptions& options = {}) {
         if (!status_.ok()) return;
         const auto path = qualified_path(id);
         const auto it = json_.find(id);
@@ -707,9 +718,7 @@ public:
                 return;
             }
             if (!options.required) return;
-            status_ = read_error(ErrorCode::kFieldMissing,
-                                 "typed payload field is missing",
-                                 path);
+            status_ = read_error(ErrorCode::kFieldMissing, "typed payload field is missing", path);
             return;
         }
         assign_json_value(*it, value, path);
@@ -718,14 +727,8 @@ public:
     [[nodiscard]] const Status& status() const noexcept { return status_; }
 
 private:
-    [[nodiscard]] static Status read_error(ErrorCode code,
-                                           std::string message,
-                                           std::string path) {
-        return Status::Error(code,
-                             std::move(message),
-                             "plugin.sdk.typed_payload",
-                             {},
-                             {},
+    [[nodiscard]] static Status read_error(ErrorCode code, std::string message, std::string path) {
+        return Status::Error(code, std::move(message), "plugin.sdk.typed_payload", {}, {},
                              std::move(path),
                              "Pass a JSON value matching the generated plugin schema.");
     }
@@ -735,9 +738,7 @@ private:
     }
 
     template <class T>
-    void assign_json_value(const nlohmann::ordered_json& json,
-                           T& value,
-                           const std::string& path) {
+    void assign_json_value(const nlohmann::ordered_json& json, T& value, const std::string& path) {
         using U = std::decay_t<T>;
         if constexpr (kIsOptional<U>) {
             typename IsOptional<U>::value_type decoded{};
@@ -761,8 +762,7 @@ private:
                     const auto decoded = json.template get<std::uint64_t>();
                     if (decoded > static_cast<std::uint64_t>(std::numeric_limits<U>::max())) {
                         status_ = read_error(ErrorCode::kInvalidArgument,
-                                             "typed payload integer is out of range",
-                                             path);
+                                             "typed payload integer is out of range", path);
                         return;
                     }
                     value = static_cast<U>(decoded);
@@ -772,25 +772,23 @@ private:
                 if (decoded < static_cast<std::int64_t>(std::numeric_limits<U>::min()) ||
                     decoded > static_cast<std::int64_t>(std::numeric_limits<U>::max())) {
                     status_ = read_error(ErrorCode::kInvalidArgument,
-                                         "typed payload integer is out of range",
-                                         path);
+                                         "typed payload integer is out of range", path);
                     return;
                 }
                 value = static_cast<U>(decoded);
             } else {
                 if (!json.is_number_unsigned() && json.template get<std::int64_t>() < 0) {
                     status_ = read_error(ErrorCode::kInvalidArgument,
-                                         "typed payload unsigned integer is negative",
-                                         path);
+                                         "typed payload unsigned integer is negative", path);
                     return;
                 }
-                const auto decoded = json.is_number_unsigned()
-                    ? json.template get<std::uint64_t>()
-                    : static_cast<std::uint64_t>(json.template get<std::int64_t>());
+                const auto decoded =
+                    json.is_number_unsigned()
+                        ? json.template get<std::uint64_t>()
+                        : static_cast<std::uint64_t>(json.template get<std::int64_t>());
                 if (decoded > static_cast<std::uint64_t>(std::numeric_limits<U>::max())) {
                     status_ = read_error(ErrorCode::kInvalidArgument,
-                                         "typed payload integer is out of range",
-                                         path);
+                                         "typed payload integer is out of range", path);
                     return;
                 }
                 value = static_cast<U>(decoded);
@@ -800,8 +798,13 @@ private:
             const auto decoded = json.template get<double>();
             if (!std::isfinite(decoded)) {
                 status_ = read_error(ErrorCode::kInvalidArgument,
-                                     "typed payload number must be finite",
-                                     path);
+                                     "typed payload number must be finite", path);
+                return;
+            }
+            if (decoded > static_cast<double>(std::numeric_limits<U>::max()) ||
+                decoded < -static_cast<double>(std::numeric_limits<U>::max())) {
+                status_ = read_error(ErrorCode::kInvalidArgument,
+                                     "typed floating point value is out of range", path);
                 return;
             }
             value = static_cast<U>(decoded);
@@ -812,9 +815,7 @@ private:
             std::size_t index = 0;
             for (const auto& item : json) {
                 VectorValueT<U> decoded{};
-                assign_json_value(item,
-                                  decoded,
-                                  path + "[" + std::to_string(index) + "]");
+                assign_json_value(item, decoded, path + "[" + std::to_string(index) + "]");
                 if (!status_.ok()) return;
                 value.push_back(std::move(decoded));
                 ++index;
@@ -822,7 +823,7 @@ private:
         } else if constexpr (IsJsonLike<U>::value) {
             value = json;
         } else if constexpr (IsArtifactDescriptor<U>::value) {
-            auto decoded = artifact::artifact_descriptor_from_json(json.dump());
+            auto decoded = artifact::artifact_descriptor_from_json_object(json);
             if (decoded.is_error()) {
                 status_ = decoded.status();
                 return;
@@ -836,15 +837,13 @@ private:
             openocean_codec(nested, value);
             if (!nested.status().ok()) status_ = nested.status();
         } else {
-            static_assert(sizeof(U) == 0,
-                          "typed payload field type has no OpenOcean ADL codec");
+            static_assert(sizeof(U) == 0, "typed payload field type has no OpenOcean ADL codec");
         }
     }
 
     void set_type_error(const std::string& path, std::string_view expected) {
         status_ = read_error(ErrorCode::kTypeMismatch,
-                             "typed payload field must be " + std::string(expected),
-                             path);
+                             "typed payload field must be " + std::string(expected), path);
     }
 
     const nlohmann::ordered_json& json_;
@@ -855,29 +854,24 @@ private:
 }  // namespace detail
 
 template <class T>
-[[nodiscard]] EditorPayloadSpec typed_payload(std::string schema_id,
-                                              std::string schema_version,
+[[nodiscard]] EditorPayloadSpec typed_payload(std::string schema_id, std::string schema_version,
                                               std::string description = {}) {
     static_assert(std::is_default_constructible_v<T>,
-                  "OpenOcean typed_payload<T> v1 requires a default-constructible T so schema generation can call openocean_codec without a live plugin object.");
+                  "OpenOcean typed_payload<T> v1 requires a default-constructible T so schema "
+                  "generation can call openocean_codec without a live plugin object.");
     T value{};
-    detail::SdkSchemaArchive archive(std::move(schema_id),
-                                     std::move(schema_version),
+    detail::SdkSchemaArchive archive(std::move(schema_id), std::move(schema_version),
                                      std::move(description));
     openocean_codec(archive, value);
     return archive.build();
 }
 
 template <class T>
-[[nodiscard]] EditorPayloadSpec typed_payload_from_value(
-    T value,
-    std::string schema_id,
-    std::string schema_version,
-    std::string description = {}) {
-    detail::SdkSchemaArchive archive(std::move(schema_id),
-                                     std::move(schema_version),
-                                     std::move(description),
-                                     true);
+[[nodiscard]] EditorPayloadSpec typed_payload_from_value(T value, std::string schema_id,
+                                                         std::string schema_version,
+                                                         std::string description = {}) {
+    detail::SdkSchemaArchive archive(std::move(schema_id), std::move(schema_version),
+                                     std::move(description), true);
     openocean_codec(archive, value);
     return archive.build();
 }
@@ -887,21 +881,39 @@ template <class T>
     detail::SdkJsonArchive archive;
     archive.field("payload", value);
     auto root = archive.json();
+    auto checked = io::validate_json(nlohmann::json(root));
+    if (!checked.ok()) throw std::invalid_argument(checked.message());
+    if constexpr (requires { ContractTraits<T>::schema(); }) {
+        const auto schema = ContractTraits<T>::schema();
+        if (!schema.contract_package_closure.empty()) {
+            auto registry = contracts::DomainContractRegistry::from_descriptors(
+                schema.contract_package_closure);
+            if (!registry.ok()) throw std::invalid_argument(registry.status().message());
+            auto status = registry.value().validate_value(schema.schema_id, schema.schema_version,
+                                                          root.at("payload"));
+            if (!status.ok())
+                throw std::invalid_argument(status.field_path() + ": " + status.message());
+        }
+    }
     return root.at("payload");
 }
 
 template <class T>
-[[nodiscard]] Result<T> typed_payload_from_json(std::string_view json_text) {
-    auto json = nlohmann::ordered_json::parse(json_text, nullptr, false);
-    if (json.is_discarded() || !json.is_object()) {
-        return Result<T>::Error(Status::Error(
-            ErrorCode::kJsonSyntax,
-            "typed payload JSON must be a valid object",
-            "plugin.sdk.typed_payload",
-            {},
-            {},
-            "payload",
-            "Pass a JSON object matching the generated plugin schema."));
+[[nodiscard]] Result<T> typed_payload_from_json_object(const nlohmann::ordered_json& json) {
+    auto checked = io::validate_json(nlohmann::json(json));
+    if (!checked.ok()) return Result<T>::Error(checked);
+    if (!json.is_object())
+        return Result<T>::Error(ErrorCode::kTypeMismatch, "typed payload must be an object");
+    if constexpr (requires { ContractTraits<T>::schema(); }) {
+        const auto schema = ContractTraits<T>::schema();
+        if (!schema.contract_package_closure.empty()) {
+            auto registry = contracts::DomainContractRegistry::from_descriptors(
+                schema.contract_package_closure);
+            if (!registry.ok()) return Result<T>::Error(registry.status());
+            auto status =
+                registry.value().validate_value(schema.schema_id, schema.schema_version, json);
+            if (!status.ok()) return Result<T>::Error(status);
+        }
     }
     T value{};
     detail::SdkJsonReadArchive archive(json);
@@ -909,32 +921,40 @@ template <class T>
     if (!archive.status().ok()) return Result<T>::Error(archive.status());
     return Result<T>::Ok(std::move(value));
 }
+template <class T>
+[[nodiscard]] Result<T> typed_payload_from_json(std::string_view text) {
+    auto parsed = io::parse_json(text);
+    if (!parsed.ok()) return Result<T>::Error(parsed.status());
+    return typed_payload_from_json_object<T>(nlohmann::ordered_json(parsed.value()));
+}
 
 template <class T>
 [[nodiscard]] Result<wire::PayloadEnvelope> make_typed_payload_envelope(
-    const contracts::PayloadSchema& schema,
-    std::string message_name,
-    const T& value,
+    const contracts::PayloadSchema& schema, std::string message_name, const T& value,
     const wire::BinaryCodecLimits& limits = {}) {
+    if constexpr (requires { ContractTraits<T>::schema(); }) {
+        const auto declared = ContractTraits<T>::schema();
+        if (declared.schema_id != schema.schema_id ||
+            declared.schema_version != schema.schema_version ||
+            declared.contract_package_closure != schema.contract_package_closure)
+            return Result<wire::PayloadEnvelope>::Error(
+                ErrorCode::kSchemaViolation,
+                "typed contract cannot be encoded with a different or downgraded schema");
+    }
     detail::SdkJsonArchive archive;
     auto copy = value;
     openocean_codec(archive, copy);
-    return wire::make_inline_payload_envelope(schema,
-                                              std::move(message_name),
-                                              archive.dump(),
-                                              limits);
+    return wire::make_inline_payload_envelope_object(schema, std::move(message_name),
+                                                     archive.json(), limits);
 }
 
-[[nodiscard]] EditorPayloadSpec opaque_json_payload(
-    std::string schema_id,
-    std::string schema_version,
-    std::string field_id = "payload",
-    std::string description = {});
-[[nodiscard]] EditorPayloadSpec artifact_payload(
-    std::string schema_id,
-    std::string schema_version,
-    std::string field_id = "artifact",
-    std::string description = {});
+[[nodiscard]] EditorPayloadSpec opaque_json_payload(std::string schema_id,
+                                                    std::string schema_version,
+                                                    std::string field_id = "payload",
+                                                    std::string description = {});
+[[nodiscard]] EditorPayloadSpec artifact_payload(std::string schema_id, std::string schema_version,
+                                                 std::string field_id = "artifact",
+                                                 std::string description = {});
 
 class SdkPayloadBuilder {
 public:
@@ -942,9 +962,7 @@ public:
 
     SdkPayloadBuilder& description(std::string value);
     SdkPayloadBuilder& field(EditorFieldSpec spec);
-    SdkPayloadBuilder& field(std::string id,
-                             contracts::PayloadValueType type,
-                             bool required,
+    SdkPayloadBuilder& field(std::string id, contracts::PayloadValueType type, bool required,
                              std::size_t display_order);
 
     [[nodiscard]] EditorPayloadSpec build() const;
@@ -963,6 +981,41 @@ public:
     SdkNodeBuilder& input_mode(InputMode mode);
     SdkNodeBuilder& streaming_mode(StreamingMode mode);
 
+    template <class T>
+    SdkNodeBuilder& input(const InputPort<T>& port) {
+        return input<T>(port.id(), port.role());
+    }
+    template <class T>
+    SdkNodeBuilder& output(const OutputPort<T>& port) {
+        return output<T>(port.id(), port.role());
+    }
+
+    template <class T>
+    SdkNodeBuilder& input(std::string id, std::string role = {}) {
+        auto schema = ContractTraits<T>::schema();
+        spec_.input_ports.push_back(
+            {std::move(id), schema.schema_id, schema.schema_version, std::move(role)});
+        input_schema(schema.schema_id);
+        spec_.contract_payloads.push_back(std::move(schema));
+        return *this;
+    }
+    template <class T>
+    SdkNodeBuilder& output(std::string id, std::string role = {}) {
+        auto schema = ContractTraits<T>::schema();
+        spec_.output_ports.push_back(
+            {std::move(id), schema.schema_id, schema.schema_version, std::move(role)});
+        output_schema(schema.schema_id);
+        spec_.contract_payloads.push_back(std::move(schema));
+        return *this;
+    }
+    template <class T>
+    SdkNodeBuilder& parameters() {
+        auto schema = ContractTraits<T>::schema();
+        parameter_schema(schema.schema_id);
+        spec_.contract_payloads.push_back(std::move(schema));
+        return *this;
+    }
+
     [[nodiscard]] EditorNodeSpec build() const;
 
 private:
@@ -971,9 +1024,7 @@ private:
 
 class PluginSdkBuilder {
 public:
-    PluginSdkBuilder(std::string plugin_id,
-                     std::string name,
-                     std::string version);
+    PluginSdkBuilder(std::string plugin_id, std::string name, std::string version);
 
     PluginSdkBuilder& abi_version(std::string value);
     PluginSdkBuilder& runtime_requirement(RuntimeRequirement requirement);
@@ -988,27 +1039,21 @@ private:
 
 class InterfaceBindBuilder {
 public:
-    InterfaceBindBuilder(std::string plugin_id,
-                         std::string name,
-                         std::string version);
+    InterfaceBindBuilder(std::string plugin_id, std::string name, std::string version);
 
     InterfaceBindBuilder& abi_version(std::string value);
     InterfaceBindBuilder& runtime_requirement(RuntimeRequirement requirement);
     InterfaceBindBuilder& payload(EditorPayloadSpec payload);
     template <class T>
-    InterfaceBindBuilder& typed_payload(std::string schema_id,
-                                        std::string schema_version,
+    InterfaceBindBuilder& typed_payload(std::string schema_id, std::string schema_version,
                                         std::string description = {}) {
-        return payload(openocean::plugin::typed_payload<T>(std::move(schema_id),
-                                                           std::move(schema_version),
-                                                           std::move(description)));
+        return payload(openocean::plugin::typed_payload<T>(
+            std::move(schema_id), std::move(schema_version), std::move(description)));
     }
-    InterfaceBindBuilder& opaque_json_payload(std::string schema_id,
-                                              std::string schema_version,
+    InterfaceBindBuilder& opaque_json_payload(std::string schema_id, std::string schema_version,
                                               std::string field_id = "payload",
                                               std::string description = {});
-    InterfaceBindBuilder& artifact_payload(std::string schema_id,
-                                           std::string schema_version,
+    InterfaceBindBuilder& artifact_payload(std::string schema_id, std::string schema_version,
                                            std::string field_id = "artifact",
                                            std::string description = {});
     InterfaceBindBuilder& node(EditorNodeSpec node);
@@ -1017,24 +1062,21 @@ public:
     InterfaceBindBuilder& shared_artifact_capability(bool enabled = true);
     InterfaceBindBuilder& sdk_log(SdkLogOptions options);
     InterfaceBindBuilder& license_text(std::string value);
-    InterfaceBindBuilder& certification_fault_fixture(
-        CertificationFaultFixture fixture);
+    InterfaceBindBuilder& certification_fault_fixture(CertificationFaultFixture fixture);
     InterfaceBindBuilder& node_role(std::string node_id, PluginNodeRole role);
-    InterfaceBindBuilder& node_activation_mode(
-        std::string node_id, PluginNodeActivationMode mode);
-    InterfaceBindBuilder& exec_outcome(
-        std::string node_id,
-        std::string outcome_id,
-        std::string display_name,
-        blueprint::ExecOutcomeClass outcome_class,
-        bool terminal_allowed = false);
-    InterfaceBindBuilder& adapter_contract(std::string node_id,
-                                           AdapterContract contract);
+    InterfaceBindBuilder& node_activation_mode(std::string node_id, PluginNodeActivationMode mode);
+    InterfaceBindBuilder& exec_outcome(std::string node_id, std::string outcome_id,
+                                       std::string display_name,
+                                       blueprint::ExecOutcomeClass outcome_class,
+                                       bool terminal_allowed = false);
+    InterfaceBindBuilder& adapter_contract(std::string node_id, AdapterContract contract);
     InterfaceBindBuilder& native_worker(std::filesystem::path source_executable,
                                         std::string package_entrypoint = {});
+    InterfaceBindBuilder& python_worker(std::filesystem::path source_script,
+                                        std::string package_entrypoint = "runtime/worker.py");
     InterfaceBindBuilder& generic_cli(std::filesystem::path source_executable,
-                                     GenericCliMapping mapping,
-                                     std::string package_entrypoint = {});
+                                      GenericCliMapping mapping,
+                                      std::string package_entrypoint = {});
 
     [[nodiscard]] EditorPluginSpec build_spec() const;
     [[nodiscard]] PluginSdkPackage build_package() const;
@@ -1059,20 +1101,21 @@ struct PluginSdkPackage {
     SdkLogOptions sdk_log;
     std::optional<CertificationFaultFixture> certification_fault_fixture;
     std::string license_text;
-    std::string package_spec_json;
+    std::string package_spec_json;  // Legacy text input only; new authoring uses package_spec.
+    std::optional<nlohmann::ordered_json> package_spec{};
 
-    [[nodiscard]] bool ok() const noexcept {
-        return export_result.ok() && stubs.ok();
-    }
-    [[nodiscard]] const PluginManifest& manifest() const noexcept {
-        return export_result.manifest;
-    }
+    [[nodiscard]] bool ok() const noexcept { return export_result.ok() && stubs.ok(); }
+    [[nodiscard]] const PluginManifest& manifest() const noexcept { return export_result.manifest; }
 };
 
-inline constexpr std::string_view kPluginPackageSpecFormat =
-    "openocean.plugin_package_spec.v1";
-inline constexpr std::string_view kPluginPackageSpecV2Format =
-    "openocean.plugin_package_spec.v2";
+[[nodiscard]] Result<nlohmann::ordered_json> plugin_stub_body(
+    const PluginStubDescriptor& descriptor);
+[[nodiscard]] Result<std::optional<nlohmann::ordered_json>> sdk_package_spec_object(
+    const PluginSdkPackage& package);
+
+inline constexpr std::string_view kPluginPackageSpecFormat = "openocean.plugin_package_spec.v1";
+inline constexpr std::string_view kPluginPackageSpecV2Format = "openocean.plugin_package_spec.v2";
+inline constexpr std::string_view kPluginPackageSpecV3Format = "openocean.plugin_package_spec.v3";
 
 [[nodiscard]] std::string_view to_string(PluginNodeRole role) noexcept;
 [[nodiscard]] PluginNodeRole plugin_node_role_from_string(std::string_view text) noexcept;
@@ -1086,8 +1129,7 @@ inline constexpr std::string_view kPluginPackageSpecV2Format =
 [[nodiscard]] CompositePortDirection composite_port_direction_from_string(
     std::string_view text) noexcept;
 [[nodiscard]] std::string_view to_string(CompositePortKind kind) noexcept;
-[[nodiscard]] CompositePortKind composite_port_kind_from_string(
-    std::string_view text) noexcept;
+[[nodiscard]] CompositePortKind composite_port_kind_from_string(std::string_view text) noexcept;
 
 struct PluginPackageSpec {
     std::string format = std::string(kPluginPackageSpecFormat);
@@ -1114,27 +1156,19 @@ public:
     [[nodiscard]] const std::string& run_id() const noexcept;
     [[nodiscard]] const std::string& node_id() const noexcept;
     [[nodiscard]] Result<artifact::ArtifactDescriptor> publish_artifact(
-        const WorkerArtifactSpec& spec,
-        const std::vector<std::uint8_t>& bytes);
+        const WorkerArtifactSpec& spec, const std::vector<std::uint8_t>& bytes);
     [[nodiscard]] Result<std::vector<std::uint8_t>> read_artifact(
         const artifact::ArtifactDescriptor& descriptor,
         std::size_t max_bytes = 512U * 1024U * 1024U) const;
-    void add_diagnostic(SdkLogLevel level,
-                        std::string message,
-                        std::string code = {});
+    void add_diagnostic(SdkLogLevel level, std::string message, std::string code = {});
 
 private:
-    friend int run_cpp_model_worker(
-        const PluginPackageSpec&,
-        std::string_view,
-        std::string_view,
-        const std::function<Result<nlohmann::ordered_json>(
-            const nlohmann::ordered_json&, WorkerInvocationContext&)>&,
-        int,
-        const char* const*);
+    friend int run_cpp_model_worker(const PluginPackageSpec&, std::string_view, std::string_view,
+                                    const std::function<Result<nlohmann::ordered_json>(
+                                        const nlohmann::ordered_json&, WorkerInvocationContext&)>&,
+                                    int, const char* const*);
 
-    explicit WorkerInvocationContext(std::shared_ptr<void> state)
-        : state_(std::move(state)) {}
+    explicit WorkerInvocationContext(std::shared_ptr<void> state) : state_(std::move(state)) {}
 
     std::shared_ptr<void> state_;
 };
@@ -1142,42 +1176,35 @@ private:
 using JsonModelExecutor = std::function<Result<nlohmann::ordered_json>(
     const nlohmann::ordered_json&, WorkerInvocationContext&)>;
 
-[[nodiscard]] int run_cpp_model_worker(
-    const PluginPackageSpec& package_spec,
-    std::string_view input_schema_id,
-    std::string_view output_schema_id,
-    const JsonModelExecutor& executor,
-    int argc,
-    const char* const* argv);
+[[nodiscard]] int run_cpp_model_worker(const PluginPackageSpec& package_spec,
+                                       std::string_view input_schema_id,
+                                       std::string_view output_schema_id,
+                                       const JsonModelExecutor& executor, int argc,
+                                       const char* const* argv);
 
 template <class Request, class Response>
 class CppModelPluginDefinition {
 public:
     using Executor = Result<Response> (*)(const Request&, WorkerInvocationContext&);
 
-    CppModelPluginDefinition(PluginPackageSpec package_spec,
-                             std::string input_schema_id,
-                             std::string output_schema_id,
-                             Executor executor)
+    CppModelPluginDefinition(PluginPackageSpec package_spec, std::string input_schema_id,
+                             std::string output_schema_id, Executor executor)
         : package_spec_(std::move(package_spec)),
           input_schema_id_(std::move(input_schema_id)),
           output_schema_id_(std::move(output_schema_id)),
           executor_(executor) {}
 
-    [[nodiscard]] const PluginPackageSpec& package_spec() const noexcept {
-        return package_spec_;
-    }
+    [[nodiscard]] const PluginPackageSpec& package_spec() const noexcept { return package_spec_; }
 
     [[nodiscard]] int run_worker(int argc, const char* const* argv) const {
-        JsonModelExecutor adapter = [this](const nlohmann::ordered_json& json,
-                                           WorkerInvocationContext& context)
-            -> Result<nlohmann::ordered_json> {
+        JsonModelExecutor adapter =
+            [this](const nlohmann::ordered_json& json,
+                   WorkerInvocationContext& context) -> Result<nlohmann::ordered_json> {
             if (executor_ == nullptr) {
                 return Result<nlohmann::ordered_json>::Error(
-                    ErrorCode::kInvalidArgument,
-                    "C++ model plugin executor is not configured");
+                    ErrorCode::kInvalidArgument, "C++ model plugin executor is not configured");
             }
-            auto request = typed_payload_from_json<Request>(json.dump());
+            auto request = typed_payload_from_json_object<Request>(json);
             if (request.is_error()) {
                 return Result<nlohmann::ordered_json>::Error(request.status());
             }
@@ -1185,15 +1212,10 @@ public:
             if (response.is_error()) {
                 return Result<nlohmann::ordered_json>::Error(response.status());
             }
-            return Result<nlohmann::ordered_json>::Ok(
-                typed_payload_to_json(response.value()));
+            return Result<nlohmann::ordered_json>::Ok(typed_payload_to_json(response.value()));
         };
-        return run_cpp_model_worker(package_spec_,
-                                    input_schema_id_,
-                                    output_schema_id_,
-                                    adapter,
-                                    argc,
-                                    argv);
+        return run_cpp_model_worker(package_spec_, input_schema_id_, output_schema_id_, adapter,
+                                    argc, argv);
     }
 
 private:
@@ -1205,78 +1227,61 @@ private:
 
 template <class Request, class Response>
 [[nodiscard]] CppModelPluginDefinition<Request, Response> make_cpp_model_plugin(
-    PluginPackageSpec package_spec,
-    std::string input_schema_id,
-    std::string output_schema_id,
+    PluginPackageSpec package_spec, std::string input_schema_id, std::string output_schema_id,
     typename CppModelPluginDefinition<Request, Response>::Executor executor) {
     return CppModelPluginDefinition<Request, Response>(
-        std::move(package_spec),
-        std::move(input_schema_id),
-        std::move(output_schema_id),
-        executor);
+        std::move(package_spec), std::move(input_schema_id), std::move(output_schema_id), executor);
 }
 
 [[nodiscard]] contracts::ContractValidationResult validate_plugin_package_spec(
     const PluginPackageSpec& spec);
-[[nodiscard]] nlohmann::ordered_json plugin_package_spec_to_json(
-    const PluginPackageSpec& spec);
-[[nodiscard]] Result<PluginPackageSpec> plugin_package_spec_from_json(
-    std::string_view text);
+[[nodiscard]] nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec);
+[[nodiscard]] Result<PluginPackageSpec> plugin_package_spec_from_json_object(
+    const nlohmann::ordered_json& value);
+[[nodiscard]] Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text);
 
 [[nodiscard]] contracts::ContractValidationResult validate_stub_package(
     const PluginStubPackage& package);
 [[nodiscard]] contracts::ContractValidationResult validate_generated_files(
     const std::vector<GeneratedFile>& files);
 
-[[nodiscard]] PluginStubDescriptor build_cpp_sdk_stub_descriptor(
-    const EditorPluginSpec& spec);
+[[nodiscard]] PluginStubDescriptor build_cpp_sdk_stub_descriptor(const EditorPluginSpec& spec);
 [[nodiscard]] PluginStubDescriptor build_python_pydantic_stub_descriptor(
-    const EditorPluginSpec& plugin,
-    const EditorPayloadSpec& payload,
-    std::string class_name);
+    const EditorPluginSpec& plugin, const EditorPayloadSpec& payload, std::string class_name);
 [[nodiscard]] PluginStubDescriptor build_command_executable_stub_descriptor(
-    const EditorPluginSpec& plugin,
-    const EditorNodeSpec& node,
-    std::string executable_token);
+    const EditorPluginSpec& plugin, const EditorNodeSpec& node, std::string executable_token);
 [[nodiscard]] PluginStubDescriptor build_process_worker_stub_descriptor(
-    const EditorPluginSpec& plugin,
-    const EditorNodeSpec& node,
-    std::string executable_token,
+    const EditorPluginSpec& plugin, const EditorNodeSpec& node, std::string executable_token,
     bool shared_artifacts);
 [[nodiscard]] std::filesystem::path generated_stub_relative_path(
     const PluginStubDescriptor& descriptor);
 
-[[nodiscard]] InterfaceBindBuilder interface_bind(std::string plugin_id,
-                                                  std::string name,
+[[nodiscard]] InterfaceBindBuilder interface_bind(std::string plugin_id, std::string name,
                                                   std::string version);
 [[nodiscard]] PluginSdkPackage build_sdk_package_from_spec(
-    const EditorPluginSpec& spec,
-    SdkExecutorKind executor_kind = SdkExecutorKind::kInProcessCpp,
-    std::string command_entrypoint = "${OPENOCEAN_PLUGIN_EXECUTABLE}",
-    bool shared_artifacts = false,
-    SdkLogOptions sdk_log = {});
-[[nodiscard]] std::vector<GeneratedFile> generate_sdk_files(
-    const PluginSdkPackage& package,
-    const ApkgBuildOptions& options = {});
-[[nodiscard]] Result<ApkgPackage> build_apkg_package(
-    const PluginSdkPackage& package,
-    const std::filesystem::path& package_root,
-    const ApkgBuildOptions& options = {});
-[[nodiscard]] Result<ApkgPackage> pack_apkg_archive(
-    const std::filesystem::path& package_root,
-    const std::filesystem::path& archive_path);
+    const EditorPluginSpec& spec, SdkExecutorKind executor_kind = SdkExecutorKind::kInProcessCpp,
+    const std::string& command_entrypoint = "${OPENOCEAN_PLUGIN_EXECUTABLE}",
+    bool shared_artifacts = false, SdkLogOptions sdk_log = {});
+// Explicit native dependency closure. Digests detect content changes; they are not signatures.
+[[nodiscard]] Result<PackageRuntimeFile> lock_package_runtime_file(
+    const std::filesystem::path& source, std::string relative_path);
+[[nodiscard]] Result<std::vector<GeneratedFile>> read_package_runtime_files(
+    const PackageExecutionSpec& execution);
+[[nodiscard]] std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
+                                                            const ApkgBuildOptions& options = {});
+[[nodiscard]] Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
+                                                     const std::filesystem::path& package_root,
+                                                     const ApkgBuildOptions& options = {});
+[[nodiscard]] Result<ApkgPackage> pack_apkg_archive(const std::filesystem::path& package_root,
+                                                    const std::filesystem::path& archive_path);
 [[nodiscard]] Result<ApkgPackage> build_composite_apkg_archive(
-    const PluginPackageSpec& spec,
-    const std::filesystem::path& archive_path,
+    const PluginPackageSpec& spec, const std::filesystem::path& archive_path,
     const CompositeApkgBuildOptions& options);
-[[nodiscard]] Result<ApkgPackage> inspect_apkg_package(
-    const std::filesystem::path& package_root);
+[[nodiscard]] Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_root);
 [[nodiscard]] Result<InstalledPluginPackage> install_apkg_package(
-    const std::filesystem::path& package_root,
-    const PluginInstallOptions& options);
+    const std::filesystem::path& package_root, const PluginInstallOptions& options);
 [[nodiscard]] Result<RemovedPluginPackage> uninstall_apkg_package(
-    std::string_view plugin_id,
-    std::string_view plugin_version,
+    std::string_view plugin_id, std::string_view plugin_version,
     const PluginInstallOptions& options);
 
 [[nodiscard]] PluginSdkPackage build_arithmetic_example_plugin_package();
@@ -1284,10 +1289,7 @@ template <class Request, class Response>
     std::string worker_entrypoint);
 [[nodiscard]] compiler::ExecutionPlan arithmetic_example_execution_plan(
     std::string node_id = "arithmetic_sum");
-[[nodiscard]] runtime::RunContext::DataPayload arithmetic_example_input_payload(
-    double lhs,
-    double rhs);
-[[nodiscard]] Status install_arithmetic_example_executor(
-    runtime::NodeExecutorRegistry& registry);
+[[nodiscard]] std::vector<std::uint8_t> arithmetic_example_input_payload(double lhs, double rhs);
+[[nodiscard]] Status install_arithmetic_example_executor(runtime::NodeExecutorRegistry& registry);
 
 }  // namespace openocean::plugin

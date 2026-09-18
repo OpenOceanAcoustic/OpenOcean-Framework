@@ -2,19 +2,18 @@
 /// @file execution_plan.hpp
 /// @brief Compile-only execution plan emitted from a Blueprint Graph.
 
+#include <cstdint>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
+#include <vector>
+
 #include "openocean/blueprint/edge.hpp"
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/blueprint/node.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/simulation/contracts.hpp"
-
-#include <nlohmann/json.hpp>
-
-#include <cstdint>
-#include <map>
-#include <string>
-#include <string_view>
-#include <vector>
 
 namespace openocean {
 namespace compiler {
@@ -28,9 +27,13 @@ struct PlanPinContract {
     std::string dataset_mapping_id;
     blueprint::PinKind kind = blueprint::PinKind::kData;
     blueprint::ExecPinSemantics exec{};
+    // Immutable registered schema, including exact dependency descriptor bytes.
+    std::string contract_schema_json{};
 
     [[nodiscard]] bool operator==(const PlanPinContract& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const PlanPinContract& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const PlanPinContract& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 enum class PlanConnectionResolution {
@@ -58,7 +61,9 @@ struct PlanConnectionContract {
     bool adapter_requires_confirmation = false;
 
     [[nodiscard]] bool operator==(const PlanConnectionContract& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const PlanConnectionContract& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const PlanConnectionContract& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 struct PlanNode {
@@ -119,8 +124,7 @@ enum class OutcomeRouteKind : std::uint8_t {
 };
 
 [[nodiscard]] std::string_view to_string(OutcomeRouteKind kind) noexcept;
-[[nodiscard]] OutcomeRouteKind outcome_route_kind_from_string(
-    std::string_view text) noexcept;
+[[nodiscard]] OutcomeRouteKind outcome_route_kind_from_string(std::string_view text) noexcept;
 
 struct CompiledOutcomeRoute {
     std::string source_node_id;
@@ -150,14 +154,24 @@ struct CompiledLoop {
     [[nodiscard]] bool operator==(const CompiledLoop&) const = default;
 };
 
+struct CompiledParallelGroup {
+    std::string group_id;
+    std::string fork_node_id;
+    std::string join_node_id;
+    std::vector<std::string> branch_ids;
+
+    [[nodiscard]] bool operator==(const CompiledParallelGroup&) const = default;
+};
+
 struct CompiledControlFlow {
     std::string entry_node_id;
     std::vector<CompiledControlSuccessor> successors;
     std::vector<CompiledLoop> loops;
+    std::vector<CompiledParallelGroup> parallel_groups;
     std::vector<CompiledOutcomeRoute> outcome_routes;
 
     [[nodiscard]] bool empty() const noexcept {
-        return entry_node_id.empty() && successors.empty() && loops.empty() &&
+        return entry_node_id.empty() && successors.empty() && loops.empty() && parallel_groups.empty() &&
                outcome_routes.empty();
     }
     [[nodiscard]] bool operator==(const CompiledControlFlow&) const = default;
@@ -171,7 +185,8 @@ struct CompiledCallablePortBinding {
     std::string type_id;
     std::string internal_node_id;
     std::string internal_pin_id;
-    std::string field_path;
+    std::string field_path;  // legacy authoring DTO
+    core::FieldPath path{};
 
     [[nodiscard]] bool operator==(const CompiledCallablePortBinding&) const = default;
 };
@@ -184,8 +199,7 @@ struct CompiledCallable {
     std::vector<PlanEdge> edges;
     std::vector<std::string> topological_order;
     std::vector<blueprint::StateCellSpec> state_cells;
-    blueprint::GraphExecutionModel execution_model =
-        blueprint::GraphExecutionModel::kDataflow;
+    blueprint::GraphExecutionModel execution_model = blueprint::GraphExecutionModel::kDataflow;
     CompiledControlFlow control_flow;
     std::map<std::string, nlohmann::json> node_payloads;
     std::vector<CompiledCallablePortBinding> public_bindings;
@@ -198,6 +212,7 @@ struct PlanCallSite {
     std::string target_asset_id;
     std::string interface_asset_id;
     std::string method_id;
+    std::string asset_id{};
     [[nodiscard]] bool operator==(const PlanCallSite&) const = default;
 };
 
@@ -221,6 +236,7 @@ struct CompositeCallSite {
     std::uint32_t max_call_depth = 64;
 
     [[nodiscard]] bool operator==(const CompositeCallSite&) const = default;
+    std::string asset_id{};  // owner asset; node_id remains local
 };
 
 struct CompiledInterfaceBinding {
@@ -261,10 +277,12 @@ struct ExecutionPlan {
 
     [[nodiscard]] bool empty() const noexcept;
     [[nodiscard]] bool operator==(const ExecutionPlan& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const ExecutionPlan& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const ExecutionPlan& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static ExecutionPlan from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static ExecutionPlan from_json(std::string_view json_text);
 };
 
 void to_json(nlohmann::json& j, const PlanPinContract& pin);
@@ -281,6 +299,8 @@ void to_json(nlohmann::json& j, const CompiledOutcomeRoute& value);
 void from_json(const nlohmann::json& j, CompiledOutcomeRoute& value);
 void to_json(nlohmann::json& j, const CompiledLoop& value);
 void from_json(const nlohmann::json& j, CompiledLoop& value);
+void to_json(nlohmann::json& j, const CompiledParallelGroup& value);
+void from_json(const nlohmann::json& j, CompiledParallelGroup& value);
 void to_json(nlohmann::json& j, const CompiledControlFlow& value);
 void from_json(const nlohmann::json& j, CompiledControlFlow& value);
 void to_json(nlohmann::json& j, const CompiledCallable& value);

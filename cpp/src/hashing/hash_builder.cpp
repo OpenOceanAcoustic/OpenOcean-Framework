@@ -7,24 +7,25 @@
 ///   - 旧的 update(uint64_t)/update(double) 已移除，避免误用本机字节序。
 
 #define XXH_INLINE_ALL
-#include "xxhash.h"
-
 #include "openocean/hashing/hash_builder.hpp"
 
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+
+#include "xxhash.h"
 
 namespace openocean {
 namespace hashing {
 
 namespace {
-    constexpr XXH64_hash_t kSeeds[4] = {
-        0x243F6A8885A308D3ULL,
-        0x13198A2E03707344ULL,
-        0xA4093822299F31D0ULL,
-        0x082EFA98EC4E6C89ULL,
-    };
+constexpr XXH64_hash_t kSeeds[4] = {
+    0x243F6A8885A308D3ULL,
+    0x13198A2E03707344ULL,
+    0xA4093822299F31D0ULL,
+    0x082EFA98EC4E6C89ULL,
+};
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -32,7 +33,7 @@ namespace {
 // ---------------------------------------------------------------------------
 
 HashBuilder::HashBuilder() {
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         auto* state = XXH64_createState();
         if (!state) throw std::bad_alloc();
         states_[i] = state;
@@ -41,7 +42,7 @@ HashBuilder::HashBuilder() {
 }
 
 HashBuilder::~HashBuilder() {
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         if (states_[i]) {
             XXH64_freeState(static_cast<XXH64_state_t*>(states_[i]));
             states_[i] = nullptr;
@@ -50,7 +51,7 @@ HashBuilder::~HashBuilder() {
 }
 
 HashBuilder::HashBuilder(HashBuilder&& other) noexcept {
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         states_[i] = other.states_[i];
         other.states_[i] = nullptr;
     }
@@ -59,7 +60,7 @@ HashBuilder::HashBuilder(HashBuilder&& other) noexcept {
 
 HashBuilder& HashBuilder::operator=(HashBuilder&& other) noexcept {
     if (this != &other) {
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             if (states_[i]) XXH64_freeState(static_cast<XXH64_state_t*>(states_[i]));
             states_[i] = other.states_[i];
             other.states_[i] = nullptr;
@@ -75,7 +76,7 @@ HashBuilder& HashBuilder::operator=(HashBuilder&& other) noexcept {
 
 void HashBuilder::ensure_initialized() {
     if (initialized_) return;
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         XXH64_reset(static_cast<XXH64_state_t*>(states_[i]), kSeeds[i]);
     }
     initialized_ = true;
@@ -100,7 +101,7 @@ void HashBuilder::u64_to_be(std::uint64_t value, std::uint8_t out[8]) {
 void HashBuilder::update(const void* data, std::size_t size_bytes) {
     if (size_bytes == 0) return;
     ensure_initialized();
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         XXH64_update(static_cast<XXH64_state_t*>(states_[i]), data, size_bytes);
     }
 }
@@ -109,7 +110,7 @@ void HashBuilder::update_canonical_u64(std::uint64_t value) {
     ensure_initialized();
     std::uint8_t be[8];
     u64_to_be(value, be);
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         XXH64_update(static_cast<XXH64_state_t*>(states_[i]), be, 8);
     }
 }
@@ -117,25 +118,23 @@ void HashBuilder::update_canonical_u64(std::uint64_t value) {
 void HashBuilder::update_canonical_f64(double value) {
     // 规范化双精度浮点：
     //   1. +0.0 和 −0.0 统一为 +0.0（否则 memcpy 得到不同位模式）
-    //   2. NaN 统一为规范的正 signalling NaN (0x7FF4000000000000)
+    //   2. NaN 统一为规范的quiet NaN (0x7FF8000000000000)
     //   3. 非 NaN/零：保留 IEEE 754 位模式
-    if (value == 0.0) {
-        value = 0.0;  // −0.0 → +0.0
+    std::uint64_t bits = 0;
+    static_assert(sizeof(bits) == sizeof(value));
+    if (value != 0.0) {
+        if (std::isnan(value))
+            bits = 0x7ff8000000000000ULL;
+        else
+            std::memcpy(&bits, &value, sizeof(bits));
     }
-    if (value != value) {  // NaN check (NaN != NaN)
-        // 统一 NaN 模式：正 quiet NaN
-        value = std::numeric_limits<double>::quiet_NaN();
-    }
-
-    std::uint64_t bits;
-    std::memcpy(&bits, &value, sizeof(bits));
     update_canonical_u64(bits);
 }
 
 Digest HashBuilder::finalize() {
     ensure_initialized();
     Digest d{};
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         XXH64_hash_t hash = XXH64_digest(static_cast<XXH64_state_t*>(states_[i]));
         std::memcpy(d.bytes.data() + i * 8, &hash, 8);
     }
@@ -144,7 +143,7 @@ Digest HashBuilder::finalize() {
 }
 
 void HashBuilder::reset() {
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         if (states_[i]) {
             XXH64_reset(static_cast<XXH64_state_t*>(states_[i]), kSeeds[i]);
         }

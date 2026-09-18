@@ -1,10 +1,9 @@
-#include "openocean/project/asset_id.hpp"
-#include "openocean/project/models.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-
 #include <string>
+
+#include "openocean/project/asset_id.hpp"
+#include "openocean/project/models.hpp"
 
 using namespace openocean;
 using namespace openocean::project;
@@ -25,14 +24,11 @@ TEST_CASE("AssetId generates RFC 4122 UUID v4 values and accepts injected genera
     REQUIRE(generated.ok());
     REQUIRE(generated.value().value().size() == 36);
     REQUIRE(generated.value().value()[14] == '4');
-    REQUIRE((generated.value().value()[19] == '8' ||
-             generated.value().value()[19] == '9' ||
-             generated.value().value()[19] == 'a' ||
-             generated.value().value()[19] == 'b'));
+    REQUIRE((generated.value().value()[19] == '8' || generated.value().value()[19] == '9' ||
+             generated.value().value()[19] == 'a' || generated.value().value()[19] == 'b'));
 
-    auto injected = AssetId::generate([] {
-        return Result<std::string>::Ok("123e4567-e89b-42d3-a456-426614174000");
-    });
+    auto injected = AssetId::generate(
+        [] { return Result<std::string>::Ok("123e4567-e89b-42d3-a456-426614174000"); });
     REQUIRE(injected.ok());
     REQUIRE(injected.value().value() == "123e4567-e89b-42d3-a456-426614174000");
 
@@ -93,11 +89,9 @@ TEST_CASE("Project asset contracts reject malformed identity and duplicate depen
     asset.asset_id = id;
     asset.display_name = "Duplicate dependency";
     asset.document = document_fixture();
-    asset.dependencies.push_back(AssetReference{.asset_id = id,
-                                                .expected_type = {},
-                                                .pinned_digest = {}});
-    asset.dependencies.push_back(AssetReference{.asset_id = id,
-                                                .expected_type = {},
-                                                .pinned_digest = {}});
+    asset.dependencies.push_back(
+        AssetReference{.asset_id = id, .expected_type = {}, .pinned_digest = {}});
+    asset.dependencies.push_back(
+        AssetReference{.asset_id = id, .expected_type = {}, .pinned_digest = {}});
     REQUIRE(asset.validate().is_error());
 }

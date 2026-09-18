@@ -14,14 +14,16 @@
 /// CommandRuntime/ProcessPool、SDK installer/HotReloadManager 和 SharedArtifactStore
 /// 负责，避免 ResourceManager 保留未实现的第二套资源模型。
 
-#include "openocean/base/status.hpp"
-
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
-#include <filesystem>
+
+#include "openocean/base/status.hpp"
 
 namespace openocean {
 namespace resource {
@@ -83,14 +85,27 @@ public:
     /// @brief 强制释放所有资源（忽略清理标记），仅在进程退出前使用。
     void force_release_all();
 
+    /// Failed cleanup attempts; explicit failures retain their directory for retry.
+    /// This is process-wide evidence, not a per-run ownership counter.
+    [[nodiscard]] static std::uint64_t cleanup_failure_count() noexcept;
+    /// Failure attempts owned by this manager/run, including failures later retried.
+    [[nodiscard]] std::uint64_t failed_cleanup_count() const noexcept;
+    /// Reports a still-owned failed directory; successful retry restores Ok.
+    [[nodiscard]] Status cleanup_status() const;
+
 private:
     struct ManagedDir {
-        std::string path;
+        std::filesystem::path path;
         bool can_clean = false;  ///< 是否可安全清理
+        bool cleanup_failed = false;
     };
 
+    void cleanup_impl(bool force);
+    // Cleanup serialization never blocks registry snapshots or new registration.
+    std::mutex cleanup_mutex_;
     mutable std::mutex mutex_;
     std::vector<ManagedDir> temp_dirs_;
+    std::atomic<std::uint64_t> cleanup_failures_{0};
     // 当前 ResourceManager 仅管理临时目录。
 };
 

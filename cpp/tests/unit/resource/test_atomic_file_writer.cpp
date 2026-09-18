@@ -1,13 +1,12 @@
-#include "openocean/resource/atomic_file_writer.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <system_error>
+
+#include "openocean/resource/atomic_file_writer.hpp"
 
 using namespace openocean;
 using namespace openocean::resource;
@@ -55,7 +54,7 @@ TEST_CASE("AtomicFileWriter commits atomically and exposes defensive states",
     REQUIRE(writer.open().ok());
     REQUIRE(writer.is_open());
     REQUIRE(writer.open().is_error());
-    REQUIRE(writer.write(nullptr, 12).ok());
+    REQUIRE(writer.write(nullptr, 12).is_error());
     REQUIRE(writer.write("ignored", 0).ok());
     const std::string body = R"({"ok":true})";
     REQUIRE(writer.write(body.data(), body.size()).ok());
@@ -108,8 +107,7 @@ TEST_CASE("AtomicFileWriter reports open failures for missing parent directories
 }
 
 #ifdef _WIN32
-TEST_CASE("AtomicFileWriter preserves Unicode Windows project paths",
-          "[unit][resource][unicode]") {
+TEST_CASE("AtomicFileWriter preserves Unicode Windows project paths", "[unit][resource][unicode]") {
     TempRoot temp;
     const auto directory = temp.path / L"蓝图项目";
     std::filesystem::create_directories(directory);
@@ -122,3 +120,57 @@ TEST_CASE("AtomicFileWriter preserves Unicode Windows project paths",
     REQUIRE(read_text(target) == body);
 }
 #endif
+
+TEST_CASE("AtomicFileWriter reports cleanup failure and retains the path for retry",
+          "[resource][defensive]") {
+    TempRoot root;
+    const auto parent = root.path / "parent";
+    const auto parked = root.path / "parked";
+    std::filesystem::create_directory(parent);
+    AtomicFileWriter writer(parent / "result");
+    REQUIRE(writer.open().ok());
+    REQUIRE(writer.write("hello", 5).ok());
+    // Close before moving the directory (also valid on Windows).
+    REQUIRE(writer.rollback_checked().ok());
+    REQUIRE(writer.open().ok());
+    REQUIRE(writer.write("hello", 5).ok());
+    // A failed rename leaves a closed temporary file available for rollback.
+    std::filesystem::create_directory(parent / "result");
+    REQUIRE(writer.commit().is_error());
+    REQUIRE_FALSE(writer.committed());
+    std::filesystem::rename(parent, parked);
+    {
+        std::ofstream blocker(parent);
+        blocker << "blocking path component";
+    }
+    REQUIRE(writer.rollback_checked().is_error());
+    const auto failures = AtomicFileWriter::cleanup_failure_count();
+    writer.rollback();
+    REQUIRE(AtomicFileWriter::cleanup_failure_count() == failures + 1);
+    REQUIRE(std::filesystem::remove(parent));
+    std::filesystem::rename(parked, parent);
+    REQUIRE(writer.rollback_checked().ok());
+    REQUIRE(writer.rollback_checked().ok());
+    REQUIRE(std::filesystem::is_empty(parent / "result"));
+    REQUIRE(std::distance(std::filesystem::directory_iterator(parent),
+                          std::filesystem::directory_iterator{}) == 1);
+}
+
+TEST_CASE(
+    "AtomicFileWriter accepts relative output and never overwrites a committed file on reopen",
+    "[resource]") {
+    TempRoot root;
+    struct WorkingDirectory {
+        std::filesystem::path previous = std::filesystem::current_path();
+        ~WorkingDirectory() { std::filesystem::current_path(previous); }
+    } working_directory;
+    std::filesystem::current_path(root.path);
+    const std::filesystem::path target("result.txt");
+    AtomicFileWriter writer(target);
+    REQUIRE(writer.open().ok());
+    REQUIRE(writer.write("complete", 8).ok());
+    REQUIRE(writer.commit().ok());
+    REQUIRE(writer.committed());
+    REQUIRE(writer.open().is_error());
+    REQUIRE(read_text(target) == "complete");
+}

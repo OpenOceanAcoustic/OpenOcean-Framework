@@ -1,0 +1,116 @@
+{
+  "target": "openocean_runtime",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "identity",
+    "storage",
+    "observability"
+  ],
+  "sources": [
+    "cpp/src/debug/watch_capture.cpp",
+    "cpp/src/runtime/blueprint_language_runtime.cpp",
+    "cpp/src/runtime/dag_executor.cpp",
+    "cpp/src/runtime/execution_context.cpp",
+    "cpp/src/runtime/hybrid_checkpoint.cpp",
+    "cpp/src/runtime/hybrid_token_executor.cpp",
+    "cpp/src/runtime/node_activation_engine.cpp",
+    "cpp/src/runtime/node_context.cpp",
+    "cpp/src/runtime/run_context.cpp",
+    "cpp/src/runtime/scheduler.cpp",
+    "cpp/src/simulation/checkpoint.cpp",
+    "cpp/src/simulation/external_event_log.cpp",
+    "cpp/src/simulation/runtime.cpp",
+    "cpp/src/simulation/scheduler.cpp",
+    "cpp/src/simulation/stateful_executor.cpp",
+    "cpp/src/runtime/runtime_activation_diagnostics.cpp",
+    "cpp/src/runtime/runtime_cache.cpp",
+    "cpp/src/runtime/runtime_executor_registry.cpp",
+    "cpp/src/runtime/runtime_input_binding.cpp",
+    "cpp/src/runtime/runtime_mapping.cpp",
+    "cpp/src/runtime/runtime_snapshot.cpp",
+    "cpp/src/runtime/runtime_presentation.cpp",
+    "cpp/src/runtime/runtime_addresses.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/debug/watch_capture.hpp",
+    "cpp/include/openocean/runtime/blueprint_language_runtime.hpp",
+    "cpp/include/openocean/runtime/dag_executor.hpp",
+    "cpp/include/openocean/runtime/execution_context.hpp",
+    "cpp/include/openocean/runtime/hybrid_checkpoint.hpp",
+    "cpp/include/openocean/runtime/hybrid_token_executor.hpp",
+    "cpp/include/openocean/runtime/node_activation_engine.hpp",
+    "cpp/include/openocean/runtime/node_context.hpp",
+    "cpp/include/openocean/runtime/run_context.hpp",
+    "cpp/include/openocean/runtime/scheduler.hpp",
+    "cpp/include/openocean/simulation/checkpoint.hpp",
+    "cpp/include/openocean/simulation/external_event_log.hpp",
+    "cpp/include/openocean/simulation/runtime.hpp",
+    "cpp/include/openocean/simulation/scheduler.hpp",
+    "cpp/include/openocean/simulation/stateful_executor.hpp",
+    "cpp/src/runtime/runtime_activation_diagnostics.hpp",
+    "cpp/src/runtime/runtime_cache.hpp",
+    "cpp/src/runtime/runtime_input_binding.hpp",
+    "cpp/src/runtime/runtime_mapping.hpp",
+    "cpp/src/runtime/runtime_snapshot.hpp",
+    "cpp/src/runtime/runtime_presentation.hpp",
+    "cpp/include/openocean/runtime/runtime_addresses.hpp"
+  ],
+  "tests": [
+    "test_blueprint_language_runtime",
+    "test_dag_executor",
+    "test_debug_watch",
+    "test_execution_context",
+    "test_external_event_log",
+    "test_hybrid_token_executor",
+    "test_node_activation_engine",
+    "test_run_context",
+    "test_simulation_checkpoint",
+    "test_simulation_runtime",
+    "test_simulation_scheduler",
+    "test_stateful_executor",
+    "test_trace_runtime_integration"
+  ],
+  "test_dependencies": {
+    "test_trace_runtime_integration": [
+      "observability"
+    ],
+    "test_node_activation_engine": [
+      "observability"
+    ],
+    "test_run_context": [
+      "foundation"
+    ],
+    "test_dag_executor": [
+      "contracts",
+      "observability",
+      "storage"
+    ],
+    "test_blueprint_language_runtime": [
+      "observability",
+      "storage",
+      "application",
+      "plugin_execution"
+    ],
+    "test_hybrid_token_executor": [
+      "application",
+      "observability",
+      "storage"
+    ],
+    "test_stateful_executor": [
+      "foundation"
+    ],
+    "test_simulation_runtime": [
+      "contracts",
+      "foundation",
+      "observability",
+      "storage"
+    ],
+    "test_external_event_log": [
+      "foundation"
+    ],
+    "test_simulation_checkpoint": [
+      "foundation"
+    ]
+  }
+}

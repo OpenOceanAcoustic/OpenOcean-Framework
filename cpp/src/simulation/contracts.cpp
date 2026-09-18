@@ -1,8 +1,7 @@
 #include "openocean/simulation/contracts.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <utility>
 
@@ -10,29 +9,30 @@ namespace openocean::simulation {
 namespace {
 
 [[nodiscard]] Status invalid(std::string message, std::string field) {
-    return Status::Error(ErrorCode::kInvalidArgument, std::move(message),
-                         "simulation.contract", {}, {}, std::move(field),
+    return Status::Error(ErrorCode::kInvalidArgument, std::move(message), "simulation.contract", {},
+                         {}, std::move(field),
                          "Use bounded non-negative deterministic simulation values.");
 }
 
 [[nodiscard]] bool valid_id(std::string_view value) noexcept {
-    return !value.empty() && value.size() <= 128U &&
-           value.find('\0') == std::string_view::npos;
+    return !value.empty() && value.size() <= 128U && value.find('\0') == std::string_view::npos;
 }
 
 }  // namespace
 
 Result<SimTime> SimTime::from_nanoseconds(std::int64_t value) {
-    if (value < 0) return Result<SimTime>::Error(invalid(
-        "simulation time cannot be negative", "simulation_time_ns"));
+    if (value < 0)
+        return Result<SimTime>::Error(
+            invalid("simulation time cannot be negative", "simulation_time_ns"));
     return Result<SimTime>::Ok(SimTime(value));
 }
 
 Result<SimTime> SimTime::checked_add(std::int64_t duration_ns) const {
-    if ((duration_ns > 0 && nanoseconds_ > std::numeric_limits<std::int64_t>::max() - duration_ns) ||
+    if ((duration_ns > 0 &&
+         nanoseconds_ > std::numeric_limits<std::int64_t>::max() - duration_ns) ||
         (duration_ns < 0 && duration_ns < -nanoseconds_)) {
-        return Result<SimTime>::Error(invalid(
-            "simulation time arithmetic overflows or becomes negative", "duration_ns"));
+        return Result<SimTime>::Error(
+            invalid("simulation time arithmetic overflows or becomes negative", "duration_ns"));
     }
     return from_nanoseconds(nanoseconds_ + duration_ns);
 }
@@ -44,19 +44,27 @@ std::string_view to_string(TimeDomainMode value) noexcept {
 }
 std::string_view to_string(NodeExecutionMode value) noexcept {
     switch (value) {
-        case NodeExecutionMode::kBatch: return "batch";
-        case NodeExecutionMode::kEventDriven: return "event_driven";
-        case NodeExecutionMode::kFixedStep: return "fixed_step";
-        case NodeExecutionMode::kUnknown: return "unknown";
+        case NodeExecutionMode::kBatch:
+            return "batch";
+        case NodeExecutionMode::kEventDriven:
+            return "event_driven";
+        case NodeExecutionMode::kFixedStep:
+            return "fixed_step";
+        case NodeExecutionMode::kUnknown:
+            return "unknown";
     }
     return "batch";
 }
 std::string_view to_string(StateCachePolicy value) noexcept {
     switch (value) {
-        case StateCachePolicy::kDisabled: return "disabled";
-        case StateCachePolicy::kStateless: return "stateless";
-        case StateCachePolicy::kStateDigest: return "state_digest";
-        case StateCachePolicy::kUnknown: return "unknown";
+        case StateCachePolicy::kDisabled:
+            return "disabled";
+        case StateCachePolicy::kStateless:
+            return "stateless";
+        case StateCachePolicy::kStateDigest:
+            return "state_digest";
+        case StateCachePolicy::kUnknown:
+            return "unknown";
     }
     return "disabled";
 }
@@ -127,7 +135,8 @@ Status SimulationSpec::validate() const {
 }
 
 const TimeDomainSpec* SimulationSpec::find_time_domain(std::string_view id) const noexcept {
-    for (const auto& domain : time_domains) if (domain.id == id) return &domain;
+    for (const auto& domain : time_domains)
+        if (domain.id == id) return &domain;
     return nullptr;
 }
 
@@ -160,8 +169,10 @@ Status NodeExecutionSpec::validate() const {
 }
 
 void to_json(nlohmann::json& value, const TimeDomainSpec& spec) {
-    value = nlohmann::json{{"id", spec.id}, {"mode", std::string(to_string(spec.mode))},
-                           {"start_time_ns", spec.start_time_ns}, {"step_ns", spec.step_ns},
+    value = nlohmann::json{{"id", spec.id},
+                           {"mode", std::string(to_string(spec.mode))},
+                           {"start_time_ns", spec.start_time_ns},
+                           {"step_ns", spec.step_ns},
                            {"priority", spec.priority}};
 }
 void from_json(const nlohmann::json& value, TimeDomainSpec& spec) {
@@ -190,8 +201,8 @@ void from_json(const nlohmann::json& value, SimulationLimits& limits) {
     limits.max_zero_advance_events = value.value("max_zero_advance_events", std::uint64_t{100'000});
 }
 void to_json(nlohmann::json& value, const SimulationSpec& spec) {
-    value = nlohmann::json{{"enabled", spec.enabled}, {"time_domains", spec.time_domains},
-                           {"limits", spec.limits}};
+    value = nlohmann::json{
+        {"enabled", spec.enabled}, {"time_domains", spec.time_domains}, {"limits", spec.limits}};
 }
 void from_json(const nlohmann::json& value, SimulationSpec& spec) {
     spec.enabled = value.value("enabled", false);
@@ -200,8 +211,10 @@ void from_json(const nlohmann::json& value, SimulationSpec& spec) {
 }
 void to_json(nlohmann::json& value, const NodeExecutionSpec& spec) {
     value = nlohmann::json{{"mode", std::string(to_string(spec.mode))},
-                           {"time_domain_id", spec.time_domain_id}, {"priority", spec.priority},
-                           {"stateful", spec.stateful}, {"deterministic", spec.deterministic},
+                           {"time_domain_id", spec.time_domain_id},
+                           {"priority", spec.priority},
+                           {"stateful", spec.stateful},
+                           {"deterministic", spec.deterministic},
                            {"checkpoint_capable", spec.checkpoint_capable},
                            {"state_digest_capable", spec.state_digest_capable},
                            {"cache_policy", std::string(to_string(spec.cache_policy))}};
