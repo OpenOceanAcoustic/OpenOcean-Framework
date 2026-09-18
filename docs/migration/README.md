@@ -7,7 +7,7 @@
 Core 的根目录与原生构建布局保留；Service、Studio、Distribution 分别进入
 `service/`、`studio/`、`distribution/`，Docs 进入 `docs/framework/`。
 全部源 main 历史以非 squash 合并保留，源提交也通过 `archive/<component>/main` 提供。
-来源见 [sources.json](sources.json)，路径合并说明见 [relocations.json](relocations.json)。
+来源见 [sources.json](sources.json)，仍存在路径调整的文件见 [relocations.json](relocations.json)。
 导入瞬间所有外来子树与源仓 Git tree 相等；后续迁移适配单独提交。
 
 5 个源仓没有 Issue、PR、Release、tag、Wiki、Actions secret、Actions variable 或 webhook。
@@ -17,7 +17,7 @@ Core 的根目录与原生构建布局保留；Service、Studio、Distribution �
 ## 本轮适配
 
 - 根级 CI 分别执行 Studio、产品契约、Windows 原生及同提交 Service 集成。
-- 原组件 workflow 原文保存在 `legacy-workflows/`。
+- 原组件 workflow 已由根 `.github/workflows/` 取代；迁移后的文本副本已删除，原文仍可从源提交和 archive 分支读取。
 - 根 CMake preset 使用调用环境工具链；复制式 SDK 仅在 MinGW 构建。
 - 修正一个非 Windows 分支未使用参数的 Werror 构建错误，无运行语义变化。
 - Service 文档门禁改为读取同仓文档。

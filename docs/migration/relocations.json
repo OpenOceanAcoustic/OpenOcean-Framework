@@ -1,14 +1,5 @@
 {
   "core": {
     "cpp/CMakePresets.json": "CMakePresets.json"
-  },
-  "service": {
-    ".github/workflows/quality.yml": "docs/migration/legacy-workflows/service-quality.yml.txt"
-  },
-  "studio": {
-    ".github/workflows/quality.yml": "docs/migration/legacy-workflows/studio-quality.yml.txt"
-  },
-  "distribution": {
-    ".github/workflows/quality.yml": "docs/migration/legacy-workflows/distribution-quality.yml.txt"
   }
 }

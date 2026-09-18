@@ -92,8 +92,7 @@ scripts/quality_gates/
 └── run_all_gates.py           ← 一键门禁总脚本
 
 scripts/
-├── pre-commit                 ← Git pre-commit hook
-└── check_cpp_boundaries.py    ← 旧版边界检查（保留兼容）
+└── pre-commit                 ← Git pre-commit hook
 
 cpp/
 ├── .clang-format              ← 格式化配置

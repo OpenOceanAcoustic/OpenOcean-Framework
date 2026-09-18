@@ -44,8 +44,8 @@
 无需执行 Windows DLL 打包。此边界不代表 Linux 运行时已生产认证。
 
 GitHub Actions 在根 `.github/workflows/` 管理：Studio 路径门禁、产品契约门禁、
-Windows 原生及 Service 集成门禁。原组件 workflow 原文保留在
-`docs/migration/legacy-workflows/`，不作为第二套运行入口。
+Windows 原生及 Service 集成门禁。迁移完成后删除了不再执行的原组件 workflow 文本副本，
+避免它们被误认为第二套运行入口；原提交仍可通过合并历史和 archive 分支追溯。
 
 ## 未完成项
 

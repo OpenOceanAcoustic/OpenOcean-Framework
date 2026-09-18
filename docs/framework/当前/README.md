@@ -5,7 +5,7 @@
 > Core、Service、Studio、Distribution、Docs 已合并；插件和算法仓继续独立。
 > 当前目录与验收边界见 [单仓迁移说明](MONOREPO_MIGRATION.md)。
 
-这里保存当前有效的 OpenOcean Framework 文档。历史文档已经压缩到 `归档/2026-06-27_历史文档压缩归档/`；M20 后启用日期开发更改日志，旧式散落计划暂放到 `预归档/`。
+这里保存当前有效的 OpenOcean Framework 文档。历史文档已经压缩到 `归档/2026-06-27_历史文档压缩归档/`；M20 后统一使用日期开发更改日志，已经固化的旧式散落计划不再保留副本。
 
 ## 权威文件
 
@@ -25,6 +25,6 @@
 
 ## 使用规则
 
-新任务先读这里。归档和预归档文件不参与默认规划，不作为当前验收标准。
+新任务先读这里。压缩归档不参与默认规划，不作为当前验收标准。
 
 文档与代码冲突时，以代码事实为准，并同步修正文档；文档之间冲突时，以 `CODE_FACT_BASELINE.md`、`FRAMEWORK_CANONICAL_DESIGN.md`、`ACCEPTANCE_STANDARDS.md`、`POST_M20_DEVELOPMENT_CHANGELOG.md` 和 `AGENTS.md` 为准。

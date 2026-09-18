@@ -91,4 +91,3 @@ Release Munk 基准执行 3 次预热、30 次热运行和 10 次冷运行。冷
 - [协议与存储 ADR](docs/framework/当前/后M20开发日志/2026-09-16_SA_PROTOCOL_STORAGE_ADR.md)。
 - [结构化兼容说明](docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_COMPATIBILITY.md)。
 - [性能修复账本](audit/backend-performance-remediation.json)、[SA 账本](audit/sa-remediation-2026-09-16.json)。
-- [原状态全文快照](docs/framework/当前/后M20开发日志/2026-09-16_PRE_OWNERSHIP_CONTEXT.md)仅用于追溯。

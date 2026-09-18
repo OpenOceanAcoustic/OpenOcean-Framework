@@ -86,9 +86,8 @@ storage and the current run process directory; packages cannot grant roots.
 
 Syntax compilation of the new resolver, prepare_executors and resolver regression
 TU passes; authoritative check_modules and run_boundary_check report 12 modules,
-zero violations. The historical scripts/check_cpp_boundaries.py still reports
-six pre-existing dependencies using obsolete namespace-based rules; it is not the
-current module inventory gate. Targeted patch/version/missing-root regressions are
+zero violations. The obsolete namespace-only boundary checker was removed after
+the module inventory gate became authoritative. Targeted patch/version/missing-root regressions are
 authored and unrun. Full build/link and real package/model execution remain root
 integration/later runtime evidence respectively.
 
